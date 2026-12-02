@@ -120,7 +120,7 @@ async function specPre(blob, st, hdr){
     if(!j.more) break;
     if(!added) break;
   }
-  if(total && rows.length < total){
+  if(total && total-rows.length >= 2){
     if(!confirm(ar?('تم قراءة '+rows.length+' صف من حوالي '+total+'. ممكن صفوف ناقصة. تكمل؟'):('Read '+rows.length+' of about '+total+' rows. Some may be missing. Continue?'))) throw new Error(ar?'اتلغى. صوّر الجدول أوضح أو ارفعه Excel.':'Cancelled. Use a sharper photo or upload Excel.');
   }
   say(ar?('تمت قراءة '+rows.length+' صف في '+el()+' ث. جاري المقارنة...'):('Read '+rows.length+' rows in '+el()+'s. Comparing...'));
