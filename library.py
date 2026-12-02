@@ -78,6 +78,10 @@ LT = {
 "spec_err_saved":("The product was created, but the spec could not be saved:","تم إنشاء الصنف لكن تعذر حفظ المواصفات:"),
 "open_file":("Open file","فتح الملف"),
 "ref_t": ("Reference labels", "الملصقات المرجعية"),
+"edit_rows": ("Edit the saved data", "تعديل البيانات المحفوظة"),
+"add_row": ("Add row", "إضافة سطر"),
+"rows_req": ("Enter at least one row with a field name and a value.", "أدخل سطرًا واحدًا على الأقل فيه اسم الحقل وقيمة."),
+"rows_hint": ("Fix any misread value, remove a row with \u00d7, or add a missing row. For a new ingredient name the field Ingredient then its number, e.g. Ingredient 5.", "صحّح أي قيمة مقروءة خطأ، احذف سطرًا بعلامة ×، أو أضف سطرًا ناقصًا. لإضافة مكوّن جديد سمِّ الحقل Ingredient ثم رقمه، مثل Ingredient 5."),
 }
 def _L():
     l = request.cookies.get("ui", "ar"); return l if l in ("ar", "en") else "ar"
@@ -295,9 +299,13 @@ def register(app, d):
 
 <div class=card><h3 style="margin-top:0">{{lt('s1')}}</h3>
 {% if not spec %}<p>{{lt('spec_none')}}</p>{% else %}
-{% if spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><img src="{{furl(spec.file)}}"></div><div style="flex:1;min-width:300px">{{srh|safe}}</div></div>
+{% if spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><a href="{{furl(spec.file)}}" target=_blank><img src="{{furl(spec.file)}}"></a></div><div style="flex:1;min-width:300px">{{srh|safe}}</div></div>
 {% elif spec.src=='stored' %}<div class=warn>{{lt('unread')}}</div><p><a href="{{furl(spec.file)}}">{{lt('open_file')}}: {{spec.fname}}</a></p>
-{% else %}<small>{{spec.fname}}</small>{{srh|safe}}{% endif %}
+{% else %}<small><a href="{{furl(spec.file)}}">{{spec.fname}}</a></small>{{srh|safe}}{% endif %}
+<details style="margin-top:10px"><summary>{{lt('edit_rows')}}</summary><p><small>{{lt('rows_hint')}}</small></p>
+<form method=post action="/p/{{p.id}}/spec/rows"><table id=ert><tr><th>{{srhh[0]}}</th><th>{{srhh[1]}}</th><th>{{srhh[2]}}</th><th></th></tr>{% for x in spec.rows or [] %}<tr><td><input type=text name=field value="{{x.field}}"></td><td><input type=text name=en dir=ltr value="{{x.en}}"></td><td><input type=text name=ar dir=rtl value="{{x.ar}}"></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest('tr').remove()">&#215;</button></td></tr>{% endfor %}</table>
+<p><button type=button class=grey onclick="erAdd()">{{lt('add_row')}}</button> <button>{{lt('save')}}</button></p></form></details>
+<script>function erAdd(){const r=document.getElementById('ert').insertRow();r.innerHTML='<td><input type=text name=field placeholder="Ingredient 1"></td><td><input type=text name=en dir=ltr></td><td><input type=text name=ar dir=rtl></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest(\'tr\').remove()">&#215;</button></td>';}</script>
 <form method=post action="/p/{{p.id}}/spec/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})" style="margin-top:8px"><button class="grey">{{lt('spec_del')}}</button></form>{% endif %}
 <form class=shr method=post action="/p/{{p.id}}/spec" enctype=multipart/form-data style="margin-top:12px"><label>{{lt('spec_up')}} <small>{{lt('spec_up_h')}}</small></label><div class=upbox><input type=file name=spec required></div>
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
@@ -310,7 +318,7 @@ def register(app, d):
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
 
 <div class=card><form method=post action="/p/{{p.id}}/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})"><button class="danger">{{lt('delete')}} {{p.name}}</button></form></div>""",
-            p=p, depts=_depts(idx), cur=p.get("dept", ""), spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec and spec.get("rows") else "")
+            p=p, depts=_depts(idx), cur=p.get("dept", ""), spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec and spec.get("rows") else "", srhh=T("sr_h")[:3])
         return page(body, active=pid)
 
     @app.route("/p/<pid>/edit", methods=["POST"])
@@ -342,6 +350,20 @@ def register(app, d):
     def del_spec(pid):
         idx, p = mut(pid); old = (p.get("spec") or {}).get("file"); p["spec"] = None
         storage.save_index(idx); storage.delete([old]); return redirect("/p/" + pid)
+
+    @app.route("/p/<pid>/spec/rows", methods=["POST"])
+    def edit_rows(pid):
+        idx, p = mut(pid); spec = p.get("spec")
+        if not spec: return err(lt("spec_none"), "/p/" + pid, pid)
+        rows = []
+        for f, en, ar in zip(request.form.getlist("field"), request.form.getlist("en"), request.form.getlist("ar")):
+            f = f.strip()[:80]; en = en.strip()[:300]; ar = ar.strip()[:300]
+            if not f or not (en or ar): continue
+            rows.append({"field": f, "en": en, "ar": ar, "conf": 1.0})
+        if not rows: return err(lt("rows_req"), "/p/" + pid, pid)
+        spec["rows"] = rows; spec["updated"] = int(time.time())
+        if spec.get("src") == "stored": spec["src"] = "manual"
+        storage.save_index(idx); return redirect("/p/" + pid)
 
     @app.route("/p/<pid>/label", methods=["POST"])
     def add_label(pid):
@@ -394,3 +416,4 @@ def register(app, d):
             shutil.rmtree(d_, ignore_errors=True)
     d["check_product"] = check_product
     d["depts_of"] = _depts
+
