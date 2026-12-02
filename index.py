@@ -15,7 +15,17 @@ button,.btn{background:#1a3a5c;color:#fff;border:0;padding:10px 22px;border-radi
 table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{padding:7px 9px;border-bottom:1px solid #e3e3e3;text-align:start;vertical-align:top}th{background:#eef1f5}
 .rtl{direction:rtl;text-align:right}.ltr{direction:ltr;text-align:left}.sw{float:inline-end;color:#fff;text-decoration:underline;font-size:14px}.lang{color:#777;font-size:12px}.warn{background:#fff8e1;border-inline-start:4px solid #f9a825;padding:8px 12px;font-size:13px;margin:12px 0}
 .note{font-size:13px}img{max-width:430px;border-radius:6px}.top{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}small{color:#666}.gtag{font-size:11px;color:#6a1b9a;font-weight:700}
-@media print{.noprint{display:none}body{background:#fff}}"""
+.layout{display:flex;gap:20px;max-width:1500px;margin:auto;padding:22px 28px;align-items:flex-start}.content{flex:1;min-width:0}
+.side{width:300px;flex:none;position:sticky;top:12px;background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 4px #0002;max-height:calc(100vh - 24px);overflow:auto}
+.side-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.btn-sm{background:#1a3a5c;color:#fff;border-radius:6px;padding:5px 10px;font-size:13px;text-decoration:none}
+.sq{width:100%;padding:9px;border:1px solid #bbb;border-radius:8px;box-sizing:border-box;font:inherit;margin-bottom:10px}.cards{display:flex;flex-direction:column;gap:8px}
+.pc{display:block;border:1px solid #dfe3e8;border-radius:10px;padding:10px 12px;text-decoration:none;color:#222;background:#fafbfc}.pc:hover{border-color:#1a3a5c}.pc.act{border-color:#1a3a5c;background:#e8f0f8}
+.pc small{display:block;color:#666}.badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.badges i{font-style:normal;font-size:11px;background:#eceff3;border-radius:10px;padding:2px 8px}.badges i.ok{background:#e1f3e3;color:#2e7d32}.badges i.no{background:#fdecea;color:#c62828}
+.nores{color:#777;font-size:13px}.upbox{border:2px dashed #9db3cc;border-radius:10px;padding:14px;background:#f7faff}.upbox input{background:transparent!important;border:0!important;padding:0!important}.hl{border:2px solid #1a3a5c}
+.thumbs{display:flex;gap:12px;flex-wrap:wrap}.thumbs figure{margin:0;max-width:230px}.thumbs img{max-width:230px;border:1px solid #ddd}.filetile{display:block;border:1px solid #ccc;border-radius:8px;padding:14px;max-width:230px;word-break:break-all}
+input[type=text],input[type=search],textarea{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box;font:inherit}.danger{background:#c62828}.grey{background:#555}details summary{cursor:pointer;color:#1a3a5c}.nav a{color:#fff;margin-inline-end:14px;text-decoration:underline;font-size:14px}
+@media(max-width:850px){.layout{flex-direction:column;padding:14px}.side{width:100%;position:static;max-height:none}}
+@media print{.noprint,.side{display:none}body{background:#fff}}"""
 
 import re as _re
 TX={
@@ -32,6 +42,9 @@ TX={
 "sr_ok":("clear","واضح"),
 "sr_g":("best guess, verify by eye","تخمين، افحصه بالعين"),
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
+"toobig":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
+"badtype_spec":("This spec file type cannot be read. Use Excel, CSV, Word, PDF, TXT or an image.","نوع ملف المواصفات هذا لا يمكن قراءته. استخدم Excel أو CSV أو Word أو PDF أو TXT أو صورة."),
+"badtype_lab":("This label file type cannot be read. Use an image or a PDF.","نوع ملف الملصق هذا لا يمكن قراءته. استخدم صورة أو PDF."),
 "lib_nav":("Product library","مكتبة الأصناف"),
 "lib_ref":("Reference labels for","الملصقات المرجعية لـ"),
 "lab_l":("Label","الملصق"),
@@ -153,10 +166,10 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><main>
+HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
 <div class=card><form id=f method=post action=/check enctype=multipart/form-data>
-<label>{{T("spec_l")}} <small>{{T("spec_h")}}</small></label><input type=file id=sp name=spec accept=".xlsx,.csv,.docx,.pdf,image/*" required>
-<label>{{T("lab_l")}} <small>{{T("lab_h")}}</small></label><input type=file id=lab name=label accept="image/*,.pdf" required>
+<label>{{T("spec_l")}} <small>{{T("spec_h")}}</small></label><input type=file id=sp name=spec required>
+<label>{{T("lab_l")}} <small>{{T("lab_h")}}</small></label><input type=file id=lab name=label required>
 <p><button id=b>{{T("check")}}</button> <small id=s></small></p></form>
 </div>
 <script>
@@ -166,8 +179,8 @@ const fd=new FormData(f);
 async function shrink(inp,nm){const file=inp.files[0];if(file&&file.type.startsWith('image/')){const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
 const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}}
 await shrink(document.getElementById('lab'),'label');await shrink(document.getElementById('sp'),'spec');
-const r=await fetch('/check',{method:'POST',body:fd});const t=await r.text();document.open();document.write(t);document.close();});
-</script></main>"""
+const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
+</script></div></div>"""
 def tbl(rows,L="ar"):
     th=TX["th"][1 if L=="ar" else 0]
     o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
@@ -192,7 +205,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <div class=warn>{{T("warn_rep")}}</div></div>
 <h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
-def home(): return render_template_string(HOME,reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
+def home(): return render_template_string(HOME,sb=sidebar_html(),reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
 def run_report(label_path,spec,srows,sdata,extra=None):
@@ -211,6 +224,8 @@ def check():
         for k in ("spec","label"):
             f=request.files[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
         srows=None
+        if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
+        if not paths["label"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".pdf")): raise ValueError(T("badtype_lab"))
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
         return run_report(paths["label"],spec,srows,sdata_for(paths,srows))
