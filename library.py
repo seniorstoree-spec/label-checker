@@ -5,6 +5,7 @@ import storage
 
 LT = {
 "nav_check": ("Quick check", "فحص سريع"),
+"qc_sub": ("Upload a spec and a label, get the differences in a minute", "ارفع المواصفات والملصق واعرف الفروق في دقيقة"),
 "nav_lib": ("Product library", "مكتبة الأصناف"),
 "lib_title": ("Product library", "مكتبة الأصناف"),
 "lib_sub": ("Save each product once with its spec and reference labels, then check new labels against it.", "احفظ كل صنف مرة واحدة بمواصفاته وملصقاته المرجعية، ثم افحص أي ملصق جديد مقابله."),
@@ -82,7 +83,8 @@ if(r.status==413){alert(document.body.dataset.big);location.reload();return;}
 if(r.redirected){location.href=r.url;return;}
 const t=await r.text();document.open();document.write(t);document.close();}));
 </script>"""
-SIDE = """<div class=side-h><b>{{lt('lib_title')}}</b><a class=btn-sm href="/library">+ {{lt('add')}}</a></div>
+SIDE = """<a class="qcard{{ ' on' if active=='quick' else '' }}" href="/"><span class=qi>&#9889;</span><span class=qt><b>{{lt('nav_check')}}</b><small>{{lt('qc_sub')}}</small></span><span class=qa>&#8250;</span></a>
+<div class=side-h><b>{{lt('lib_title')}}</b><a class=btn-sm href="/library">+ {{lt('add')}}</a></div>
 <input type=search id=sq class=sq placeholder="{{lt('search')}}" autocomplete=off>
 <div id=cards class=cards>{% for p in products %}<a class="pc{{ ' act' if p.id==active else '' }}" href="/p/{{p.id}}" data-k="{{ (p.name ~ ' ' ~ p.code) }}"><b>{{p.name}}</b>{% if p.code %}<small>{{p.code}}</small>{% endif %}
 <span class=badges><i class="{{ 'ok' if p.spec else 'no' }}">{{ lt('has_spec') if p.spec else lt('no_spec') }}</i><i>{{p.labels|length}} {{lt('n_labels')}}</i></span></a>{% endfor %}</div>
