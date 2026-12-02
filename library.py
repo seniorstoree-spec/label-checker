@@ -165,6 +165,21 @@ def register(app, d):
                 fp = f"files/{pid}/label-{lid}{ext}"; storage.put(fp, open(path, "rb").read(), mime_of(path)); kind = "file"
             p["labels"].append({"id": lid, "path": fp, "name": os.path.basename(f.filename)[:80], "kind": kind})
 
+    def save_quick(name, code, fspec, flab):
+        idx = storage.load_index(fresh=True)
+        p = {"id": storage.new_id(), "name": name.strip()[:120], "code": (code or "").strip()[:60], "notes": "", "created": int(time.time()), "spec": None, "labels": []}
+        idx["products"].append(p); d_ = tempfile.mkdtemp(); probs = []
+        try:
+            try: fspec.stream.seek(0); store_spec(p, p["id"], fspec, d_)
+            except Exception as e: probs.append("spec: " + str(e)[:200])
+            try: flab.stream.seek(0); store_labels(p, p["id"], [flab], d_)
+            except Exception as e: probs.append("label: " + str(e)[:200])
+            storage.save_index(idx)
+        finally:
+            shutil.rmtree(d_, ignore_errors=True)
+        return p["id"], probs
+    d["save_quick"] = save_quick
+
     @app.route("/f/<path:p>")
     def serve(p):
         if not p.startswith("files/") or ".." in p: abort(404)
