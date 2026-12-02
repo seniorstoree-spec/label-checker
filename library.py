@@ -90,13 +90,14 @@ def lt(k):
 
 IMG_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff")
 
-SHR_JS = """<script>
+SHR_JS = "<script>" + __import__("hosted").SPEC_JS + """
 document.querySelectorAll('form.shr').forEach(f=>f.addEventListener('submit',async e=>{e.preventDefault();
 const s=f.querySelector('.st');if(s)s.textContent=document.body.dataset.reading||'...';f.querySelectorAll('button').forEach(b=>b.disabled=true);
 const fd=new FormData(f);
 for(const inp of f.querySelectorAll('input[type=file]')){const nm=inp.name;const files=[...inp.files];if(!files.length)continue;fd.delete(nm);
  for(const file of files){if(file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.append(nm,blob,nm+'.jpg');}catch(x){fd.append(nm,file,file.name);}}else fd.append(nm,file,file.name);}}
+const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch(f.action,{method:'POST',body:fd});
 if(r.status==413){alert(document.body.dataset.big);location.reload();return;}
 if(r.redirected){location.href=r.url;return;}
@@ -416,4 +417,5 @@ def register(app, d):
             shutil.rmtree(d_, ignore_errors=True)
     d["check_product"] = check_product
     d["depts_of"] = _depts
+
 
