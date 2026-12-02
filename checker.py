@@ -94,6 +94,30 @@ def to_image(path):
     from PIL import Image
     if path.lower().endswith((".png",".jpg",".jpeg")): return path
     out=path+".png"; Image.open(path).convert("RGB").save(out); return out
+DOC_EXT=(".docx",".xlsx",".xlsm",".txt",".csv")
+LABEL_IMG_EXT=(".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")
+LABEL_ANY=LABEL_IMG_EXT+(".pdf",)+DOC_EXT
+def read_label_text(path):
+    """Extract plain text from a Word/Excel/CSV/TXT label file."""
+    p=path.lower()
+    if p.endswith(".docx"):
+        import docx
+        doc=docx.Document(path); parts=[x.text for x in doc.paragraphs if x.text.strip()]
+        for t in doc.tables:
+            for r in t.rows: parts.append(" | ".join(c.text.strip() for c in r.cells))
+        return "\n".join(parts)
+    if p.endswith((".xlsx",".xlsm")):
+        import openpyxl
+        ws=openpyxl.load_workbook(path,data_only=True).active
+        return "\n".join(" | ".join("" if c is None else str(c) for c in row) for row in ws.iter_rows(values_only=True))
+    return open(path,encoding="utf-8-sig",errors="replace").read()
+def label_input(path):
+    """Label as reader input: ('image', image_path) for photos and PDF, ('text', extracted_text) for office/text files."""
+    if path.lower().endswith(DOC_EXT):
+        t=read_label_text(path).strip()
+        if not t: raise ValueError("The label file has no readable text.")
+        return "text",t[:20000]
+    return "image",to_image(path)
 def read_label(img_path, spec, prefer="auto"):
     img_path=to_image(img_path)
     if prefer=="easyocr": import reader2; return reader2.read_easyocr2(img_path,spec)
