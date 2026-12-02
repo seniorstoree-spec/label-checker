@@ -32,7 +32,12 @@ def list_prefix(prefix):
 def new_id():
     return secrets.token_hex(5)
 # ---- the library index: one small JSON document, saved under a new unique name each time (no stale cache) ----
-def load_index():
+_IC = {"t": 0, "d": None}
+def load_index(fresh=False):
+    import copy
+    if not fresh and _IC["d"] is not None and time.time() - _IC["t"] < 20: return copy.deepcopy(_IC["d"])
+    d = _load_index_raw(); _IC["d"] = d; _IC["t"] = time.time(); return copy.deepcopy(d)
+def _load_index_raw():
     names = list_prefix("idx/")
     for n in reversed(names):
         raw = get(n)
@@ -47,3 +52,5 @@ def save_index(d):
     name = "idx/%013d-%s.json" % (int(time.time() * 1000), secrets.token_hex(3))
     put(name, json.dumps(d, ensure_ascii=False).encode("utf-8"), "application/json")
     delete(old)
+    import copy
+    _IC["d"] = copy.deepcopy(d); _IC["t"] = time.time()
