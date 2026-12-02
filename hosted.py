@@ -15,18 +15,29 @@ def provider():
 def read_hosted(img_path, spec):
     p=provider()
     if not p: raise RuntimeError("No reader key configured")
-    url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
-    fl="; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
     mime=mimetypes.guess_type(img_path)[0] or "image/png"
     b64=base64.b64encode(open(img_path,"rb").read()).decode()
+    extra=[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]
+    return _parse(_ask(spec,extra,p),p,"")
+def read_hosted_text(text, spec):
+    """Read a label given as extracted file text (Word/Excel/CSV/TXT) instead of a photo."""
+    p=provider()
+    if not p: raise RuntimeError("No reader key configured")
+    extra=[{"type":"text","text":"The label is given below as text extracted from a file, not as a photo. Read it the same way, using only this text:\n\n"+text[:20000]}]
+    return _parse(_ask(spec,extra,p),p," (from file text)")
+def _ask(spec, extra, p):
+    url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
+    fl="; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
     body={"model":model,"temperature":0,"response_format":{"type":"json_object"},
-          "messages":[{"role":"user","content":[{"type":"text","text":PROMPT%fl},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
+          "messages":[{"role":"user","content":[{"type":"text","text":PROMPT%fl}]+extra}]}
     if p=="groq": body["reasoning_effort"]="none"
     r=requests.post(url,headers={"Authorization":"Bearer "+os.environ[keyenv]},json=body,timeout=100)
     if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
-    txt=r.json()["choices"][0]["message"]["content"]
+    return r.json()["choices"][0]["message"]["content"], model
+def _parse(rm, p, suffix):
+    txt, model = rm
     m=re.search(r"\{.*\}",txt,re.S); d=json.loads(m.group(0))
-    out={"fields":{},"ingredients":d.get("ingredients",{"en":[],"ar":[]}),"reader":f"Hosted vision model ({p}: {model})"}
+    out={"fields":{},"ingredients":d.get("ingredients",{"en":[],"ar":[]}),"reader":f"Hosted vision model ({p}: {model})"+suffix}
     def strip(t):
         return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if t and ":" in t else t
     for f,en,ar in spec["fields"]:
