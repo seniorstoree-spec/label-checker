@@ -24,11 +24,21 @@ table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{p
 .nores{color:#777;font-size:13px}.upbox{border:2px dashed #9db3cc;border-radius:10px;padding:14px;background:#f7faff}.upbox input{background:transparent!important;border:0!important;padding:0!important}.hl{border:2px solid #1a3a5c}
 .thumbs{display:flex;gap:12px;flex-wrap:wrap}.thumbs figure{margin:0;max-width:230px}.thumbs img{max-width:230px;border:1px solid #ddd}.filetile{display:block;border:1px solid #ccc;border-radius:8px;padding:14px;max-width:230px;word-break:break-all}
 input[type=text],input[type=search],textarea{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box;font:inherit}.danger{background:#c62828}.grey{background:#555}details summary{cursor:pointer;color:#1a3a5c}.nav a{color:#fff;margin-inline-end:14px;text-decoration:underline;font-size:14px}
+.qcard{display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#1a3a5c,#2a5f94);color:#fff;border-radius:12px;padding:14px;margin-bottom:14px;text-decoration:none;box-shadow:0 3px 10px #1a3a5c55;border:2px solid transparent}.qcard:hover{filter:brightness(1.1)}.qcard.on{border-color:#ffd54f}.qcard .qi{font-size:26px;background:#ffffff26;border-radius:10px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}.qcard .qt{flex:1;display:flex;flex-direction:column}.qcard b{font-size:17px}.qcard small{color:#d6e4f3;font-size:12px;margin-top:2px;line-height:1.4}.qcard .qa{font-size:26px;opacity:.8}[dir=rtl] .qcard .qa{transform:scaleX(-1)}
+.qc-h{margin:0 0 4px;font-size:22px;color:#1a3a5c}.qc-s{color:#555;margin:0 0 16px;font-size:14px}.qc-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.qc-box{border:2px dashed #9db3cc;border-radius:12px;background:#f7faff;padding:16px;display:flex;flex-direction:column;gap:6px;transition:.15s}.qc-box:hover,.qc-box.drag{border-color:#1a3a5c;background:#eaf2fb}.qc-box.has{border-style:solid;border-color:#2e7d32;background:#f1f9f2}.qc-n{width:28px;height:28px;border-radius:50%;background:#1a3a5c;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}.qc-box label{margin:0;font-size:16px}.qc-box input[type=file]{background:transparent;border:0;padding:4px 0}.qc-fn{font-size:13px;color:#2e7d32;font-weight:600;word-break:break-all;min-height:18px}.qc-go{margin-top:18px;display:flex;align-items:center;gap:14px}.qc-go button{padding:13px 34px;font-size:17px;border-radius:10px;background:#2e7d32}.qc-go button:disabled{background:#999}.qc-steps{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;color:#555;font-size:13px;border-top:1px solid #eee;padding-top:12px}
+@media(max-width:700px){.qc-grid{grid-template-columns:1fr}}
 @media(max-width:850px){.layout{flex-direction:column;padding:14px}.side{width:100%;position:static;max-height:none}}
 @media print{.noprint,.side{display:none}body{background:#fff}}"""
 
 import re as _re
 TX={
+"qc_h":("Quick check","فحص سريع"),
+"qc_s":("One-off comparison: upload the product spec and the label. Nothing is saved. To keep a product and check against it later, add it to the library.","مقارنة سريعة لمرة واحدة: ارفع مواصفات المنتج والملصق. لا يتم حفظ أي شيء. لحفظ صنف والفحص عليه لاحقًا أضفه إلى المكتبة."),
+"qc_1":("Product spec","مواصفات المنتج"),
+"qc_2":("Label to check","الملصق المراد فحصه"),
+"qc_any":("Any format: Excel, CSV, Word, PDF, image or scan","أي صيغة: Excel أو CSV أو Word أو PDF أو صورة أو مسح"),
+"qc_any2":("Photo or PDF of the label","صورة أو PDF للملصق"),
+"qc_st":(["1. Upload both files","2. Review the differences","3. Export to Excel or print"],["١. ارفع الملفين","٢. راجع الفروق","٣. صدّر Excel أو اطبع"]),
 "title":("Label vs Spec Checker","فاحص الملصق مقابل المواصفات"),
 "aid":("review aid","أداة مراجعة"),
 "pw":("Password","كلمة المرور"),
@@ -167,13 +177,14 @@ def login():
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
 HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
-<div class=card><form id=f method=post action=/check enctype=multipart/form-data>
-<label>{{T("spec_l")}} <small>{{T("spec_h")}}</small></label><input type=file id=sp name=spec required>
-<label>{{T("lab_l")}} <small>{{T("lab_h")}}</small></label><input type=file id=lab name=label required>
-<p><button id=b>{{T("check")}}</button> <small id=s></small></p></form>
+<div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
+<div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec required><span class=qc-fn id=fn1></span></div>
+<div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label required><span class=qc-fn id=fn2></span></div></div>
+<div class=qc-go><button id=b>{{T("check")}}</button> <small id=s></small></div>
+<div class=qc-steps>{% for x in qst %}<span>{{x}}</span>{% endfor %}</div></form>
 </div>
 <script>
-const f=document.getElementById('f');
+const f=document.getElementById('f');[['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);});});
 f.addEventListener('submit',async e=>{e.preventDefault();const s=document.getElementById('s');s.textContent={{T('reading')|tojson}};document.getElementById('b').disabled=true;
 const fd=new FormData(f);
 async function shrink(inp,nm){const file=inp.files[0];if(file&&file.type.startsWith('image/')){const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
@@ -205,7 +216,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <div class=warn>{{T("warn_rep")}}</div></div>
 <h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
-def home(): return render_template_string(HOME,sb=sidebar_html(),reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
+def home(): return render_template_string(HOME,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
 def run_report(label_path,spec,srows,sdata,extra=None):
