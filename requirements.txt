@@ -5,3 +5,4 @@ pdfplumber
 pymupdf
 requests
 pillow
+vercel>=0.5
