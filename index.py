@@ -162,8 +162,8 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
     mime=_mt.guess_type(path)[0] or "image/jpeg"
     b64=base64.b64encode(open(path,"rb").read()).decode()
-    where=("Start from the first data row." if not done else "You already transcribed the first %d data rows (the last ones were: %s). Skip them and return the NEXT data rows, in table order."%(done,"; ".join(last or [])))
-    prompt=SPEC_PROMPT.split("Return ONLY JSON")[0]+SPEC_PASS_ADD%(limit,where)
+    where=("Start from the first data row." if not done else ("You already transcribed the first %d data rows. The last row you gave was named \"%s\". Start this part by repeating that exact row, then continue with every row after it in table order, skipping none."%(done,(last or [""])[-1])))
+    prompt=SPEC_PROMPT.split("Return ONLY JSON")[0]+SPEC_PASS_ADD%(limit+1,where)
     body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
           "messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
     if p=="groq": body["reasoning_effort"]="none"
@@ -189,6 +189,7 @@ def read_spec_image(path):
             if str(e)=="SHRINK": raise ValueError("جدول المواصفات في الصورة طويل ولم يُقرأ كاملًا. ارفع المواصفات كملف Excel أو CSV، أو صوّر الجدول أوضح. / The spec table in the image is too long to read.")
             raise
         added=0
+        if rows and new and new[0]["field"]==rows[-1]["field"]: new=new[1:]
         for x in new:
             k=(x["field"],x["en"],x["ar"])
             if k not in seen: seen.add(k); rows.append(x); added+=1
