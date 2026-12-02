@@ -12,6 +12,13 @@ LT = {
 "dept_none":("No department","بدون قسم"),
 "dept_add":("Add department","إضافة قسم"),
 "dept_del":("Delete department (products stay, unassigned)","حذف القسم (الأصناف تبقى بدون قسم)"),
+"add_in":("Add a product in department","إضافة صنف في القسم"),
+"add_dept_side":("Add department","إضافة قسم"),
+"dept_first":("Step 1: create a production department (e.g. Petit Four). Step 2: open it and add its products.","الخطوة ١: أنشئ القسم الإنتاجي (مثل: بيتي فور). الخطوة ٢: افتحه وأضف أصنافه بداخله."),
+"dept_pick":("Press \"Add product\" next to a department to add a product inside it.","اضغط \"إضافة صنف\" بجانب القسم لإضافة صنف بداخله."),
+"dept_req":("Choose a department first, then add the product inside it.","اختر القسم أولًا ثم أضف الصنف بداخله."),
+"dept_add_prod":("Add product","إضافة صنف"),
+"dept_open":("Products in this department","أصناف هذا القسم"),
 "dept_empty":("No products in this department yet.","لا توجد أصناف في هذا القسم بعد."),
 "dept_exists":("This department already exists.","هذا القسم موجود بالفعل."),
 "nav_lib": ("Product library", "مكتبة الأصناف"),
@@ -92,11 +99,11 @@ if(r.redirected){location.href=r.url;return;}
 const t=await r.text();document.open();document.write(t);document.close();}));
 </script>"""
 SIDE = """<a class="qcard{{ ' on' if active=='quick' else '' }}" href="/"><span class=qi>&#9889;</span><span class=qt><b>{{lt('nav_check')}}</b><small>{{lt('qc_sub')}}</small></span><span class=qa>&#8250;</span></a>
-<div class=side-h><b>{{lt('lib_title')}}</b><a class=btn-sm href="/library">+ {{lt('add')}}</a></div>
+<div class=side-h><b>{{lt('lib_title')}}</b><a class=btn-sm href="/library">+ {{lt('add_dept_side')}}</a></div>
 <input type=search id=sq class=sq placeholder="{{lt('search')}}" autocomplete=off>
 <div id=cards class=cards>{% macro card(p) %}<a class="pc{{ ' act' if p.id==active else '' }}" href="/p/{{p.id}}" data-k="{{ (p.name ~ ' ' ~ p.code) }}"><b>{{p.name}}</b>{% if p.code %}<small>{{p.code}}</small>{% endif %}
 <span class=badges><i class="{{ 'ok' if p.spec else 'no' }}">{{ lt('has_spec') if p.spec else lt('no_spec') }}</i><i>{{p.labels|length}} {{lt('n_labels')}}</i></span></a>{% endmacro %}
-{% for g in groups %}<details class=dg open><summary>{{g.name or lt('dept_none')}} <span class=dn>{{g['items']|length}}</span></summary>{% for p in g['items'] %}{{ card(p) }}{% else %}<p class=nores>{{lt('dept_empty')}}</p>{% endfor %}</details>{% endfor %}</div>
+{% for g in groups %}<details class=dg open><summary>{{g.name or lt('dept_none')}} <span class=dn>{{g['items']|length}}</span></summary>{% for p in g['items'] %}{{ card(p) }}{% else %}<p class=nores>{{lt('dept_empty')}}</p>{% endfor %}{% if g.name %}<a class=btn-sm style="display:inline-block;margin:4px 0 8px" href="/library?dept={{g.name|urlencode}}">+ {{lt('dept_add_prod')}}</a>{% endif %}</details>{% endfor %}</div>
 <p id=nores class=nores hidden>{{lt('nores')}}</p>{% if not products and not groups %}<p class=nores>{{lt('empty')}}</p>{% endif %}
 <script>(function(){const q=document.getElementById('sq');if(!q)return;const n=s=>(s||'').toLowerCase().replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي');
 q.addEventListener('input',()=>{const v=n(q.value.trim());let c=0;document.querySelectorAll('#cards .pc').forEach(a=>{const m=!v||n(a.dataset.k).includes(v);a.style.display=m?'':'none';if(m)c++;});document.querySelectorAll('#cards .dg').forEach(g=>{const any=[...g.querySelectorAll('.pc')].some(a=>a.style.display!=='none');g.style.display=(any||!v)?'':'none';if(v&&any)g.open=true;});document.getElementById('nores').hidden=c>0;});})();</script>"""
@@ -207,16 +214,24 @@ def register(app, d):
 
     @app.route("/library")
     def library():
-        body = R("""<div class=card><h2 style="margin-top:0">{{lt('lib_title')}}</h2><small>{{lt('lib_sub')}}</small>
-<form class=shr method=post action=/library/add enctype=multipart/form-data style="margin-top:12px"><label>{{lt('name')}}</label><input type=text name=name required maxlength=120>
+        idx = storage.load_index(fresh=True); depts = _depts(idx)
+        cur = (request.args.get("dept") or "").strip()
+        if cur not in depts: cur = ""
+        prods = sorted(idx["products"], key=lambda p: p["name"].lower())
+        groups = [{"name": n, "items": [p for p in prods if p.get("dept") == n]} for n in depts]
+        body = R("""<div class=card id=depts><h2 style="margin-top:0">{{lt('depts')}}</h2><small>{{lt('dept_first')}}</small>
+<form method=post action=/dept/add style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input type=text name=dname required maxlength=80 placeholder="{{lt('dept_name')}}" style="flex:1;min-width:200px"><button>{{lt('dept_add')}}</button></form>
+{% if groups %}<p><small>{{lt('dept_pick')}}</small></p>{% endif %}
+{% for g in groups %}<div style="border-top:1px solid #eee;padding:8px 0{{ ';background:#f3f8ff' if g.name==cur else '' }}"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>{{g.name}} <span class=dn>{{g['items']|length}}</span></b>
+<span style="display:flex;gap:6px"><a class=btn-sm href="/library?dept={{g.name|urlencode}}#addp">+ {{lt('dept_add_prod')}}</a>
+<form method=post action=/dept/delete onsubmit="return confirm({{lt('dept_del')|tojson}})" style="margin:0"><input type=hidden name=dname value="{{g.name}}"><button class="grey" style="padding:4px 12px;font-size:13px">{{lt('delete')}}</button></form></span></div>
+{% for p in g['items'] %}<div style="padding:2px 12px"><a href="/p/{{p.id}}">{{p.name}}</a>{% if p.code %} <small>({{p.code}})</small>{% endif %}</div>{% endfor %}</div>{% endfor %}</div>
+{% if cur %}<div class=card id=addp><h3 style="margin-top:0">{{lt('add_in')}}: {{cur}}</h3>
+<form class=shr method=post action=/library/add enctype=multipart/form-data><input type=hidden name=dept value="{{cur}}"><label>{{lt('name')}}</label><input type=text name=name required maxlength=120>
 <label>{{lt('code')}}</label><input type=text name=code maxlength=60>
-<label>{{lt('dept')}}</label><select name=dept class=dsel><option value="">{{lt('dept_none')}}</option>{% for d in depts %}<option value="{{d}}"{{ ' selected' if d==cur else '' }}>{{d}}</option>{% endfor %}</select>
 <label>{{lt('add_spec_opt')}}</label><div class=upbox><input type=file name=spec></div>
 <label>{{lt('add_lab_opt')}}</label><div class=upbox><input type=file name=label multiple></div>
-<p><button>{{lt('add')}}</button> <small class=st></small></p></form></div>
-<div class=card><h3 style="margin-top:0">{{lt('depts')}}</h3>
-<form method=post action=/dept/add style="display:flex;gap:8px;flex-wrap:wrap"><input type=text name=dname required maxlength=80 placeholder="{{lt('dept_name')}}" style="flex:1;min-width:200px"><button>{{lt('dept_add')}}</button></form>
-{% for d in depts %}<form method=post action=/dept/delete onsubmit="return confirm({{lt('del_conf')|tojson}})" style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #eee;padding:6px 0"><b>{{d}}</b><input type=hidden name=dname value="{{d}}"><button class="grey" style="padding:4px 12px;font-size:13px">{{lt('dept_del')}}</button></form>{% endfor %}</div>""", depts=_depts(storage.load_index()), cur="")
+<p><button>{{lt('add')}}</button> <small class=st></small></p></form></div>{% endif %}""", groups=groups, cur=cur)
         return page(body)
 
     def _depts(idx):
@@ -231,7 +246,8 @@ def register(app, d):
         idx = storage.load_index(fresh=True)
         if n and n not in _depts(idx):
             idx.setdefault("depts", []).append(n); storage.save_index(idx)
-        return redirect("/library")
+        from urllib.parse import quote
+        return redirect("/library?dept=" + quote(n) + "#addp")
 
     @app.route("/dept/delete", methods=["POST"])
     def dept_del():
@@ -247,6 +263,7 @@ def register(app, d):
         name = (request.form.get("name") or "").strip()
         if not name: return err(lt("name_req"))
         idx = storage.load_index(fresh=True)
+        if (request.form.get("dept") or "").strip() not in _depts(idx): return err(lt("dept_req"))
         p = {"id": storage.new_id(), "name": name[:120], "code": (request.form.get("code") or "").strip()[:60], "notes": "", "created": int(time.time()), "spec": None, "labels": [], "dept": (request.form.get("dept") or "").strip()[:80]}
         idx["products"].append(p); d_ = tempfile.mkdtemp(); problem = None; olds = []
         try:
