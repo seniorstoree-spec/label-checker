@@ -49,7 +49,7 @@ LT = {
 "label_up": ("Add reference label (image or PDF)", "إضافة ملصق مرجعي (صورة أو PDF)"),
 "chk_t": ("Check a new label against this product", "فحص ملصق جديد مقابل هذا الصنف"),
 "chk_label": ("New label", "الملصق الجديد"),
-"chk_label_h": ("(photo or PDF)", "(صورة أو PDF)"),
+"chk_label_h": ("(any format: photo, PDF, Word, Excel or text)", "(أي صيغة: صورة أو PDF أو Word أو Excel أو نص)"),
 "chk_spec": ("New spec (optional)", "مواصفات جديدة (اختياري)"),
 "chk_spec_h": ("(used instead of the saved spec for this check only; the saved spec is not changed)", "(تُستخدم بدل المحفوظة في هذا الفحص فقط، ولا تتغير المحفوظة)"),
 "chk_go": ("Check label", "افحص الملصق"),
@@ -72,7 +72,7 @@ LT = {
 "home_hint":("Pick a product from the list, or add a new one.","اختر صنفًا من القائمة، أو أضف صنفًا جديدًا."),
 "unread":("Saved but NOT read: this file type cannot be parsed. It cannot be used for comparison. Upload Excel, CSV, Word, PDF or an image instead.","تم حفظ الملف لكن لم يُقرأ: هذا النوع لا يمكن تحليله، ولا يصلح للمقارنة. ارفع Excel أو CSV أو Word أو PDF أو صورة بدلًا منه."),
 "file_tile":("Saved file (not shown)","ملف محفوظ (غير معروض)"),
-"lab_unread":("This file type cannot be read as a label. Use an image or a PDF.","لا يمكن قراءة هذا النوع كملصق. استخدم صورة أو PDF."),
+"lab_unread":("This file type cannot be read as a label. Use an image, PDF, Word, Excel or a text file.","لا يمكن قراءة هذا النوع كملصق. استخدم صورة أو PDF أو Word أو Excel أو ملف نصي."),
 "lab_saved_file":("Saved as a file only (not an image): it is stored but not shown or compared.","حُفظ كملف فقط (ليس صورة): محفوظ لكنه غير معروض ولا يُقارن."),
 "too_big":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
 "spec_err_saved":("The product was created, but the spec could not be saved:","تم إنشاء الصنف لكن تعذر حفظ المواصفات:"),
@@ -121,7 +121,7 @@ def register(app, d):
     read_spec_image = lambda p: d["read_spec_image"](p); parse_spec = lambda p: d["parse_spec"](p)
     to_image = lambda p: d["to_image"](p); sr_html = lambda r: d["sr_html"](r)
     PARSE_SPEC = (".xlsx", ".xlsm", ".csv", ".txt", ".docx", ".pdf")
-    LABEL_OK = IMG_EXT + (".pdf",)
+    LABEL_OK = IMG_EXT + (".pdf", ".docx", ".xlsx", ".xlsm", ".txt", ".csv")
 
     def R(tpl, **kw):
         return render_template_string(tpl, lt=lt, T=T, **kw)
@@ -180,7 +180,7 @@ def register(app, d):
         for f in files:
             if not f.filename: continue
             path = save_upload(f, d_); ext = os.path.splitext(path)[1].lower(); lid = secrets.token_hex(3)
-            if ext in LABEL_OK:
+            if ext in IMG_EXT + (".pdf",):
                 img = to_image(path); e2 = os.path.splitext(img)[1].lower()
                 if e2 not in (".png", ".jpg", ".jpeg"): e2 = ".png"
                 fp = f"files/{pid}/label-{lid}{e2}"; storage.put(fp, open(img, "rb").read(), mime_of(fp)); kind = "image"
