@@ -39,13 +39,13 @@ def read_hosted(img_path, spec):
     mime=mimetypes.guess_type(img_path)[0] or "image/png"
     b64=base64.b64encode(open(img_path,"rb").read()).decode()
     extra=[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]
-    return _read(extra,spec,p,"")
+    return _read_full(extra,spec,p,"")
 def read_hosted_text(text, spec):
     """Read a label given as extracted file text (Word/Excel/CSV/TXT) instead of a photo."""
     p=provider()
     if not p: raise RuntimeError("No reader key configured")
     extra=[{"type":"text","text":"The label is given below as text extracted from a file, not as a photo. Read it the same way, using only this text:\n\n"+text[:20000]}]
-    return _read(extra,spec,p," (from file text)")
+    return _read_full(extra,spec,p," (from file text)")
 def _ask(spec, extra, p):
     url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
     fl="; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
@@ -66,6 +66,17 @@ def _read(extra, spec, p, suffix):
         a=_read(extra,{**spec,"fields":flds[:mid]},p,suffix)
         b=_read(extra,{**spec,"fields":flds[mid:]},p,suffix)
         a["fields"].update(b["fields"]); return a
+def _read_full(extra, spec, p, suffix):
+    """Read, then re-read once any field the model returned empty in both languages (same prompt, same path)."""
+    out=_read(extra,spec,p,suffix)
+    miss=[x for x in spec["fields"] if not any((out["fields"].get(x[0],{}).get(l) or (None,0))[0] for l in ("en","ar"))]
+    if miss and len(miss)<len(spec["fields"]):
+        try:
+            r2=_read(extra,{**spec,"fields":miss},p,suffix)
+            for k,v in r2["fields"].items():
+                if any((v.get(l) or (None,0))[0] for l in ("en","ar")): out["fields"][k]=v
+        except Exception: pass
+    return out
 def _parse(rm, spec, p, suffix):
     txt, model = rm
     m=re.search(r"\{.*\}",txt,re.S); d=json.loads(m.group(0))
@@ -127,3 +138,4 @@ async function specPre(blob, st, hdr){
   return rows;
 }
 """
+

@@ -150,10 +150,23 @@ def cmp(spec,lab,conf,ocr=False):
         if re.search(r"\d\s+\d",lab) and re.sub(r"\s","",norm(spec))!=re.sub(r"\s","",norm(lab)): return "Unreadable","Gap or missing digit in the reading","Check the printed digits"
     if norm(spec)==norm(lab) or (lnorm(spec)==lnorm(lab) and re.search(r'[\u0600-\u06FF]',spec)): return "Match","",""
     return "Different","",f"Label should read: {spec}"
+def _zip_ing(i):
+    e,a=split_ing(i.get("en")),split_ing(i.get("ar"))
+    n=max(len(e),len(a),1)
+    return [(e[k] if k<len(e) else "",a[k] if k<len(a) else "") for k in range(n)]
+def strip_pfx(t):
+    """Same label-prefix strip the label reader applies, used on BOTH sides so the same text compares equal."""
+    return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if t and ":" in t else t
+def split_ing(t):
+    """Same comma split for spec and label ingredient lists (so one long spec cell equals the label's list)."""
+    t=re.sub(r"^[^:,]{1,20}:\s*","",t).strip() if t and ":" in t else (t or "")
+    return [p.strip() for p in re.split(r"[,،]",t) if p.strip()]
 def compare(spec,lab):
     rows=[]
+    spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
     for f,en,ar in spec["fields"]:
         for lang,sv in (("en",en),("ar",ar)):
+            sv=strip_pfx(sv)
             if not sv: continue
             lv,conf=lab["fields"].get(f,{}).get(lang,(None,0.0))
             st,note,fix=cmp(sv,lv,conf,lab.get('ocr',False))
@@ -243,4 +256,5 @@ def _build(segs,spec,reader):
 
 def read_easyocr(img_path, spec):
     return _build(_segs_v1(img_path),spec,"EasyOCR local (single pass)")
+
 
