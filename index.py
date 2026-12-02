@@ -140,13 +140,15 @@ def read_spec_image(path):
     url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
     mime=_mt.guess_type(path)[0] or "image/jpeg"
     b64=base64.b64encode(open(path,"rb").read()).decode()
-    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},
+    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
           "messages":[{"role":"user","content":[{"type":"text","text":SPEC_PROMPT},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
     if p=="groq": body["reasoning_effort"]="none"
-    r=_rq.post(url,headers={"Authorization":"Bearer "+os.environ[keyenv]},json=body,timeout=100)
-    if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
-    txt=r.json()["choices"][0]["message"]["content"]
-    m=_re.search(r"\{.*\}",txt,_re.S); d=json.loads(m.group(0))
+    ch=hosted._post(url,os.environ[keyenv],body,p)["choices"][0]
+    txt=ch["message"]["content"]
+    if (ch.get("finish_reason") or "")=="length": raise ValueError("جدول المواصفات في الصورة طويل ولم يُقرأ كاملًا. ارفع المواصفات كملف Excel أو CSV، أو صوّر الجدول أوضح. / The spec table in the image is too long to read in one pass; upload it as Excel or CSV.")
+    m=_re.search(r"\{.*\}",txt,_re.S)
+    try: d=json.loads(m.group(0))
+    except Exception: raise ValueError("تعذرت قراءة جدول المواصفات من الصورة. استخدم صورة أوضح أو ملف Excel أو CSV. / Could not read the spec table from the image.")
     out=[]
     for x in d.get("rows",[]):
         if not isinstance(x,dict): continue
@@ -302,3 +304,4 @@ def export():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
+
