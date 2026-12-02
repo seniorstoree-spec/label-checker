@@ -25,7 +25,13 @@ TX={
 "enter":("Enter","دخول"),
 "badpw":("Wrong password.","كلمة المرور غير صحيحة."),
 "spec_l":("Product spec / data sheet","مواصفات المنتج / ورقة البيانات"),
-"spec_h":("(Excel .xlsx, CSV, Word .docx, or PDF table: Field | English | Arabic)","(ملف Excel بصيغة xlsx أو CSV أو Word بصيغة docx أو جدول PDF بالأعمدة: الحقل | الإنجليزي | العربي)"),
+"spec_h":("(Excel .xlsx, CSV, Word .docx, PDF table, or a photo/scan of the sheet: Field | English | Arabic)","(ملف Excel بصيغة xlsx أو CSV أو Word بصيغة docx أو جدول PDF أو صورة/مسح للورقة بالأعمدة: الحقل | الإنجليزي | العربي)"),
+"sr_t":("Spec as read from the image","المواصفات كما قُرئت من الصورة"),
+"sr_w":("The spec was read from a photo. Check this table against your sheet: rows marked best guess may be misread and are never treated as certain.","المواصفات قُرئت من صورة. راجع هذا الجدول مع ورقتك: السطور المعلّمة بتخمين قد تكون مقروءة بشكل خاطئ ولا تُعتبر مؤكدة."),
+"sr_h":(["Field","English","Arabic","Reading"],["الحقل","الإنجليزي","العربي","القراءة"]),
+"sr_ok":("clear","واضح"),
+"sr_g":("best guess, verify by eye","تخمين، افحصه بالعين"),
+"sr_img":("Uploaded spec","المواصفات المرفوعة"),
 "lab_l":("Label","الملصق"),
 "lab_h":("(photo or PDF)","(صورة أو PDF)"),
 "check":("Check label","افحص الملصق"),
@@ -87,6 +93,37 @@ def tn(x,L):
         m=_re.match(p,x,_re.S)
         if m: return f(m)
     return x
+import requests as _rq, mimetypes as _mt
+SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
+Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}]}"""
+def read_spec_image(path):
+    p=hosted.provider()
+    if not p: raise RuntimeError("No reader key configured")
+    url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
+    mime=_mt.guess_type(path)[0] or "image/jpeg"
+    b64=base64.b64encode(open(path,"rb").read()).decode()
+    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},
+          "messages":[{"role":"user","content":[{"type":"text","text":SPEC_PROMPT},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
+    if p=="groq": body["reasoning_effort"]="none"
+    r=_rq.post(url,headers={"Authorization":"Bearer "+os.environ[keyenv]},json=body,timeout=100)
+    if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
+    txt=r.json()["choices"][0]["message"]["content"]
+    m=_re.search(r"\{.*\}",txt,_re.S); d=json.loads(m.group(0))
+    out=[]
+    for x in d.get("rows",[]):
+        if not isinstance(x,dict): continue
+        f=str(x.get("field") or "").strip(); en=str(x.get("en") or "").strip(); ar=str(x.get("ar") or "").strip()
+        try: c=float(x.get("conf",0) or 0)
+        except Exception: c=0.0
+        if not f or f.lower() in ("field","الحقل") or not (en or ar): continue
+        if "?" in en+ar: c=min(c,0.4)
+        out.append({"field":f,"en":en,"ar":ar,"conf":c})
+    if not out: raise ValueError("No spec table could be read from the image. Use a sharper photo with the columns Field | English | Arabic.")
+    scal,ing=[],[]
+    for x in out:
+        if x["field"].lower().startswith("ingredient"): ing.append({"en":x["en"],"ar":x["ar"]})
+        else: scal.append((x["field"],x["en"],x["ar"]))
+    return {"fields":scal,"ingredients":ing},out
 def authed():
     if not PW: return False
     try: return ser.loads(request.cookies.get("lc",""),max_age=60*60*12)=="ok"
@@ -115,16 +152,17 @@ def login():
     return render_template_string(LOGIN,bad=False,**ctx())
 HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small></header><main>
 <div class=card><form id=f method=post action=/check enctype=multipart/form-data>
-<label>{{T("spec_l")}} <small>{{T("spec_h")}}</small></label><input type=file name=spec accept=".xlsx,.csv,.docx,.pdf" required>
+<label>{{T("spec_l")}} <small>{{T("spec_h")}}</small></label><input type=file id=sp name=spec accept=".xlsx,.csv,.docx,.pdf,image/*" required>
 <label>{{T("lab_l")}} <small>{{T("lab_h")}}</small></label><input type=file id=lab name=label accept="image/*,.pdf" required>
 <p><button id=b>{{T("check")}}</button> <small id=s></small></p></form>
 <div class=warn>{{T("reader")}}: <b>{{reader}}</b>. {{T("warn_home")}}</div></div>
 <script>
 const f=document.getElementById('f');
 f.addEventListener('submit',async e=>{e.preventDefault();const s=document.getElementById('s');s.textContent={{T('reading')|tojson}};document.getElementById('b').disabled=true;
-const fd=new FormData(f);const file=document.getElementById('lab').files[0];
-if(file&&file.type.startsWith('image/')){const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
-const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set('label',blob,'label.jpg');}
+const fd=new FormData(f);
+async function shrink(inp,nm){const file=inp.files[0];if(file&&file.type.startsWith('image/')){const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}}
+await shrink(document.getElementById('lab'),'label');await shrink(document.getElementById('sp'),'spec');
 const r=await fetch('/check',{method:'POST',body:fd});const t=await r.text();document.open();document.write(t);document.close();});
 </script></main>"""
 def tbl(rows,L="ar"):
@@ -135,13 +173,21 @@ def tbl(rows,L="ar"):
         lab=("<i>"+html.escape(r["label"])+"</i><br><span class=gtag>"+T("guess",L)+" ("+str(int((r.get("conf") or 0)*100))+"%)</span>") if r.get("guess") else html.escape(r["label"])
         o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{html.escape(r["spec"])}</td><td class="{ar}">{lab}</td><td><span class=pill style="background:{COL[r["status"]]}">{T("bestguess",L) if r.get("guess") else (ST_AR[r["status"]] if L=="ar" else r["status"])}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
     return o+"</table>"
+def sr_html(srows):
+    L=lang(); th=TX["sr_h"][1 if L=="ar" else 0]
+    o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
+    for x in srows:
+        g=x["conf"]<0.6
+        tag=("<span class=gtag>"+T("sr_g",L)+" ("+str(int(x["conf"]*100))+"%)</span>") if g else T("sr_ok",L)
+        o+=f'<tr{" style=background:#fff8e1" if g else ""}><td>{html.escape(tfield(x["field"],L))}</td><td class=ltr>{html.escape(x["en"])}</td><td class=rtl>{html.escape(x["ar"])}</td><td>{tag}</td></tr>'
+    return o+"</table>"
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br><img src="{{img}}"></div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for k,c in cnt %}<span style="background:{{COL[k]}}">{{(ST[k] if L=="ar" else k)}}: {{c}}</span>{% endfor %}
 <div class=warn>{{T("warn_rep")}}</div></div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div><h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
+<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
 def home(): return render_template_string(HOME,reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
 @app.route("/check",methods=["POST"])
@@ -150,13 +196,18 @@ def check():
     try:
         for k in ("spec","label"):
             f=request.files[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
-        spec=parse_spec(paths["spec"]); img=to_image(paths["label"]); lab=hosted.read_hosted(img,spec)
+        srows=None
+        if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
+        else: spec=parse_spec(paths["spec"])
+        img=to_image(paths["label"]); lab=hosted.read_hosted(img,spec)
         rows=compare(spec,lab)
-        data=base64.b64encode(open(img,"rb").read()).decode(); mime="image/png" if img.endswith(".png") else "image/jpeg"
+        data=base64.b64encode(open(img,"rb").read()).decode()
+        sdata=("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
+        mime="image/png" if img.endswith(".png") else "image/jpeg"
         cnt={}
         for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
         issues=[r for r in rows if r["status"]!="Match"]
-        return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=f"data:{mime};base64,{data}",n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False))
+        return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=f"data:{mime};base64,{data}",n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "")
     except Exception as e:
         return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
     finally:
