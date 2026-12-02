@@ -26,6 +26,7 @@ table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{p
 input[type=text],input[type=search],textarea{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box;font:inherit}.danger{background:#c62828}.grey{background:#555}details summary{cursor:pointer;color:#1a3a5c}.nav a{color:#fff;margin-inline-end:14px;text-decoration:underline;font-size:14px}
 .qcard{display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#1a3a5c,#2a5f94);color:#fff;border-radius:12px;padding:14px;margin-bottom:14px;text-decoration:none;box-shadow:0 3px 10px #1a3a5c55;border:2px solid transparent}.qcard:hover{filter:brightness(1.1)}.qcard.on{border-color:#ffd54f}.qcard .qi{font-size:26px;background:#ffffff26;border-radius:10px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}.qcard .qt{flex:1;display:flex;flex-direction:column}.qcard b{font-size:17px}.qcard small{color:#d6e4f3;font-size:12px;margin-top:2px;line-height:1.4}.qcard .qa{font-size:26px;opacity:.8}[dir=rtl] .qcard .qa{transform:scaleX(-1)}
 .qc-save{margin:14px 0 4px;padding:12px;border:1px solid #dfe3e8;border-radius:10px;background:#fafbfc}.qs-l{display:flex;gap:8px;align-items:center;font-weight:600;margin:0}.qs-l input{width:auto}.qs-f{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}.qs-f input{flex:1;min-width:180px}.qs-f[hidden]{display:none}.saved{background:#e8f5e9;border-inline-start:4px solid #2e7d32;padding:12px;border-radius:6px;margin-bottom:14px}
+select.dsel{width:100%;padding:9px;border:1px solid #bbb;border-radius:8px;box-sizing:border-box;font:inherit;background:#fff}details.dg{margin-bottom:10px}details.dg>summary{font-weight:700;color:#1a3a5c;padding:6px 2px;cursor:pointer}.dn{background:#eceff3;border-radius:10px;padding:1px 8px;font-size:11px;color:#555}details.dg .pc{margin-bottom:8px}
 .qc-h{margin:0 0 4px;font-size:22px;color:#1a3a5c}.qc-s{color:#555;margin:0 0 16px;font-size:14px}.qc-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.qc-box{border:2px dashed #9db3cc;border-radius:12px;background:#f7faff;padding:16px;display:flex;flex-direction:column;gap:6px;transition:.15s}.qc-box:hover,.qc-box.drag{border-color:#1a3a5c;background:#eaf2fb}.qc-box.has{border-style:solid;border-color:#2e7d32;background:#f1f9f2}.qc-n{width:28px;height:28px;border-radius:50%;background:#1a3a5c;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}.qc-box label{margin:0;font-size:16px}.qc-box input[type=file]{background:transparent;border:0;padding:4px 0}.qc-fn{font-size:13px;color:#2e7d32;font-weight:600;word-break:break-all;min-height:18px}.qc-go{margin-top:18px;display:flex;align-items:center;gap:14px}.qc-go button{padding:13px 34px;font-size:17px;border-radius:10px;background:#2e7d32}.qc-go button:disabled{background:#999}.qc-steps{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;color:#555;font-size:13px;border-top:1px solid #eee;padding-top:12px}
 @media(max-width:700px){.qc-grid{grid-template-columns:1fr}}
 @media(max-width:850px){.layout{flex-direction:column;padding:14px}.side{width:100%;position:static;max-height:none}}
@@ -37,6 +38,9 @@ TX={
 "qc_s":("One-off comparison: upload the product spec and the label. Nothing is saved. To keep a product and check against it later, add it to the library.","مقارنة سريعة لمرة واحدة: ارفع مواصفات المنتج والملصق. لا يتم حفظ أي شيء. لحفظ صنف والفحص عليه لاحقًا أضفه إلى المكتبة."),
 "qc_1":("Product spec","مواصفات المنتج"),
 "qc_2":("Label to check","الملصق المراد فحصه"),
+"qp_l":("Or pick a stored product as the spec","أو اختر صنفًا محفوظًا من المكتبة كمواصفات"),
+"qp_none":("Upload a spec file instead","— ارفع ملف مواصفات بدلًا من ذلك —"),
+"qp_hint":("The saved spec of this product is used. Just upload the printed label to check.","هيتم استخدام المواصفات المحفوظة لهذا الصنف. ارفع الملصق المطبوع فقط للفحص."),
 "qs_chk":("Also save this product to the library (spec + label)","احفظ هذا الصنف أيضًا في المكتبة (المواصفات + الملصق)"),
 "qs_name":("Product name","اسم الصنف"),
 "qs_code":("Code (optional)","الكود (اختياري)"),
@@ -185,9 +189,10 @@ def login():
     return render_template_string(LOGIN,bad=False,**ctx())
 HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
-<div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec required><span class=qc-fn id=fn1></span></div>
+<div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec required><span class=qc-fn id=fn1></span>
+{% if groups %}<label for=pp style="margin-top:12px">{{T("qp_l")}}</label><select id=pp name=product_id class=dsel onchange="var v=this.value;document.getElementById('sp').required=!v;document.getElementById('sp').disabled=!!v;document.getElementById('ph').hidden=!v;document.getElementById('svw').style.display=v?'none':''"><option value="">{{T("qp_none")}}</option>{% for g in groups %}<optgroup label="{{g.name or ''}}">{% for p in g['items'] %}<option value="{{p.id}}">{{p.name}}{% if p.code %} ({{p.code}}){% endif %}{% if not p.spec %} *{% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
 <div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label required><span class=qc-fn id=fn2></span></div></div>
-<div class=qc-save><label class=qs-l><input type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}</label>
+<div class=qc-save id=svw><label class=qs-l><input type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}</label>
 <div id=svf hidden class=qs-f><input type=text id=svn name=save_name maxlength=120 placeholder="{{T('qs_name')}}"><input type=text name=save_code maxlength=60 placeholder="{{T('qs_code')}}"></div></div>
 <div class=qc-go><button id=b>{{T("check")}}</button> <small id=s></small></div>
 <div class=qc-steps>{% for x in qst %}<span>{{x}}</span>{% endfor %}</div></form>
@@ -225,7 +230,15 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <div class=warn>{{T("warn_rep")}}</div></div>
 <h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
-def home(): return render_template_string(HOME,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
+def home():
+    import storage
+    try:
+        idx=storage.load_index(); ps=sorted(idx["products"],key=lambda p:p["name"].lower()); names=depts_of(idx)
+        groups=[{"name":n,"items":[p for p in ps if p.get("dept")==n]} for n in names]; groups=[g for g in groups if g["items"]]
+        un=[p for p in ps if not p.get("dept")]
+        if un: groups.append({"name":"","items":un})
+    except Exception: groups=[]
+    return render_template_string(HOME,groups=groups,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
 def run_report(label_path,spec,srows,sdata,extra=None):
@@ -239,8 +252,11 @@ def run_report(label_path,spec,srows,sdata,extra=None):
     return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=f"data:{mime};base64,{data}",n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
 @app.route("/check",methods=["POST"])
 def check():
+    if request.form.get("product_id"):
+        return check_product_fn(request.form["product_id"])
     d=tempfile.mkdtemp(); paths={}
     try:
+        if not request.files.get("spec") or not request.files["spec"].filename: raise ValueError(T("qp_none"))
         for k in ("spec","label"):
             f=request.files[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
         srows=None
@@ -275,4 +291,4 @@ def export():
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
 import library
 library.register(app,globals())
-sidebar_save=globals()["save_quick"]
+sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
