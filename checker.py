@@ -101,10 +101,23 @@ def read_label_text(path):
     """Extract plain text from a Word/Excel/CSV/TXT label file."""
     p=path.lower()
     if p.endswith(".docx"):
-        import docx
+        import docx, zipfile, re as _x, html as _h
         doc=docx.Document(path); parts=[x.text for x in doc.paragraphs if x.text.strip()]
         for t in doc.tables:
             for r in t.rows: parts.append(" | ".join(c.text.strip() for c in r.cells))
+        # headers, footers and text boxes are not in doc.paragraphs: pull their text runs straight from the XML parts
+        def runs(xml): return _x.sub(r"\s+"," "," ".join(_h.unescape(t) for t in _x.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml))).strip()
+        with zipfile.ZipFile(path) as z:
+            names=set(z.namelist())
+            for n in sorted(names):
+                if _x.fullmatch(r"word/(header|footer|footnotes|endnotes)\d*\.xml", n):
+                    line=runs(z.read(n).decode("utf-8","ignore"))
+                    if line: parts.append(line)
+            if "word/document.xml" in names:
+                x=z.read("word/document.xml").decode("utf-8","ignore")
+                for b in _x.findall(r"<w:txbxContent>(.*?)</w:txbxContent>", x, _x.S):
+                    line=runs(b)
+                    if line: parts.append(line)
         return "\n".join(parts)
     if p.endswith((".xlsx",".xlsm")):
         import openpyxl
@@ -230,3 +243,4 @@ def _build(segs,spec,reader):
 
 def read_easyocr(img_path, spec):
     return _build(_segs_v1(img_path),spec,"EasyOCR local (single pass)")
+
