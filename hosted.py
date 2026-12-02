@@ -115,11 +115,12 @@ async function specPre(blob, st, hdr){
     if(!j || j.error || j.wait || j.shrink) throw new Error((j&&j.error)||(ar?'القارئ مشغول. حاول بعد دقيقة.':'Reader busy. Try again in a minute.'));
     if(j.total) total=j.total;
     var added=0;
-    (j.rows||[]).forEach(function(x){ var k=x.field+'|'+x.en+'|'+x.ar; if(!seen[k]){ seen[k]=1; rows.push(x); added++; } });
+    var jr=(j.rows||[]).slice(); if(rows.length&&jr.length&&jr[0].field===rows[rows.length-1].field) jr.shift();
+    jr.forEach(function(x){ var k=x.field+'|'+x.en+'|'+x.ar; if(!seen[k]){ seen[k]=1; rows.push(x); added++; } });
     if(!j.more) break;
     if(!added) break;
   }
-  if(total && rows.length < total*0.9){
+  if(total && rows.length < total){
     if(!confirm(ar?('تم قراءة '+rows.length+' صف من حوالي '+total+'. ممكن صفوف ناقصة. تكمل؟'):('Read '+rows.length+' of about '+total+' rows. Some may be missing. Continue?'))) throw new Error(ar?'اتلغى. صوّر الجدول أوضح أو ارفعه Excel.':'Cancelled. Use a sharper photo or upload Excel.');
   }
   say(ar?('تمت قراءة '+rows.length+' صف في '+el()+' ث. جاري المقارنة...'):('Read '+rows.length+' rows in '+el()+'s. Comparing...'));
