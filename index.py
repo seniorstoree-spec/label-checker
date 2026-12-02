@@ -39,7 +39,6 @@ TX={
 "reader":("Reader","القارئ"),
 "notcfg":("NOT CONFIGURED (no reader key)","غير مُعدّ (لا يوجد مفتاح قارئ)"),
 "hosted":("Hosted vision model","نموذج رؤية مستضاف"),
-"warn_home":("Review aid only. Photos are sent to the reader provider for reading. Do not upload real company files unless approved.","أداة مراجعة فقط. الصور تُرسل إلى مزوّد القراءة ليقرأها. لا ترفع ملفات الشركة الحقيقية إلا بعد الموافقة."),
 "export":("Export Excel","تصدير Excel"),
 "print":("Print / PDF","طباعة / PDF"),
 "new":("New check","فحص جديد"),
@@ -155,7 +154,7 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 <label>{{T("spec_l")}} <small>{{T("spec_h")}}</small></label><input type=file id=sp name=spec accept=".xlsx,.csv,.docx,.pdf,image/*" required>
 <label>{{T("lab_l")}} <small>{{T("lab_h")}}</small></label><input type=file id=lab name=label accept="image/*,.pdf" required>
 <p><button id=b>{{T("check")}}</button> <small id=s></small></p></form>
-<div class=warn>{{T("reader")}}: <b>{{reader}}</b>. {{T("warn_home")}}</div></div>
+</div>
 <script>
 const f=document.getElementById('f');
 f.addEventListener('submit',async e=>{e.preventDefault();const s=document.getElementById('s');s.textContent={{T('reading')|tojson}};document.getElementById('b').disabled=true;
