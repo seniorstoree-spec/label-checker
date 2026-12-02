@@ -195,7 +195,6 @@ def register(app, d):
             shutil.rmtree(d_, ignore_errors=True)
         return p["id"], probs
     d["save_quick"] = save_quick
-    d["depts_of"] = _depts
 
     @app.route("/f/<path:p>")
     def serve(p):
@@ -377,3 +376,4 @@ def register(app, d):
         finally:
             shutil.rmtree(d_, ignore_errors=True)
     d["check_product"] = check_product
+    d["depts_of"] = _depts
