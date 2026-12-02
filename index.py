@@ -134,23 +134,12 @@ def tn(x,L):
 import requests as _rq, mimetypes as _mt
 SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
 Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}]}"""
-def read_spec_image(path):
-    p=hosted.provider()
-    if not p: raise RuntimeError("No reader key configured")
-    url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
-    mime=_mt.guess_type(path)[0] or "image/jpeg"
-    b64=base64.b64encode(open(path,"rb").read()).decode()
-    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
-          "messages":[{"role":"user","content":[{"type":"text","text":SPEC_PROMPT},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
-    if p=="groq": body["reasoning_effort"]="none"
-    ch=hosted._post(url,os.environ[keyenv],body,p)["choices"][0]
-    txt=ch["message"]["content"]
-    if (ch.get("finish_reason") or "")=="length": raise ValueError("جدول المواصفات في الصورة طويل ولم يُقرأ كاملًا. ارفع المواصفات كملف Excel أو CSV، أو صوّر الجدول أوضح. / The spec table in the image is too long to read in one pass; upload it as Excel or CSV.")
-    m=_re.search(r"\{.*\}",txt,_re.S)
-    try: d=json.loads(m.group(0))
-    except Exception: raise ValueError("تعذرت قراءة جدول المواصفات من الصورة. استخدم صورة أوضح أو ملف Excel أو CSV. / Could not read the spec table from the image.")
+SPEC_PASS_ADD="""
+This table may be long, so you read it in parts. Return at most %d data rows in this part. %s
+Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}], "more": true or false, "total_rows": integer, your estimate of how many data rows the whole table has}. Set more to true if data rows remain after the ones you return, otherwise false."""
+def _clean_rows(raw):
     out=[]
-    for x in d.get("rows",[]):
+    for x in raw:
         if not isinstance(x,dict): continue
         f=str(x.get("field") or "").strip(); en=str(x.get("en") or "").strip(); ar=str(x.get("ar") or "").strip()
         try: c=float(x.get("conf",0) or 0)
@@ -158,12 +147,73 @@ def read_spec_image(path):
         if not f or f.lower() in ("field","الحقل") or not (en or ar): continue
         if "?" in en+ar: c=min(c,0.4)
         out.append({"field":f,"en":en,"ar":ar,"conf":c})
+    return out
+def _spec_from_rows(out):
     if not out: raise ValueError("No spec table could be read from the image. Use a sharper photo with the columns Field | English | Arabic.")
     scal,ing=[],[]
     for x in out:
         if x["field"].lower().startswith("ingredient"): ing.append({"en":x["en"],"ar":x["ar"]})
         else: scal.append((x["field"],x["en"],x["ar"]))
     return {"fields":scal,"ingredients":ing},out
+def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
+    """One part of a long spec table. Returns (rows, more, total). Raises hosted.RateWait when nowait and the free tier is busy; ValueError('SHRINK') when the reply was cut off."""
+    p=hosted.provider()
+    if not p: raise RuntimeError("No reader key configured")
+    url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
+    mime=_mt.guess_type(path)[0] or "image/jpeg"
+    b64=base64.b64encode(open(path,"rb").read()).decode()
+    where=("Start from the first data row." if not done else "You already transcribed the first %d data rows (the last ones were: %s). Skip them and return the NEXT data rows, in table order."%(done,"; ".join(last or [])))
+    prompt=SPEC_PROMPT.split("Return ONLY JSON")[0]+SPEC_PASS_ADD%(limit,where)
+    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
+          "messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
+    if p=="groq": body["reasoning_effort"]="none"
+    ch=hosted._post(url,os.environ[keyenv],body,p,nowait=nowait)["choices"][0]
+    if (ch.get("finish_reason") or "")=="length": raise ValueError("SHRINK")
+    m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
+    try: d=json.loads(m.group(0))
+    except Exception: raise ValueError("تعذرت قراءة جدول المواصفات من الصورة. استخدم صورة أوضح أو ملف Excel أو CSV. / Could not read the spec table from the image.")
+    try: total=int(d.get("total_rows") or 0)
+    except Exception: total=0
+    return _clean_rows(d.get("rows",[])), bool(d.get("more")), total
+def read_spec_image(path):
+    sr=request.form.get("spec_rows") if request else None
+    if sr:
+        try: return _spec_from_rows(_clean_rows(json.loads(sr)))
+        except ValueError: raise
+        except Exception: pass
+    rows,seen,done,last,limit=[],set(),0,None,10
+    for _ in range(16):
+        try: new,more,total=read_spec_pass(path,done,last,limit)
+        except ValueError as e:
+            if str(e)=="SHRINK" and limit>2: limit=max(2,limit//2); continue
+            if str(e)=="SHRINK": raise ValueError("جدول المواصفات في الصورة طويل ولم يُقرأ كاملًا. ارفع المواصفات كملف Excel أو CSV، أو صوّر الجدول أوضح. / The spec table in the image is too long to read.")
+            raise
+        added=0
+        for x in new:
+            k=(x["field"],x["en"],x["ar"])
+            if k not in seen: seen.add(k); rows.append(x); added+=1
+        done=len(rows); last=[x["field"] for x in rows[-2:]]
+        if not more or not added: break
+    return _spec_from_rows(rows)
+@app.route("/spec_read",methods=["POST"])
+def spec_read():
+    d=tempfile.mkdtemp()
+    try:
+        f=request.files.get("spec")
+        if not f: return json.dumps({"error":T("qp_none")}),400,{"Content-Type":"application/json"}
+        pth=d+"/s.jpg"; f.save(pth)
+        try: last=json.loads(request.form.get("last") or "[]")
+        except Exception: last=[]
+        try:
+            rows,more,total=read_spec_pass(pth,int(request.form.get("done") or 0),[str(x) for x in last][:2],max(2,min(12,int(request.form.get("limit") or 10))),nowait=True)
+        except hosted.RateWait as w: return json.dumps({"wait":w.secs}),200,{"Content-Type":"application/json"}
+        except ValueError as e:
+            if str(e)=="SHRINK": return json.dumps({"shrink":True}),200,{"Content-Type":"application/json"}
+            return json.dumps({"error":str(e)[:300]},ensure_ascii=False),400,{"Content-Type":"application/json"}
+        except Exception as e: return json.dumps({"error":str(e)[:300]},ensure_ascii=False),400,{"Content-Type":"application/json"}
+        return json.dumps({"rows":rows,"more":more,"total":total},ensure_ascii=False),200,{"Content-Type":"application/json"}
+    finally:
+        import shutil; shutil.rmtree(d,ignore_errors=True)
 def authed():
     return True  # login removed at the owner's request: the tool opens with no password
 @app.before_request
@@ -172,7 +222,7 @@ def gate():
 LOGIN="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b></header><main><div class=card style="max-width:420px;margin:auto"><form method=post>
 <label>{{T("pw")}}</label><input type=password name=pw autofocus required><p><button>{{T("enter")}}</button></p>{% if bad %}<div class=warn>{{T("badpw")}}</div>{% endif %}</form></div></main>"""
 def ctx():
-    L=lang(); return dict(css=CSS,L=L,D="rtl" if L=="ar" else "ltr",T=T,OL="en" if L=="ar" else "ar",OLN="English" if L=="ar" else "العربية")
+    L=lang(); return dict(spj=hosted.SPEC_JS,css=CSS,L=L,D="rtl" if L=="ar" else "ltr",T=T,OL="en" if L=="ar" else "ar",OLN="English" if L=="ar" else "العربية")
 @app.route("/lang")
 def setlang():
     l=request.args.get("l","ar"); l=l if l in ("ar","en") else "ar"
@@ -199,7 +249,7 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 <div class=qc-go><button id=b>{{T("check")}}</button> <small id=s></small></div>
 <div class=qc-steps>{% for x in qst %}<span>{{x}}</span>{% endfor %}</div></form>
 </div>
-<script>
+<script>{{spj|safe}}</script><script>
 const f=document.getElementById('f');[['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);});});
 const G={{gj|safe}};const pd=document.getElementById('pd'),pp=document.getElementById('pp');
 function prodChanged(){const v=pp?pp.value:'';const sp=document.getElementById('sp');sp.required=!v;sp.disabled=!!v;const ph=document.getElementById('ph');if(ph)ph.hidden=!v;document.getElementById('svw').style.display=v?'none':'';}
@@ -209,6 +259,7 @@ const fd=new FormData(f);
 async function shrink(inp,nm){const file=inp.files[0];if(file&&file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
 const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}catch(x){}}}
 await shrink(document.getElementById('lab'),'label');await shrink(document.getElementById('sp'),'spec');
+const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
 def tbl(rows,L="ar"):
@@ -304,4 +355,5 @@ def export():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
+
 
