@@ -25,6 +25,7 @@ table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{p
 .thumbs{display:flex;gap:12px;flex-wrap:wrap}.thumbs figure{margin:0;max-width:230px}.thumbs img{max-width:230px;border:1px solid #ddd}.filetile{display:block;border:1px solid #ccc;border-radius:8px;padding:14px;max-width:230px;word-break:break-all}
 input[type=text],input[type=search],textarea{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box;font:inherit}.danger{background:#c62828}.grey{background:#555}details summary{cursor:pointer;color:#1a3a5c}.nav a{color:#fff;margin-inline-end:14px;text-decoration:underline;font-size:14px}
 .qcard{display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#1a3a5c,#2a5f94);color:#fff;border-radius:12px;padding:14px;margin-bottom:14px;text-decoration:none;box-shadow:0 3px 10px #1a3a5c55;border:2px solid transparent}.qcard:hover{filter:brightness(1.1)}.qcard.on{border-color:#ffd54f}.qcard .qi{font-size:26px;background:#ffffff26;border-radius:10px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}.qcard .qt{flex:1;display:flex;flex-direction:column}.qcard b{font-size:17px}.qcard small{color:#d6e4f3;font-size:12px;margin-top:2px;line-height:1.4}.qcard .qa{font-size:26px;opacity:.8}[dir=rtl] .qcard .qa{transform:scaleX(-1)}
+.qc-save{margin:14px 0 4px;padding:12px;border:1px solid #dfe3e8;border-radius:10px;background:#fafbfc}.qs-l{display:flex;gap:8px;align-items:center;font-weight:600;margin:0}.qs-l input{width:auto}.qs-f{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}.qs-f input{flex:1;min-width:180px}.qs-f[hidden]{display:none}.saved{background:#e8f5e9;border-inline-start:4px solid #2e7d32;padding:12px;border-radius:6px;margin-bottom:14px}
 .qc-h{margin:0 0 4px;font-size:22px;color:#1a3a5c}.qc-s{color:#555;margin:0 0 16px;font-size:14px}.qc-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.qc-box{border:2px dashed #9db3cc;border-radius:12px;background:#f7faff;padding:16px;display:flex;flex-direction:column;gap:6px;transition:.15s}.qc-box:hover,.qc-box.drag{border-color:#1a3a5c;background:#eaf2fb}.qc-box.has{border-style:solid;border-color:#2e7d32;background:#f1f9f2}.qc-n{width:28px;height:28px;border-radius:50%;background:#1a3a5c;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}.qc-box label{margin:0;font-size:16px}.qc-box input[type=file]{background:transparent;border:0;padding:4px 0}.qc-fn{font-size:13px;color:#2e7d32;font-weight:600;word-break:break-all;min-height:18px}.qc-go{margin-top:18px;display:flex;align-items:center;gap:14px}.qc-go button{padding:13px 34px;font-size:17px;border-radius:10px;background:#2e7d32}.qc-go button:disabled{background:#999}.qc-steps{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;color:#555;font-size:13px;border-top:1px solid #eee;padding-top:12px}
 @media(max-width:700px){.qc-grid{grid-template-columns:1fr}}
 @media(max-width:850px){.layout{flex-direction:column;padding:14px}.side{width:100%;position:static;max-height:none}}
@@ -36,6 +37,12 @@ TX={
 "qc_s":("One-off comparison: upload the product spec and the label. Nothing is saved. To keep a product and check against it later, add it to the library.","مقارنة سريعة لمرة واحدة: ارفع مواصفات المنتج والملصق. لا يتم حفظ أي شيء. لحفظ صنف والفحص عليه لاحقًا أضفه إلى المكتبة."),
 "qc_1":("Product spec","مواصفات المنتج"),
 "qc_2":("Label to check","الملصق المراد فحصه"),
+"qs_chk":("Also save this product to the library (spec + label)","احفظ هذا الصنف أيضًا في المكتبة (المواصفات + الملصق)"),
+"qs_name":("Product name","اسم الصنف"),
+"qs_code":("Code (optional)","الكود (اختياري)"),
+"qs_ok":("Saved to the library as","تم الحفظ في المكتبة باسم"),
+"qs_open":("Open product","فتح الصنف"),
+"qs_bad":("Could not save to the library:","تعذر الحفظ في المكتبة:"),
 "qc_any":("Any format: Excel, CSV, Word, PDF, image or scan","أي صيغة: Excel أو CSV أو Word أو PDF أو صورة أو مسح"),
 "qc_any2":("Photo or PDF of the label","صورة أو PDF للملصق"),
 "qc_st":(["1. Upload both files","2. Review the differences","3. Export to Excel or print"],["١. ارفع الملفين","٢. راجع الفروق","٣. صدّر Excel أو اطبع"]),
@@ -180,6 +187,8 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
 <div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec required><span class=qc-fn id=fn1></span></div>
 <div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label required><span class=qc-fn id=fn2></span></div></div>
+<div class=qc-save><label class=qs-l><input type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}</label>
+<div id=svf hidden class=qs-f><input type=text id=svn name=save_name maxlength=120 placeholder="{{T('qs_name')}}"><input type=text name=save_code maxlength=60 placeholder="{{T('qs_code')}}"></div></div>
 <div class=qc-go><button id=b>{{T("check")}}</button> <small id=s></small></div>
 <div class=qc-steps>{% for x in qst %}<span>{{x}}</span>{% endfor %}</div></form>
 </div>
@@ -239,7 +248,16 @@ def check():
         if not paths["label"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".pdf")): raise ValueError(T("badtype_lab"))
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
-        return run_report(paths["label"],spec,srows,sdata_for(paths,srows))
+        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows))
+        if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
+            try:
+                pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),request.files["spec"],request.files["label"])
+                nm=html.escape(request.form["save_name"].strip()[:120])
+                b=f'<div class="saved noprint"><b>{T("qs_ok")}: {nm}</b> <a class=btn href="/p/{pid}">{T("qs_open")}</a>'+("".join(f"<br><small>{html.escape(x)}</small>" for x in probs))+'</div>'
+            except Exception as e:
+                b=f'<div class=warn>{T("qs_bad")} {html.escape(str(e)[:200])}</div>'
+            out=out.replace("<main>","<main>"+b,1)
+        return out
     except Exception as e:
         return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
     finally:
@@ -257,3 +275,4 @@ def export():
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
 import library
 library.register(app,globals())
+sidebar_save=globals()["save_quick"]
