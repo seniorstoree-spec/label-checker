@@ -11,11 +11,13 @@ Return ONLY JSON: {"fields": {<field name>: {"en": {"text": str|null, "conf": 0-
 conf is how sure you are of the exact characters (1 = perfectly sharp and certain). Fields to find (name: what the spec says, only to tell you which line to look for, do not copy it): %s"""
 class TooLarge(Exception): pass
 class Busy(Exception): pass
+class RateWait(Exception):
+    def __init__(s,secs): s.secs=secs
 MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","800") or "800")
 def _wait_secs(txt):
     m=re.search(r"try again in ([\d.]+)s", txt or "")
     return min(float(m.group(1))+1.0, 60.0) if m else None
-def _post(url, key, body, p):
+def _post(url, key, body, p, nowait=False):
     """One POST with retries. 429s on free tiers are per-minute budgets: wait for the stated window and retry. 'Request too large' means max_tokens exceeds the tier cap: shrink it and retry."""
     for attempt in range(5):
         r=requests.post(url,headers={"Authorization":"Bearer "+key},json=body,timeout=100)
@@ -23,6 +25,7 @@ def _post(url, key, body, p):
             txt=r.text[:300]
             if "oo large" in txt and body.get("max_tokens",0)>400:
                 body["max_tokens"]=400; continue
+            if nowait: raise RateWait(_wait_secs(txt) or 20)
             time.sleep(_wait_secs(txt) or min(10*(attempt+1),45)); continue
         if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
         return r.json()
@@ -87,3 +90,39 @@ def _parse(rm, spec, p, suffix):
     out["ingredients"]=ing
     return out
 
+
+
+SPEC_JS = r"""
+async function specPre(blob, st, hdr){
+  var ar=document.documentElement.lang==='ar', rows=[], seen={}, total=0, lim=10, t0=Date.now();
+  function say(m){ if(st) st.textContent=m; }
+  function el(){ return Math.round((Date.now()-t0)/1000); }
+  for(var pass=1; pass<=16; pass++){
+    var g=new FormData(); g.append('spec',blob,'spec.jpg'); g.append('done',rows.length);
+    g.append('last',JSON.stringify(rows.slice(-2).map(function(r){return r.field;}))); g.append('limit',lim);
+    var j=null;
+    for(var tries=0; tries<12; tries++){
+      say(ar?('جاري قراءة جدول المواصفات: جزء '+pass+' (تم '+rows.length+' صف) ... '+el()+' ث'):('Reading spec table: part '+pass+' ('+rows.length+' rows so far) ... '+el()+'s'));
+      var r=await fetch('/spec_read',{method:'POST',body:g}); var txt=await r.text();
+      try{ j=JSON.parse(txt); }catch(e){ throw new Error(ar?'تعذرت قراءة الجدول (رد غير متوقع من الخادم).':'Spec read failed (unexpected server reply).'); }
+      if(j.wait){
+        for(var s=Math.ceil(j.wait); s>0; s--){ say(ar?('القارئ المجاني بيستنى حد الدقيقة: جزء '+pass+'، تم '+rows.length+' صف، استنى '+s+' ث ('+el()+' ث)'):('Free reader limit, waiting '+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
+        continue;
+      }
+      if(j.shrink){ lim=Math.max(2,Math.floor(lim/2)); g.set('limit',lim); continue; }
+      break;
+    }
+    if(!j || j.error || j.wait || j.shrink) throw new Error((j&&j.error)||(ar?'القارئ مشغول. حاول بعد دقيقة.':'Reader busy. Try again in a minute.'));
+    if(j.total) total=j.total;
+    var added=0;
+    (j.rows||[]).forEach(function(x){ var k=x.field+'|'+x.en+'|'+x.ar; if(!seen[k]){ seen[k]=1; rows.push(x); added++; } });
+    if(!j.more) break;
+    if(!added) break;
+  }
+  if(total && rows.length < total*0.9){
+    if(!confirm(ar?('تم قراءة '+rows.length+' صف من حوالي '+total+'. ممكن صفوف ناقصة. تكمل؟'):('Read '+rows.length+' of about '+total+' rows. Some may be missing. Continue?'))) throw new Error(ar?'اتلغى. صوّر الجدول أوضح أو ارفعه Excel.':'Cancelled. Use a sharper photo or upload Excel.');
+  }
+  say(ar?('تمت قراءة '+rows.length+' صف في '+el()+' ث. جاري المقارنة...'):('Read '+rows.length+' rows in '+el()+'s. Comparing...'));
+  return rows;
+}
+"""
