@@ -1,5 +1,5 @@
 """Hosted vision reader (OpenAI-compatible chat API: Groq, OpenRouter, or Gemini's compat endpoint). Key and provider come from env vars."""
-import os, json, base64, re, mimetypes, requests
+import os, json, base64, re, mimetypes, time, requests
 PROVIDERS={
  "groq":("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","GROQ_MODEL","qwen/qwen3.8-27b"),
  "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
@@ -9,6 +9,24 @@ PROMPT="""You read a food product label photo for a quality-control review. Tran
 If text is blurry, cut off, glared or unclear: still give your best reading, put ? for any single character you cannot tell, and give a LOW confidence (below 0.5). If a line does not exist on the label, set text to null.
 Return ONLY JSON: {"fields": {<field name>: {"en": {"text": str|null, "conf": 0-1}, "ar": {"text": str|null, "conf": 0-1}}}, "ingredients": {"en": [str], "ar": [str]}}
 conf is how sure you are of the exact characters (1 = perfectly sharp and certain). Fields to find (name: what the spec says, only to tell you which line to look for, do not copy it): %s"""
+class TooLarge(Exception): pass
+class Busy(Exception): pass
+MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","800") or "800")
+def _wait_secs(txt):
+    m=re.search(r"try again in ([\d.]+)s", txt or "")
+    return min(float(m.group(1))+1.0, 60.0) if m else None
+def _post(url, key, body, p):
+    """One POST with retries. 429s on free tiers are per-minute budgets: wait for the stated window and retry. 'Request too large' means max_tokens exceeds the tier cap: shrink it and retry."""
+    for attempt in range(5):
+        r=requests.post(url,headers={"Authorization":"Bearer "+key},json=body,timeout=100)
+        if r.status_code==429:
+            txt=r.text[:300]
+            if "oo large" in txt and body.get("max_tokens",0)>400:
+                body["max_tokens"]=400; continue
+            time.sleep(_wait_secs(txt) or min(10*(attempt+1),45)); continue
+        if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
+        return r.json()
+    raise Busy("خدمة القراءة مشغولة الآن (ضغط على خدمة القراءة). انتظر دقيقة ثم أعد المحاولة. / The reader service is rate-limited; wait a minute and try again.")
 def provider():
     p=os.environ.get("READER_PROVIDER","groq").lower()
     return p if p in PROVIDERS and os.environ.get(PROVIDERS[p][1]) else None
@@ -18,22 +36,33 @@ def read_hosted(img_path, spec):
     mime=mimetypes.guess_type(img_path)[0] or "image/png"
     b64=base64.b64encode(open(img_path,"rb").read()).decode()
     extra=[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]
-    return _parse(_ask(spec,extra,p),spec,p,"")
+    return _read(extra,spec,p,"")
 def read_hosted_text(text, spec):
     """Read a label given as extracted file text (Word/Excel/CSV/TXT) instead of a photo."""
     p=provider()
     if not p: raise RuntimeError("No reader key configured")
     extra=[{"type":"text","text":"The label is given below as text extracted from a file, not as a photo. Read it the same way, using only this text:\n\n"+text[:20000]}]
-    return _parse(_ask(spec,extra,p),spec,p," (from file text)")
+    return _read(extra,spec,p," (from file text)")
 def _ask(spec, extra, p):
     url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
     fl="; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
-    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},
+    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":MAX_OUT,
           "messages":[{"role":"user","content":[{"type":"text","text":PROMPT%fl}]+extra}]}
     if p=="groq": body["reasoning_effort"]="none"
-    r=requests.post(url,headers={"Authorization":"Bearer "+os.environ[keyenv]},json=body,timeout=100)
-    if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
-    return r.json()["choices"][0]["message"]["content"], model
+    ch=_post(url,os.environ[keyenv],body,p)["choices"][0]
+    if (ch.get("finish_reason") or "")=="length": raise TooLarge("reply was cut off at max_tokens")
+    return ch["message"]["content"], model
+def _read(extra, spec, p, suffix):
+    """Read the label; if the reply is too long for the tier, split the fields into halves and read them in separate calls, then merge."""
+    try:
+        return _parse(_ask(spec,extra,p),spec,p,suffix)
+    except TooLarge:
+        flds=spec["fields"]
+        if len(flds)<2: raise
+        mid=(len(flds)+1)//2
+        a=_read(extra,{**spec,"fields":flds[:mid]},p,suffix)
+        b=_read(extra,{**spec,"fields":flds[mid:]},p,suffix)
+        a["fields"].update(b["fields"]); return a
 def _parse(rm, spec, p, suffix):
     txt, model = rm
     m=re.search(r"\{.*\}",txt,re.S); d=json.loads(m.group(0))
@@ -57,3 +86,4 @@ def _parse(rm, spec, p, suffix):
         ing[lang]=split
     out["ingredients"]=ing
     return out
+
