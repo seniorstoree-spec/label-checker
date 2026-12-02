@@ -1,7 +1,7 @@
 import os, io, json, uuid, base64, hmac, html, time, tempfile
 from flask import Flask, request, render_template_string, redirect, make_response, send_file, abort
 from itsdangerous import URLSafeTimedSerializer, BadSignature
-from checker import parse_spec, compare, to_image
+from checker import parse_spec, compare, to_image, label_input, LABEL_ANY
 import hosted
 app=Flask(__name__)
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
@@ -41,6 +41,9 @@ TX={
 "qp_l":("Or pick a stored product as the spec","أو اختر صنفًا محفوظًا من المكتبة كمواصفات"),
 "qp_none":("Upload a spec file instead","— ارفع ملف مواصفات بدلًا من ذلك —"),
 "qp_hint":("The saved spec of this product is used. Just upload the printed label to check.","هيتم استخدام المواصفات المحفوظة لهذا الصنف. ارفع الملصق المطبوع فقط للفحص."),
+"qp_dept":("— pick the department —","— اختر القسم —"),
+"qp_prod":("— pick the product —","— اختر الصنف —"),
+"qp_nodept":("No department","بدون قسم"),
 "qs_chk":("Also save this product to the library (spec + label)","احفظ هذا الصنف أيضًا في المكتبة (المواصفات + الملصق)"),
 "qs_name":("Product name","اسم الصنف"),
 "qs_code":("Code (optional)","الكود (اختياري)"),
@@ -48,7 +51,7 @@ TX={
 "qs_open":("Open product","فتح الصنف"),
 "qs_bad":("Could not save to the library:","تعذر الحفظ في المكتبة:"),
 "qc_any":("Any format: Excel, CSV, Word, PDF, image or scan","أي صيغة: Excel أو CSV أو Word أو PDF أو صورة أو مسح"),
-"qc_any2":("Photo or PDF of the label","صورة أو PDF للملصق"),
+"qc_any2":("Any format: photo, PDF, Word, Excel or text","أي صيغة: صورة أو PDF أو Word أو Excel أو نص"),
 "qc_st":(["1. Upload both files","2. Review the differences","3. Export to Excel or print"],["١. ارفع الملفين","٢. راجع الفروق","٣. صدّر Excel أو اطبع"]),
 "title":("Label vs Spec Checker","فاحص الملصق مقابل المواصفات"),
 "aid":("review aid","أداة مراجعة"),
@@ -65,7 +68,7 @@ TX={
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
 "toobig":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
 "badtype_spec":("This spec file type cannot be read. Use Excel, CSV, Word, PDF, TXT or an image.","نوع ملف المواصفات هذا لا يمكن قراءته. استخدم Excel أو CSV أو Word أو PDF أو TXT أو صورة."),
-"badtype_lab":("This label file type cannot be read. Use an image or a PDF.","نوع ملف الملصق هذا لا يمكن قراءته. استخدم صورة أو PDF."),
+"badtype_lab":("This label file type cannot be read. Use an image, PDF, Word, Excel or a text file.","نوع ملف الملصق هذا لا يمكن قراءته. استخدم صورة أو PDF أو Word أو Excel أو ملف نصي."),
 "lib_nav":("Product library","مكتبة الأصناف"),
 "lib_ref":("Reference labels for","الملصقات المرجعية لـ"),
 "lab_l":("Label","الملصق"),
@@ -160,13 +163,10 @@ def read_spec_image(path):
         else: scal.append((x["field"],x["en"],x["ar"]))
     return {"fields":scal,"ingredients":ing},out
 def authed():
-    if not PW: return False
-    try: return ser.loads(request.cookies.get("lc",""),max_age=60*60*12)=="ok"
-    except BadSignature: return False
+    return True  # login removed at the owner's request: the tool opens with no password
 @app.before_request
 def gate():
-    if request.path in ("/login","/lang"): return
-    if not authed(): return redirect("/login")
+    return
 LOGIN="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b></header><main><div class=card style="max-width:420px;margin:auto"><form method=post>
 <label>{{T("pw")}}</label><input type=password name=pw autofocus required><p><button>{{T("enter")}}</button></p>{% if bad %}<div class=warn>{{T("badpw")}}</div>{% endif %}</form></div></main>"""
 def ctx():
@@ -190,7 +190,7 @@ def login():
 HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
 <div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec required><span class=qc-fn id=fn1></span>
-{% if groups %}<label for=pp style="margin-top:12px">{{T("qp_l")}}</label><select id=pp name=product_id class=dsel onchange="var v=this.value;document.getElementById('sp').required=!v;document.getElementById('sp').disabled=!!v;document.getElementById('ph').hidden=!v;document.getElementById('svw').style.display=v?'none':''"><option value="">{{T("qp_none")}}</option>{% for g in groups %}<optgroup label="{{g.name or ''}}">{% for p in g['items'] %}<option value="{{p.id}}">{{p.name}}{% if p.code %} ({{p.code}}){% endif %}{% if not p.spec %} *{% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
+{% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
 <div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label required><span class=qc-fn id=fn2></span></div></div>
 <div class=qc-save id=svw><label class=qs-l><input type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}</label>
 <div id=svf hidden class=qs-f><input type=text id=svn name=save_name maxlength=120 placeholder="{{T('qs_name')}}"><input type=text name=save_code maxlength=60 placeholder="{{T('qs_code')}}"></div></div>
@@ -199,10 +199,13 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 </div>
 <script>
 const f=document.getElementById('f');[['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);});});
+const G={{gj|safe}};const pd=document.getElementById('pd'),pp=document.getElementById('pp');
+function prodChanged(){const v=pp?pp.value:'';const sp=document.getElementById('sp');sp.required=!v;sp.disabled=!!v;const ph=document.getElementById('ph');if(ph)ph.hidden=!v;document.getElementById('svw').style.display=v?'none':'';}
+if(pd&&pp){pd.addEventListener('change',()=>{pp.innerHTML='';if(pd.value===''){pp.hidden=true;prodChanged();return;}const g=G[+pd.value];const o0=document.createElement('option');o0.value='';o0.textContent={{T('qp_prod')|tojson}};pp.appendChild(o0);for(const p of g.items){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+(p.code?' ('+p.code+')':'')+(p.spec?'':' *');pp.appendChild(o);}pp.hidden=false;prodChanged();});pp.addEventListener('change',prodChanged);}
 f.addEventListener('submit',async e=>{e.preventDefault();const s=document.getElementById('s');s.textContent={{T('reading')|tojson}};document.getElementById('b').disabled=true;
 const fd=new FormData(f);
-async function shrink(inp,nm){const file=inp.files[0];if(file&&file.type.startsWith('image/')){const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
-const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}}
+async function shrink(inp,nm){const file=inp.files[0];if(file&&file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}catch(x){}}}
 await shrink(document.getElementById('lab'),'label');await shrink(document.getElementById('sp'),'spec');
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
@@ -225,7 +228,7 @@ def sr_html(srows):
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
-<div class=top><div class=card><small>{{T("uploaded")}}</small><br><img src="{{img}}"></div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
+<div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for k,c in cnt %}<span style="background:{{COL[k]}}">{{(ST[k] if L=="ar" else k)}}: {{c}}</span>{% endfor %}
 <div class=warn>{{T("warn_rep")}}</div></div>
 <h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
@@ -238,18 +241,25 @@ def home():
         un=[p for p in ps if not p.get("dept")]
         if un: groups.append({"name":"","items":un})
     except Exception: groups=[]
-    return render_template_string(HOME,groups=groups,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
+    gj=json.dumps([{"name":g["name"],"items":[{"id":p["id"],"name":p["name"],"code":p.get("code",""),"spec":bool(p.get("spec"))} for p in g["items"]]} for g in groups]).replace("</","<\\/")
+    return render_template_string(HOME,groups=groups,gj=gj,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
 def run_report(label_path,spec,srows,sdata,extra=None):
-    img=to_image(label_path); lab=hosted.read_hosted(img,spec)
+    kind,payload=label_input(label_path)
+    if kind=="image":
+        lab=hosted.read_hosted(payload,spec)
+        data=base64.b64encode(open(payload,"rb").read()).decode()
+        mime="image/png" if payload.endswith(".png") else "image/jpeg"
+        limg=f'<img src="data:{mime};base64,{data}">'
+    else:
+        lab=hosted.read_hosted_text(payload,spec)
+        limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
     rows=compare(spec,lab)
-    data=base64.b64encode(open(img,"rb").read()).decode()
-    mime="image/png" if img.endswith(".png") else "image/jpeg"
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"]!="Match"]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=f"data:{mime};base64,{data}",n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
 @app.route("/check",methods=["POST"])
 def check():
     if request.form.get("product_id"):
@@ -261,7 +271,7 @@ def check():
             f=request.files[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
-        if not paths["label"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".pdf")): raise ValueError(T("badtype_lab"))
+        if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
         out=run_report(paths["label"],spec,srows,sdata_for(paths,srows))
