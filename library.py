@@ -45,6 +45,22 @@ LT = {
 "name_req": ("Enter a product name.", "اكتب اسم الصنف."),
 "rows": ("rows", "سطر"),
 "saved_spec_img": ("Saved spec image", "صورة المواصفات المحفوظة"),
+"search":("Search products...","ابحث في الأصناف..."),
+"nores":("No matching products.","لا توجد نتائج."),
+"s1":("1. Reference spec","١) المواصفات المرجعية"),
+"s2":("2. Reference labels","٢) الملصقات المرجعية"),
+"s3":("Check a new label against this product","افحص ملصقًا جديدًا مقابل هذا الصنف"),
+"add_spec_opt":("Spec file or photo (optional, can be added later)","ملف المواصفات أو صورة (اختياري، ويمكن إضافته لاحقًا)"),
+"add_lab_opt":("Reference labels, images or PDF (optional)","الملصقات المرجعية، صور أو PDF (اختياري)"),
+"pick":("Choose file","اختر ملفًا"),
+"home_hint":("Pick a product from the list, or add a new one.","اختر صنفًا من القائمة، أو أضف صنفًا جديدًا."),
+"unread":("Saved but NOT read: this file type cannot be parsed. It cannot be used for comparison. Upload Excel, CSV, Word, PDF or an image instead.","تم حفظ الملف لكن لم يُقرأ: هذا النوع لا يمكن تحليله، ولا يصلح للمقارنة. ارفع Excel أو CSV أو Word أو PDF أو صورة بدلًا منه."),
+"file_tile":("Saved file (not shown)","ملف محفوظ (غير معروض)"),
+"lab_unread":("This file type cannot be read as a label. Use an image or a PDF.","لا يمكن قراءة هذا النوع كملصق. استخدم صورة أو PDF."),
+"lab_saved_file":("Saved as a file only (not an image): it is stored but not shown or compared.","حُفظ كملف فقط (ليس صورة): محفوظ لكنه غير معروض ولا يُقارن."),
+"too_big":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
+"spec_err_saved":("The product was created, but the spec could not be saved:","تم إنشاء الصنف لكن تعذر حفظ المواصفات:"),
+"open_file":("Open file","فتح الملف"),
 "ref_t": ("Reference labels", "الملصقات المرجعية"),
 }
 def _L():
@@ -54,39 +70,56 @@ def lt(k):
 
 IMG_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff")
 
-PAGE = """<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}
-.nav a{color:#fff;margin-inline-end:14px;text-decoration:underline;font-size:14px}.prow{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #e3e3e3;padding:10px 0}
-.prow:last-child{border-bottom:0}.thumbs{display:flex;gap:12px;flex-wrap:wrap}.thumbs figure{margin:0;max-width:230px}.thumbs img{max-width:230px;border:1px solid #ddd}
-input[type=text],textarea{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box;font:inherit}.danger{background:#c62828}.grey{background:#555}.inl{display:inline}</style>
-<header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <span class="nav noprint">&nbsp; <a href="/">{{lt("nav_check")}}</a><a href="/library">{{lt("nav_lib")}}</a></span></header><main>
-{% if not persist %}<div class=warn>{{lt("not_persist")}}</div>{% endif %}
-{% if msg %}<div class=warn>{{msg}}</div>{% endif %}
-{{body|safe}}
-</main>
-<script>
+SHR_JS = """<script>
 document.querySelectorAll('form.shr').forEach(f=>f.addEventListener('submit',async e=>{e.preventDefault();
-const s=f.querySelector('.st');if(s)s.textContent={{lt('reading')|tojson}};f.querySelectorAll('button').forEach(b=>b.disabled=true);
+const s=f.querySelector('.st');if(s)s.textContent=document.body.dataset.reading||'...';f.querySelectorAll('button').forEach(b=>b.disabled=true);
 const fd=new FormData(f);
 for(const inp of f.querySelectorAll('input[type=file]')){const nm=inp.name;const files=[...inp.files];if(!files.length)continue;fd.delete(nm);
  for(const file of files){if(file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.append(nm,blob,nm+'.jpg');}catch(x){fd.append(nm,file,file.name);}}else fd.append(nm,file,file.name);}}
 const r=await fetch(f.action,{method:'POST',body:fd});
+if(r.status==413){alert(document.body.dataset.big);location.reload();return;}
 if(r.redirected){location.href=r.url;return;}
 const t=await r.text();document.open();document.write(t);document.close();}));
 </script>"""
+SIDE = """<div class=side-h><b>{{lt('lib_title')}}</b><a class=btn-sm href="/library">+ {{lt('add')}}</a></div>
+<input type=search id=sq class=sq placeholder="{{lt('search')}}" autocomplete=off>
+<div id=cards class=cards>{% for p in products %}<a class="pc{{ ' act' if p.id==active else '' }}" href="/p/{{p.id}}" data-k="{{ (p.name ~ ' ' ~ p.code) }}"><b>{{p.name}}</b>{% if p.code %}<small>{{p.code}}</small>{% endif %}
+<span class=badges><i class="{{ 'ok' if p.spec else 'no' }}">{{ lt('has_spec') if p.spec else lt('no_spec') }}</i><i>{{p.labels|length}} {{lt('n_labels')}}</i></span></a>{% endfor %}</div>
+<p id=nores class=nores hidden>{{lt('nores')}}</p>{% if not products %}<p class=nores>{{lt('empty')}}</p>{% endif %}
+<script>(function(){const q=document.getElementById('sq');if(!q)return;const n=s=>(s||'').toLowerCase().replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي');
+q.addEventListener('input',()=>{const v=n(q.value.trim());let c=0;document.querySelectorAll('#cards .pc').forEach(a=>{const m=!v||n(a.dataset.k).includes(v);a.style.display=m?'':'none';if(m)c++;});document.getElementById('nores').hidden=c>0;});})();</script>"""
+PAGE = """<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><body data-reading="{{lt('reading')}}" data-big="{{lt('too_big')}}">
+<header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <span class="nav noprint">&nbsp; <a href="/">{{lt("nav_check")}}</a></span></header>
+<div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
+{% if not persist %}<div class=warn>{{lt("not_persist")}}</div>{% endif %}
+{% if msg %}<div class=warn>{{msg}}</div>{% endif %}
+{{body|safe}}
+</div></div>
+""" + SHR_JS
 
 def register(app, d):
-    ctx = d["ctx"]; T = d["T"]; run_report = d["run_report"]; read_spec_image = d["read_spec_image"]
-    parse_spec = d["parse_spec"]; to_image = d["to_image"]; sr_html = d["sr_html"]; tfield = d["tfield"]
+    ctx = lambda: d["ctx"](); T = lambda k: d["T"](k); run_report = lambda *a: d["run_report"](*a)
+    read_spec_image = lambda p: d["read_spec_image"](p); parse_spec = lambda p: d["parse_spec"](p)
+    to_image = lambda p: d["to_image"](p); sr_html = lambda r: d["sr_html"](r)
+    PARSE_SPEC = (".xlsx", ".xlsm", ".csv", ".txt", ".docx", ".pdf")
+    LABEL_OK = IMG_EXT + (".pdf",)
 
-    def page(body, msg="", code=200):
-        html = render_template_string(PAGE, body=body, msg=msg, lt=lt, persist=storage.configured(), **ctx())
-        return html, code
     def R(tpl, **kw):
         return render_template_string(tpl, lt=lt, T=T, **kw)
-    def find(idx, pid):
-        for p in idx["products"]:
-            if p["id"] == pid: return p
+    def sidebar_html(active=""):
+        try: idx = storage.load_index()
+        except Exception: return "<p class=nores>storage unavailable</p>"
+        return R(SIDE, products=sorted(idx["products"], key=lambda p: p["name"].lower()), active=active)
+    d["sidebar_html"] = sidebar_html
+    def page(body, msg="", code=200, active=""):
+        html = render_template_string(PAGE, body=body, msg=msg, lt=lt, persist=storage.configured(), sb=sidebar_html(active), **ctx())
+        return html, code
+    def get_product(pid):
+        for fresh in (False, True):
+            idx = storage.load_index(fresh=fresh)
+            for p in idx["products"]:
+                if p["id"] == pid: return idx, p
         abort(404)
     def furl(path): return "/f/" + path
     def save_upload(f, d_):
@@ -103,153 +136,182 @@ def register(app, d):
         for i, x in enumerate(spec["ingredients"], 1): out.append({"field": f"Ingredient {i}", "en": x["en"], "ar": x["ar"], "conf": 1.0})
         return out
     def mime_of(path): return mimetypes.guess_type(path)[0] or "application/octet-stream"
-    def err(e, back="/library"):
-        return page(R("<div class=card><h3>{{lt('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href='{{back}}'>{{T('back')}}</a></div>", e=str(e)[:300], back=back), code=400)
+    def err(e, back="/library", active=""):
+        return page(R("<div class=card><h3>{{lt('err')}}</h3><p>{{e}}</p><a class=btn href='{{back}}'>{{T('back')}}</a></div>", e=str(e)[:300], back=back), code=400, active=active)
+
+    def store_spec(p, pid, f, d_):
+        """Parse and store a spec file of any type. Unparseable types are stored and flagged, never dropped silently."""
+        path = save_upload(f, d_); ext = os.path.splitext(path)[1].lower()
+        raw = open(path, "rb").read()
+        fp = f"files/{pid}/spec-{secrets.token_hex(3)}{ext}"
+        if ext in IMG_EXT: _, rows = read_spec_image(path); src = "image"
+        elif ext in PARSE_SPEC: rows = spec_to_rows(parse_spec(path)); src = "file"
+        else: rows = []; src = "stored"
+        storage.put(fp, raw, mime_of(path))
+        old = (p.get("spec") or {}).get("file")
+        p["spec"] = {"rows": rows, "src": src, "file": fp, "fname": os.path.basename(f.filename or "spec")[:80], "updated": int(time.time())}
+        return old
+    def store_labels(p, pid, files, d_):
+        for f in files:
+            if not f.filename: continue
+            path = save_upload(f, d_); ext = os.path.splitext(path)[1].lower(); lid = secrets.token_hex(3)
+            if ext in LABEL_OK:
+                img = to_image(path); e2 = os.path.splitext(img)[1].lower()
+                if e2 not in (".png", ".jpg", ".jpeg"): e2 = ".png"
+                fp = f"files/{pid}/label-{lid}{e2}"; storage.put(fp, open(img, "rb").read(), mime_of(fp)); kind = "image"
+            else:
+                fp = f"files/{pid}/label-{lid}{ext}"; storage.put(fp, open(path, "rb").read(), mime_of(path)); kind = "file"
+            p["labels"].append({"id": lid, "path": fp, "name": os.path.basename(f.filename)[:80], "kind": kind})
 
     @app.route("/f/<path:p>")
     def serve(p):
         if not p.startswith("files/") or ".." in p: abort(404)
         data = storage.get(p)
         if data is None: abort(404)
-        return Response(data, mimetype=mime_of(p), headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
+        m = mime_of(p); h = {"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"}
+        if not (m.startswith("image/") or m == "application/pdf"): h["Content-Disposition"] = "attachment"
+        return Response(data, mimetype=m, headers=h)
 
     @app.route("/library")
     def library():
-        idx = storage.load_index()
         body = R("""<div class=card><h2 style="margin-top:0">{{lt('lib_title')}}</h2><small>{{lt('lib_sub')}}</small>
-<form method=post action=/library/add style="margin-top:12px"><label>{{lt('name')}}</label><input type=text name=name required maxlength=120>
-<label>{{lt('code')}}</label><input type=text name=code maxlength=60><p><button>{{lt('add')}}</button></p></form></div>
-<div class=card>{% if not products %}<p>{{lt('empty')}}</p>{% endif %}
-{% for p in products %}<div class=prow><div><b>{{p.name}}</b>{% if p.code %} <small>({{p.code}})</small>{% endif %}<br><small>{% if p.spec %}{{lt('has_spec')}} ({{p.spec.rows|length}} {{lt('rows')}}){% else %}{{lt('no_spec')}}{% endif %} &middot; {{p.labels|length}} {{lt('n_labels')}}</small></div>
-<a class=btn href="/p/{{p.id}}">{{lt('open')}}</a></div>{% endfor %}</div>""", products=sorted(idx["products"], key=lambda p: p["name"].lower()))
+<form class=shr method=post action=/library/add enctype=multipart/form-data style="margin-top:12px"><label>{{lt('name')}}</label><input type=text name=name required maxlength=120>
+<label>{{lt('code')}}</label><input type=text name=code maxlength=60>
+<label>{{lt('add_spec_opt')}}</label><div class=upbox><input type=file name=spec></div>
+<label>{{lt('add_lab_opt')}}</label><div class=upbox><input type=file name=label multiple></div>
+<p><button>{{lt('add')}}</button> <small class=st></small></p></form></div>""")
         return page(body)
 
     @app.route("/library/add", methods=["POST"])
     def add():
         name = (request.form.get("name") or "").strip()
-        if not name: return page("", lt("name_req"), 400)
-        idx = storage.load_index()
+        if not name: return err(lt("name_req"))
+        idx = storage.load_index(fresh=True)
         p = {"id": storage.new_id(), "name": name[:120], "code": (request.form.get("code") or "").strip()[:60], "notes": "", "created": int(time.time()), "spec": None, "labels": []}
-        idx["products"].append(p); storage.save_index(idx)
-        return redirect("/p/" + p["id"])
+        idx["products"].append(p); d_ = tempfile.mkdtemp(); problem = None; olds = []
+        try:
+            f = request.files.get("spec")
+            if f and f.filename:
+                try: olds.append(store_spec(p, p["id"], f, d_))
+                except Exception as e: problem = str(e)[:250]
+            try: store_labels(p, p["id"], request.files.getlist("label"), d_)
+            except Exception as e: problem = (problem or "") + " " + str(e)[:200]
+            storage.save_index(idx)
+            if problem: return err(lt("spec_err_saved") + " " + problem, "/p/" + p["id"], p["id"])
+            return redirect("/p/" + p["id"])
+        finally:
+            shutil.rmtree(d_, ignore_errors=True)
 
     @app.route("/p/<pid>")
     def product(pid):
-        idx = storage.load_index(); p = find(idx, pid)
-        spec = p.get("spec")
-        body = R("""<p><a class="btn grey" href=/library>{{lt('back')}}</a></p>
-<div class=card><h2 style="margin-top:0">{{p.name}}</h2>
-<form method=post action="/p/{{p.id}}/edit"><label>{{lt('name')}}</label><input type=text name=name value="{{p.name}}" required maxlength=120>
+        idx, p = get_product(pid); spec = p.get("spec")
+        body = R("""<div class=card><h2 style="margin-top:0">{{p.name}}{% if p.code %} <small>({{p.code}})</small>{% endif %}</h2>
+<details><summary>{{lt('edit')}}</summary><form method=post action="/p/{{p.id}}/edit"><label>{{lt('name')}}</label><input type=text name=name value="{{p.name}}" required maxlength=120>
 <label>{{lt('code')}}</label><input type=text name=code value="{{p.code}}" maxlength=60><label>{{lt('notes')}}</label><textarea name=notes rows=2 maxlength=500>{{p.notes}}</textarea>
-<p><button>{{lt('save')}}</button></p></form></div>
+<p><button>{{lt('save')}}</button></p></form></details></div>
 
-<div class=card><h3 style="margin-top:0">{{lt('chk_t')}}</h3>
+<div class="card hl"><h3 style="margin-top:0">{{lt('s3')}}</h3>
 <form class=shr method=post action="/p/{{p.id}}/check" enctype=multipart/form-data>
-<label>{{lt('chk_label')}} <small>{{lt('chk_label_h')}}</small></label><input type=file name=label accept="image/*,.pdf" required>
-<label>{{lt('chk_spec')}} <small>{{lt('chk_spec_h')}}</small></label><input type=file name=spec accept=".xlsx,.csv,.docx,.pdf,image/*">
+<label>{{lt('chk_label')}} <small>{{lt('chk_label_h')}}</small></label><div class=upbox><input type=file name=label required></div>
+<label>{{lt('chk_spec')}} <small>{{lt('chk_spec_h')}}</small></label><div class=upbox><input type=file name=spec></div>
 <p><button>{{lt('chk_go')}}</button> <small class=st></small></p></form></div>
 
-<div class=card><h3 style="margin-top:0">{{lt('spec_t')}}</h3>
+<div class=card><h3 style="margin-top:0">{{lt('s1')}}</h3>
 {% if not spec %}<p>{{lt('spec_none')}}</p>{% else %}
-{% if spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><img src="{{furl(spec.file)}}"></div><div style="flex:1;min-width:320px">{{srh|safe}}</div></div>
+{% if spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><img src="{{furl(spec.file)}}"></div><div style="flex:1;min-width:300px">{{srh|safe}}</div></div>
+{% elif spec.src=='stored' %}<div class=warn>{{lt('unread')}}</div><p><a href="{{furl(spec.file)}}">{{lt('open_file')}}: {{spec.fname}}</a></p>
 {% else %}<small>{{spec.fname}}</small>{{srh|safe}}{% endif %}
 <form method=post action="/p/{{p.id}}/spec/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})" style="margin-top:8px"><button class="grey">{{lt('spec_del')}}</button></form>{% endif %}
-<form class=shr method=post action="/p/{{p.id}}/spec" enctype=multipart/form-data style="margin-top:12px"><label>{{lt('spec_up')}} <small>{{lt('spec_up_h')}}</small></label><input type=file name=spec accept=".xlsx,.csv,.docx,.pdf,image/*" required>
+<form class=shr method=post action="/p/{{p.id}}/spec" enctype=multipart/form-data style="margin-top:12px"><label>{{lt('spec_up')}} <small>{{lt('spec_up_h')}}</small></label><div class=upbox><input type=file name=spec required></div>
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
 
-<div class=card><h3 style="margin-top:0">{{lt('labels_t')}}</h3>
+<div class=card><h3 style="margin-top:0">{{lt('s2')}}</h3>
 {% if not p.labels %}<p>{{lt('labels_none')}}</p>{% endif %}
-<div class=thumbs>{% for l in p.labels %}<figure><a href="{{furl(l.path)}}" target=_blank><img src="{{furl(l.path)}}"></a>
+<div class=thumbs>{% for l in p.labels %}<figure>{% if l.kind=='file' %}<a class=filetile href="{{furl(l.path)}}">{{l.name}}<br><small>{{lt('lab_saved_file')}}</small></a>{% else %}<a href="{{furl(l.path)}}" target=_blank><img src="{{furl(l.path)}}"></a>{% endif %}
 <form method=post action="/p/{{p.id}}/label/{{l.id}}/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})"><button class="danger" style="padding:4px 12px;font-size:13px">{{lt('delete')}}</button></form></figure>{% endfor %}</div>
-<form class=shr method=post action="/p/{{p.id}}/label" enctype=multipart/form-data style="margin-top:12px"><label>{{lt('label_up')}}</label><input type=file name=label accept="image/*,.pdf" multiple required>
+<form class=shr method=post action="/p/{{p.id}}/label" enctype=multipart/form-data style="margin-top:12px"><label>{{lt('label_up')}}</label><div class=upbox><input type=file name=label multiple required></div>
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
 
 <div class=card><form method=post action="/p/{{p.id}}/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})"><button class="danger">{{lt('delete')}} {{p.name}}</button></form></div>""",
-            p=p, spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec else "")
-        return page(body)
+            p=p, spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec and spec.get("rows") else "")
+        return page(body, active=pid)
 
     @app.route("/p/<pid>/edit", methods=["POST"])
     def edit(pid):
-        idx = storage.load_index(); p = find(idx, pid)
+        idx = storage.load_index(fresh=True); p = [x for x in idx["products"] if x["id"] == pid] or abort(404); p = p[0]
         n = (request.form.get("name") or "").strip()
         if n: p["name"] = n[:120]
         p["code"] = (request.form.get("code") or "").strip()[:60]; p["notes"] = (request.form.get("notes") or "").strip()[:500]
         storage.save_index(idx); return redirect("/p/" + pid)
 
+    def mut(pid):
+        idx = storage.load_index(fresh=True)
+        for p in idx["products"]:
+            if p["id"] == pid: return idx, p
+        abort(404)
+
     @app.route("/p/<pid>/spec", methods=["POST"])
     def set_spec(pid):
-        idx = storage.load_index(); p = find(idx, pid); d_ = tempfile.mkdtemp()
+        idx, p = mut(pid); d_ = tempfile.mkdtemp()
         try:
-            f = request.files["spec"]; path = save_upload(f, d_)
-            if path.lower().endswith(IMG_EXT): _, rows = read_spec_image(path); src = "image"
-            else: rows = spec_to_rows(parse_spec(path)); src = "file"
-            ext = os.path.splitext(path)[1]; fp = f"files/{pid}/spec-{secrets.token_hex(3)}{ext}"
-            storage.put(fp, open(path, "rb").read(), mime_of(path))
-            old = (p.get("spec") or {}).get("file")
-            p["spec"] = {"rows": rows, "src": src, "file": fp, "fname": os.path.basename(f.filename or "spec")[:80], "updated": int(time.time())}
-            storage.save_index(idx); storage.delete([old])
-            return redirect("/p/" + pid)
+            old = store_spec(p, pid, request.files["spec"], d_)
+            storage.save_index(idx); storage.delete([old]); return redirect("/p/" + pid)
         except Exception as e:
-            return err(e, "/p/" + pid)
+            return err(e, "/p/" + pid, pid)
         finally:
             shutil.rmtree(d_, ignore_errors=True)
 
     @app.route("/p/<pid>/spec/delete", methods=["POST"])
     def del_spec(pid):
-        idx = storage.load_index(); p = find(idx, pid); old = (p.get("spec") or {}).get("file"); p["spec"] = None
+        idx, p = mut(pid); old = (p.get("spec") or {}).get("file"); p["spec"] = None
         storage.save_index(idx); storage.delete([old]); return redirect("/p/" + pid)
 
     @app.route("/p/<pid>/label", methods=["POST"])
     def add_label(pid):
-        idx = storage.load_index(); p = find(idx, pid); d_ = tempfile.mkdtemp()
+        idx, p = mut(pid); d_ = tempfile.mkdtemp()
         try:
-            for f in request.files.getlist("label"):
-                if not f.filename: continue
-                img = to_image(save_upload(f, d_)); ext = os.path.splitext(img)[1].lower() or ".png"
-                if ext not in (".png", ".jpg", ".jpeg"): ext = ".png"
-                lid = secrets.token_hex(3); fp = f"files/{pid}/label-{lid}{ext}"
-                storage.put(fp, open(img, "rb").read(), mime_of(fp))
-                p["labels"].append({"id": lid, "path": fp, "name": os.path.basename(f.filename)[:80]})
+            store_labels(p, pid, request.files.getlist("label"), d_)
             storage.save_index(idx); return redirect("/p/" + pid)
         except Exception as e:
-            return err(e, "/p/" + pid)
+            return err(e, "/p/" + pid, pid)
         finally:
             shutil.rmtree(d_, ignore_errors=True)
 
     @app.route("/p/<pid>/label/<lid>/delete", methods=["POST"])
     def del_label(pid, lid):
-        idx = storage.load_index(); p = find(idx, pid)
+        idx, p = mut(pid)
         gone = [l["path"] for l in p["labels"] if l["id"] == lid]; p["labels"] = [l for l in p["labels"] if l["id"] != lid]
         storage.save_index(idx); storage.delete(gone); return redirect("/p/" + pid)
 
     @app.route("/p/<pid>/delete", methods=["POST"])
     def del_product(pid):
-        idx = storage.load_index(); p = find(idx, pid)
+        idx, p = mut(pid)
         files = [l["path"] for l in p["labels"]] + [(p.get("spec") or {}).get("file")]
         idx["products"] = [x for x in idx["products"] if x["id"] != pid]
         storage.save_index(idx); storage.delete(files); return redirect("/library")
 
     @app.route("/p/<pid>/check", methods=["POST"])
     def check_product(pid):
-        idx = storage.load_index(); p = find(idx, pid); d_ = tempfile.mkdtemp()
+        idx, p = get_product(pid); d_ = tempfile.mkdtemp()
         try:
-            lab = save_upload(request.files["label"], d_)
-            nf = request.files.get("spec")
-            srows = None; sdata = ""
+            lf = request.files["label"]; lab = save_upload(lf, d_)
+            if os.path.splitext(lab)[1].lower() not in LABEL_OK: return err(lt("lab_unread"), "/p/" + pid, pid)
+            nf = request.files.get("spec"); srows = None; sdata = ""
             if nf and nf.filename:
-                sp = save_upload(nf, d_)
-                if sp.lower().endswith(IMG_EXT):
+                sp = save_upload(nf, d_); ext = os.path.splitext(sp)[1].lower()
+                if ext in IMG_EXT:
                     spec, srows = read_spec_image(sp)
                     sdata = "data:" + mime_of(sp) + ";base64," + __import__("base64").b64encode(open(sp, "rb").read()).decode()
-                else: spec = parse_spec(sp)
-            elif p.get("spec"):
+                elif ext in PARSE_SPEC: spec = parse_spec(sp)
+                else: return err(lt("unread"), "/p/" + pid, pid)
+            elif p.get("spec") and p["spec"].get("rows"):
                 s = p["spec"]; spec = rows_to_spec(s["rows"])
                 if s["src"] == "image": srows = s["rows"]; sdata = furl(s["file"])
-            else:
-                return err(lt("no_spec_err"), "/p/" + pid)
-            extra = {"refs": [furl(l["path"]) for l in p["labels"]], "pname": p["name"]}
+            elif p.get("spec"): return err(lt("unread"), "/p/" + pid, pid)
+            else: return err(lt("no_spec_err"), "/p/" + pid, pid)
+            extra = {"refs": [furl(l["path"]) for l in p["labels"] if l.get("kind", "image") == "image"], "pname": p["name"]}
             return run_report(lab, spec, srows, sdata, extra)
         except Exception as e:
-            return err(e, "/p/" + pid)
+            return err(e, "/p/" + pid, pid)
         finally:
             shutil.rmtree(d_, ignore_errors=True)
