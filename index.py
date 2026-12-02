@@ -32,6 +32,8 @@ TX={
 "sr_ok":("clear","واضح"),
 "sr_g":("best guess, verify by eye","تخمين، افحصه بالعين"),
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
+"lib_nav":("Product library","مكتبة الأصناف"),
+"lib_ref":("Reference labels for","الملصقات المرجعية لـ"),
 "lab_l":("Label","الملصق"),
 "lab_h":("(photo or PDF)","(صورة أو PDF)"),
 "check":("Check label","افحص الملصق"),
@@ -138,8 +140,10 @@ def ctx():
 @app.route("/lang")
 def setlang():
     l=request.args.get("l","ar"); l=l if l in ("ar","en") else "ar"
-    ref=request.referrer or "/"
-    r=make_response(redirect("/login" if "/login" in ref else "/")); r.set_cookie("ui",l,max_age=60*60*24*365,samesite="Lax",secure=True); return r
+    from urllib.parse import urlparse
+    rp=urlparse(request.referrer or "/").path or "/"
+    ok=rp=="/library" or (rp.startswith("/p/") and rp.count("/")==2)
+    r=make_response(redirect("/login" if "/login" in rp else (rp if ok else "/"))); r.set_cookie("ui",l,max_age=60*60*24*365,samesite="Lax",secure=True); return r
 @app.route("/login",methods=["GET","POST"])
 def login():
     if not PW: return T("nopw"),503
@@ -149,7 +153,7 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small></header><main>
+HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><main>
 <div class=card><form id=f method=post action=/check enctype=multipart/form-data>
 <label>{{T("spec_l")}} <small>{{T("spec_h")}}</small></label><input type=file id=sp name=spec accept=".xlsx,.csv,.docx,.pdf,image/*" required>
 <label>{{T("lab_l")}} <small>{{T("lab_h")}}</small></label><input type=file id=lab name=label accept="image/*,.pdf" required>
@@ -186,9 +190,20 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br><img src="{{img}}"></div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for k,c in cnt %}<span style="background:{{COL[k]}}">{{(ST[k] if L=="ar" else k)}}: {{c}}</span>{% endfor %}
 <div class=warn>{{T("warn_rep")}}</div></div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
+<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
 def home(): return render_template_string(HOME,reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
+def sdata_for(paths,srows):
+    return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
+def run_report(label_path,spec,srows,sdata,extra=None):
+    img=to_image(label_path); lab=hosted.read_hosted(img,spec)
+    rows=compare(spec,lab)
+    data=base64.b64encode(open(img,"rb").read()).decode()
+    mime="image/png" if img.endswith(".png") else "image/jpeg"
+    cnt={}
+    for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
+    issues=[r for r in rows if r["status"]!="Match"]
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=f"data:{mime};base64,{data}",n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
 @app.route("/check",methods=["POST"])
 def check():
     d=tempfile.mkdtemp(); paths={}
@@ -198,15 +213,7 @@ def check():
         srows=None
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
-        img=to_image(paths["label"]); lab=hosted.read_hosted(img,spec)
-        rows=compare(spec,lab)
-        data=base64.b64encode(open(img,"rb").read()).decode()
-        sdata=("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
-        mime="image/png" if img.endswith(".png") else "image/jpeg"
-        cnt={}
-        for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
-        issues=[r for r in rows if r["status"]!="Match"]
-        return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=f"data:{mime};base64,{data}",n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "")
+        return run_report(paths["label"],spec,srows,sdata_for(paths,srows))
     except Exception as e:
         return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
     finally:
@@ -222,3 +229,5 @@ def export():
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
     ws.append([]); ws.append([T("xfoot",L)])
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
+import library
+library.register(app,globals())
