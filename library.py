@@ -97,7 +97,7 @@ const fd=new FormData(f);
 for(const inp of f.querySelectorAll('input[type=file]')){const nm=inp.name;const files=[...inp.files];if(!files.length)continue;fd.delete(nm);
  for(const file of files){if(file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.append(nm,blob,nm+'.jpg');}catch(x){fd.append(nm,file,file.name);}}else fd.append(nm,file,file.name);}}
-const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
+const spf=fd.get('spec');const isimg=spf&&spf.size&&(spf.type||'').startsWith('image/');const dfr=/[/](spec|library[/]add)$/.test(new URL(f.action).pathname);if(isimg&&dfr){fd.set('defer','1');}else if(isimg){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch(f.action,{method:'POST',body:fd});
 if(r.status==413){alert(document.body.dataset.big);location.reload();return;}
 if(r.redirected){location.href=r.url;return;}
@@ -174,12 +174,14 @@ def register(app, d):
         path = save_upload(f, d_); ext = os.path.splitext(path)[1].lower()
         raw = open(path, "rb").read()
         fp = f"files/{pid}/spec-{secrets.token_hex(3)}{ext}"
-        if ext in IMG_EXT: _, rows = read_spec_image(path); src = "image"
+        pend = False
+        if ext in IMG_EXT and request.form.get("defer"): rows = []; src = "image"; pend = True
+        elif ext in IMG_EXT: _, rows = read_spec_image(path); src = "image"
         elif ext in PARSE_SPEC: rows = spec_to_rows(parse_spec(path)); src = "file"
         else: rows = []; src = "stored"
         storage.put(fp, raw, mime_of(path))
         old = (p.get("spec") or {}).get("file")
-        p["spec"] = {"rows": rows, "src": src, "file": fp, "fname": os.path.basename(f.filename or "spec")[:80], "updated": int(time.time())}
+        p["spec"] = {"rows": rows, "src": src, "file": fp, "fname": os.path.basename(f.filename or "spec")[:80], "updated": int(time.time()), "pending": pend}
         return old
     def store_labels(p, pid, files, d_):
         for f in files:
@@ -300,7 +302,9 @@ def register(app, d):
 
 <div class=card><h3 style="margin-top:0">{{lt('s1')}}</h3>
 {% if not spec %}<p>{{lt('spec_none')}}</p>{% else %}
-{% if spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><a href="{{furl(spec.file)}}" target=_blank><img src="{{furl(spec.file)}}"></a></div><div style="flex:1;min-width:300px">{{srh|safe}}</div></div>
+{% if spec.pending %}<div class=warn><span id=pst>الصورة اتحفظت. جاري قراءة الجدول... ممكن تخرج وترجع، القراءة هتكمل لما ترجع. / Image saved. Reading the table; if you leave, it resumes when you come back.</span></div><div><a href="{{furl(spec.file)}}" target=_blank><img src="{{furl(spec.file)}}"></a></div>
+<script>(async()=>{const st=document.getElementById('pst');try{const b=await (await fetch('{{furl(spec.file)}}')).blob();const rows=await specPre(b,st);const fd=new FormData();rows.forEach(x=>{fd.append('field',x.field);fd.append('en',x.en||'');fd.append('ar',x.ar||'');});const r=await fetch('/p/{{p.id}}/spec/rows',{method:'POST',body:fd});if(!r.ok)throw new Error('save failed');location.reload();}catch(e){st.textContent=(e.message||e)+' ';const a=document.createElement('a');a.href='';a.textContent='retry / إعادة المحاولة';st.appendChild(a);}})();</script>
+{% elif spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><a href="{{furl(spec.file)}}" target=_blank><img src="{{furl(spec.file)}}"></a></div><div style="flex:1;min-width:300px">{{srh|safe}}</div></div>
 {% elif spec.src=='stored' %}<div class=warn>{{lt('unread')}}</div><p><a href="{{furl(spec.file)}}">{{lt('open_file')}}: {{spec.fname}}</a></p>
 {% else %}<small><a href="{{furl(spec.file)}}">{{spec.fname}}</a></small>{{srh|safe}}{% endif %}
 <details style="margin-top:10px"><summary>{{lt('edit_rows')}}</summary><p><small>{{lt('rows_hint')}}</small></p>
@@ -362,7 +366,7 @@ def register(app, d):
             if not f or not (en or ar): continue
             rows.append({"field": f, "en": en, "ar": ar, "conf": 1.0})
         if not rows: return err(lt("rows_req"), "/p/" + pid, pid)
-        spec["rows"] = rows; spec["updated"] = int(time.time())
+        spec["rows"] = rows; spec["updated"] = int(time.time()); spec.pop("pending", None)
         if spec.get("src") == "stored": spec["src"] = "manual"
         storage.save_index(idx); return redirect("/p/" + pid)
 
@@ -417,5 +421,6 @@ def register(app, d):
             shutil.rmtree(d_, ignore_errors=True)
     d["check_product"] = check_product
     d["depts_of"] = _depts
+
 
 
