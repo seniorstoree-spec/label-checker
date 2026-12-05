@@ -161,17 +161,25 @@ def _spec_from_rows(out):
     return {"fields":scal,"ingredients":ing},out
 def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     """One part of a long spec table. Returns (rows, more, total). Raises hosted.RateWait when nowait and the free tier is busy; ValueError('SHRINK') when the reply was cut off."""
-    p=hosted.provider()
-    if not p: raise RuntimeError("No reader key configured")
-    url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
+    ps=hosted.providers()
+    if not ps: raise RuntimeError("No reader key configured")
     mime=_mt.guess_type(path)[0] or "image/jpeg"
     b64=base64.b64encode(open(path,"rb").read()).decode()
     where=("Start from the first data row." if not done else ("You already transcribed the first %d data rows. The last row you gave was named \"%s\". Start this part by repeating that exact row, then continue with every row after it in table order, skipping none."%(done,(last or [""])[-1])))
     prompt=SPEC_PROMPT.split("Return ONLY JSON")[0]+SPEC_PASS_ADD%(limit+1,where)
-    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
-          "messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
-    if p=="groq": body["reasoning_effort"]="none"
-    ch=hosted._post(url,os.environ[keyenv],body,p,nowait=nowait)["choices"][0]
+    ch=None
+    for i,p in enumerate(ps):
+        url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
+        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
+              "messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
+        if p=="groq": body["reasoning_effort"]="none"
+        try:
+            ch=hosted._post(url,os.environ[keyenv],body,p,nowait=nowait)["choices"][0]
+            break
+        except (hosted.Busy,hosted.RateWait,hosted.RuntimeError):
+            if i+1<len(ps): continue
+            raise
+    if ch is None: raise RuntimeError("No reader available")
     if (ch.get("finish_reason") or "")=="length": raise ValueError("SHRINK")
     m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
     try: d=json.loads(m.group(0))
@@ -217,7 +225,7 @@ def spec_read():
             if crows: return json.dumps({"rows":crows,"more":False,"total":ctotal or len(crows)},ensure_ascii=False),200,{"Content-Type":"application/json"}
         try:
             rows,more,total=read_spec_pass(pth,int(request.form.get("done") or 0),[str(x) for x in last][:2],max(2,min(12,int(request.form.get("limit") or 10))),nowait=True)
-        except hosted.RateWait as w: return json.dumps({"wait":w.secs,"why":hosted.LAST_LIMIT}),200,{"Content-Type":"application/json"}
+        except hosted.RateWait as w: return json.dumps({"wait":w.secs,"why":hosted.LAST_LIMIT,"reset":hosted.LAST_RESET}),200,{"Content-Type":"application/json"}
         except ValueError as e:
             if str(e)=="SHRINK": return json.dumps({"shrink":True}),200,{"Content-Type":"application/json"}
             return json.dumps({"error":str(e)[:300]},ensure_ascii=False),400,{"Content-Type":"application/json"}
@@ -369,7 +377,7 @@ def lab_from_rows(srows):
     return {"fields":fields,"ingredients":{"en":ien,"ar":iar},"reader":"Hosted vision model - same file as the spec, so the one reading is used for both sides"}
 def _spec_key(path):
     import hashlib
-    sig=(SPEC_PROMPT[:500]+SPEC_PASS_ADD[:200]+str(hosted.MAX_OUT)+str(hosted.provider()))
+    sig=(SPEC_PROMPT[:500]+SPEC_PASS_ADD[:200]+str(hosted.MAX_OUT)+",".join(hosted.providers()))
     return "sr/%s-%s.json"%(_sha(path),hashlib.sha256(sig.encode()).hexdigest()[:12])
 def spec_cached(path):
     """Rows of a spec photo that was already read: re-checking the same sheet must not call the reader again."""
@@ -392,7 +400,7 @@ def _cached_read(path,spec):
     key=None
     try:
         sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
-        key="rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+str(hosted.provider())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")).encode()).hexdigest()[:12])
+        key="rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")).encode()).hexdigest()[:12])
         raw=storage.get(key)
         if raw:
             d=json.loads(raw.decode("utf-8"))
