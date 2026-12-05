@@ -122,9 +122,15 @@ def _parse(rm, spec, p, suffix):
         for it in items:
             if not isinstance(it,str): continue
             it=re.sub(r"^[^:,]{1,20}:\s*","",it).strip() if ":" in it else it
-            for part in re.split(r"[,،]",it):
-                part=part.strip()
-                if part: split.append(part)
+            depth=0; buf=""
+            for ch in it:
+                if ch in "([{": depth+=1
+                elif ch in ")]}": depth=max(0,depth-1)
+                if ch in ",،" and depth==0:
+                    if buf.strip(): split.append(buf.strip())
+                    buf=""
+                else: buf+=ch
+            if buf.strip(): split.append(buf.strip())
         ing[lang]=split
     out["ingredients"]=ing
     return out
