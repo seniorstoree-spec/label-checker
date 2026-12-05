@@ -299,10 +299,50 @@ def home():
     return render_template_string(HOME,groups=groups,gj=gj,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
-def run_report(label_path,spec,srows,sdata,extra=None):
+def _sha(p):
+    import hashlib
+    h=hashlib.sha256()
+    with open(p,"rb") as f:
+        for b in iter(lambda: f.read(1<<20), b""): h.update(b)
+    return h.hexdigest()
+def _same_file(a,b):
+    """True when the spec upload and the label upload are the same bytes (same photo sent twice)."""
+    try: return os.path.getsize(a)==os.path.getsize(b) and _sha(a)==_sha(b)
+    except Exception: return False
+def lab_from_rows(srows):
+    """The label reading of an image that is byte-identical to the spec upload: reuse the spec rows instead of reading the same photo a second time (a second read can word lines differently)."""
+    from checker import split_ing
+    fields={}; ien=[]; iar=[]
+    for x in srows:
+        c=float(x.get("conf") or 1.0)
+        if str(x["field"]).lower().startswith("ingredient"):
+            if x.get("en"): ien+=split_ing(x["en"])
+            if x.get("ar"): iar+=split_ing(x["ar"])
+        else:
+            fields[x["field"]]={"en":(x.get("en") or None,c),"ar":(x.get("ar") or None,c)}
+    return {"fields":fields,"ingredients":{"en":ien,"ar":iar},"reader":"Hosted vision model - same file as the spec, so the one reading is used for both sides"}
+def _cached_read(path,spec):
+    """Read a label image once per file content, so checking the same photo twice gives the same reading."""
+    import storage
+    key=None
+    try:
+        sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
+        key="rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+str(hosted.provider())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")).encode()).hexdigest()[:12])
+        raw=storage.get(key)
+        if raw:
+            d=json.loads(raw.decode("utf-8"))
+            d["reader"]=(d.get("reader") or "")+" (same reading as last time this file was checked)"
+            return d
+    except Exception: key=None
+    lab=hosted.read_hosted(path,spec)
+    if key:
+        try: storage.put(key,json.dumps(lab,ensure_ascii=False).encode("utf-8"),"application/json")
+        except Exception: pass
+    return lab
+def run_report(label_path,spec,srows,sdata,extra=None,same_file=False):
     kind,payload=label_input(label_path)
     if kind=="image":
-        lab=hosted.read_hosted(payload,spec)
+        lab=lab_from_rows(srows) if (same_file and srows) else _cached_read(payload,spec)
         data=base64.b64encode(open(payload,"rb").read()).decode()
         mime="image/png" if payload.endswith(".png") else "image/jpeg"
         limg=f'<img src="data:{mime};base64,{data}">'
@@ -332,7 +372,7 @@ def check():
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
-        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows))
+        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=_same_file(paths["spec"],paths["label"]))
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
                 pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),request.files["spec"],request.files["label"])
