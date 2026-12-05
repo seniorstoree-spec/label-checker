@@ -199,26 +199,76 @@ def split_ing(t):
     out.append(buf)
     return [x.strip(" .-") for x in out if x.strip(" .-")]
 
+
+# ---------- what may be treated as "the same thing written differently" ----------
+# A pure spelling or spacing difference may match (فانيليا / فانليا).
+# Anything that adds or removes a qualifier, an allergen, a number or an E-number changes what the
+# ingredient IS, so it is never green and never a hard miss: it goes to "Different" for a human look.
+_QUAL=set("""نباتي نباتيه حيواني حيوانيه بدون غير خالي خاليه منزوع قليل منخفض مضاف طبيعي طبيعيه صناعي معدل مكرر
+كامل نصف دسم دسمه مملح محلاه محلى عالي مركز مجفف سائل خام مبستر
+vegetable plant animal non free without no low reduced light lite added natural artificial refined whole skim skimmed
+unsalted salted sweetened unsweetened organic hydrogenated partially fortified enriched vegan pure""".split())
+_STOP=set("""و and من في of the with مع its products منتجاته منتجاتها""".split())
+_BENIGN=set("""صنع انتاج بلد منشا المنشا made produced origin country net صافي وزن weight محتوي حجم size""".split())
+_PFX=("contains","containing","allergens","ingredients","يحتوي علي","يحتوي على","يحتوى على","يشمل","يتضمن","المكونات","مكونات","مسببات الحساسية")
+def _strip_pfx2(t):
+    s=(t or "").strip(); low=s.lower()
+    for q in _PFX:
+        if low.startswith(q): return s[len(q):].lstrip(" :،-")
+    return s
+def _toks(s):
+    s=unicodedata.normalize("NFKC",(s or "")).translate(AD)
+    s=re.sub(r"[\u064B-\u0652\u0640]","",s)
+    s=s.replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ة","ه").replace("ؤ","و").replace("ئ","ي")
+    out=[]
+    for w in re.split(r"[^\w\u0600-\u06FF]+", s.lower()):
+        if not w: continue
+        if w.startswith("ال") and len(w)>3: w=w[2:]
+        if w in _STOP: continue
+        out.append(w)
+    return out
+def _codes(s): return set(re.findall(r"e\s?(\d{3,4})",(s or "").lower()))
+def _nums(s): return set(re.findall(r"\d+(?:\.\d+)?",(s or "").translate(AD)))
+def _value_cmp(a,b):
+    """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
+    a2,b2=_strip_pfx2(a),_strip_pfx2(b)
+    if norm(a2)==norm(b2) or (_loose(a2) and _loose(a2)==_loose(b2)): return "same",""
+    ca,cb=_codes(a),_codes(b)
+    if ca!=cb: return "material","the E-number differs (%s vs %s)"%(", ".join(sorted(ca)) or "—",", ".join(sorted(cb)) or "—")
+    na,nb=_nums(a),_nums(b)
+    if na!=nb: return "material","the number differs (%s vs %s)"%(" ".join(sorted(na)) or "—"," ".join(sorted(nb)))
+    ta,tb=_toks(a2),_toks(b2)
+    if ta and ta==tb: return "same","same words in a different order"
+    if ta and tb and len(ta)==len(tb):
+        if all(x==y or difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x,y in zip(ta,tb)):
+            return "same","same ingredient, spelled slightly differently on the label"
+    extra=[w for w in tb if w not in ta]+[w for w in ta if w not in tb]
+    extra=[w for w in extra if w not in _BENIGN]
+    if not extra: return "same","same value, the label adds words"
+    if not (set(ta) & set(tb)):
+        if any(difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x in ta for y in tb):
+            return "material","a word is added or missing: %s"%(" ".join(extra[:6]))
+        return "no",None
+    q=[w for w in extra if w in _QUAL]
+    if q: return "material","a qualifier differs: %s"%(" ".join(q))
+    return "material","a word is added or missing: %s"%(" ".join(extra[:6]))
+
 def _ing_match(s, labl):
-    """Find this spec ingredient in the label list. Same item written differently is a match, with a note."""
+    """Find this spec ingredient in the label list.
+    Returns (hit, note, material): note set when it is the same thing written differently (green);
+    material set when a qualifier/number/E-number/extra word makes it a human call (not green, not missing)."""
     L=_loose(s)
-    if not L: return None,None
+    if not L: return None,None,None
     for x in labl:
-        if norm(x)==norm(s) or _loose(x)==L: return x,None
+        if norm(x)==norm(s) or _loose(x)==L: return x,None,None
+    material=None
     for x in labl:
-        lx=_loose(x)
-        if not lx: continue
-        if (L in lx or lx in L) and min(len(L),len(lx))>=3:
-            return x,"same ingredient, written in more detail on the label"
-    best=None; score=0.0
-    for x in labl:
-        lx=_loose(x)
-        if not lx: continue
-        r=difflib.SequenceMatcher(None,L,lx).ratio()
-        if r>score: score=r; best=x
-    if best is not None and score>=0.82:
-        return best,"same ingredient, spelled slightly differently on the label"
-    return None,None
+        if not _loose(x): continue
+        k,why=_value_cmp(s,x)
+        if k=="same": return x,(why or "same ingredient, written differently on the label"),None
+        if k=="material" and material is None: material=(x,why)
+    if material: return material[0],None,material[1]
+    return None,None,None
 def _lab_field(lab,f):
     """Find this spec field in the label: exact name, then same name after normalising, then one containing the other."""
     d=(lab or {}).get("fields") or {}
@@ -300,9 +350,9 @@ def compare(spec,lab):
                 guess=True; agree=norm(lv)==norm(sv) or lnorm(lv)==lnorm(sv)
                 note=f"BEST GUESS, verify by eye (confidence {int(conf*100)}%). The guess {'agrees with' if agree else 'DIFFERS from'} the spec. Not a confirmed match."
             if st=="Different" and lv:
-                A,B=_loose(sv),_loose(lv)
-                if A and B and min(len(A),len(B))>=4 and (A in B or B in A):
-                    st,note,fix="Match","same value, the label adds words",""
+                _k,_why=_value_cmp(sv,lv)
+                if _k=="same": st,note,fix="Match",(_why or "same value, the label adds words"),""
+                elif _k=="material": note="check by eye: "+_why
             if st=="Different":
                 a=re.findall(r"[\d.]+|[^\d.\s]+",norm(sv)); b=re.findall(r"[\d.]+|[^\d.\s]+",norm(lv))
                 if a and b and re.match(r'[\d.]+$',a[0]) and a[0]==b[0] and a[-1]!=b[-1]: note=f"Same number, different unit: spec {a[-1]}, label {b[-1]}"
@@ -322,11 +372,13 @@ def compare(spec,lab):
             if lang=="ar" and lab.get("arabic_read") is False:
                 st,note,fix=cmp(s,None,None)
                 rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label="—",status=st,note=note,fix=fix)); continue
-            hit,wording=_ing_match(s,labl)
+            hit,wording,mat=_ing_match(s,labl)
             if hit is None:
                 hit=next((x for x in labl if lang=='ar' and lnorm(x)==lnorm(s)),None)
             if wording:
                 st,note,fix="Match",wording,""
+            elif mat:
+                st,note,fix="Different","same ingredient but "+mat+" - check by eye",""
             else:
                 st,note,fix=cmp(s,hit,1.0)
             if st=="Missing":
