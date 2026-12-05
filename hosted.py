@@ -11,6 +11,13 @@ Return ONLY JSON: {"fields": {<field name>: {"en": {"text": str|null, "conf": 0-
 conf is how sure you are of the exact characters (1 = perfectly sharp and certain). Fields to find (name: what the spec says, only to tell you which line to look for, do not copy it): %s"""
 class TooLarge(Exception): pass
 class Busy(Exception): pass
+LAST_LIMIT=""   # which free-tier limit was hit last: "day", "minute", "tokens" or ""
+def _limit_kind(txt):
+    t=(txt or "").lower()
+    if "per day" in t or "rpd" in t: return "day"
+    if "tokens per minute" in t or "tpm" in t: return "tokens"
+    if "requests per minute" in t or "rpm" in t: return "minute"
+    return ""
 class RateWait(Exception):
     def __init__(s,secs): s.secs=secs
 MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","800") or "800")
@@ -23,12 +30,16 @@ def _post(url, key, body, p, nowait=False):
         r=requests.post(url,headers={"Authorization":"Bearer "+key},json=body,timeout=100)
         if r.status_code==429:
             txt=r.text[:300]
+            global LAST_LIMIT
+            LAST_LIMIT=_limit_kind(txt) or LAST_LIMIT
             if "oo large" in txt and body.get("max_tokens",0)>400:
                 body["max_tokens"]=400; continue
             if nowait: raise RateWait(_wait_secs(txt) or 20)
             time.sleep(_wait_secs(txt) or min(10*(attempt+1),45)); continue
         if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
         return r.json()
+    if LAST_LIMIT=="day":
+        raise Busy("وصل القارئ المجاني لحد الطلبات اليومي. جرّب بعد ساعة، أو ارفع المواصفات كملف Excel/CSV بدل الصورة. / The free reader has hit its daily limit; try again in about an hour, or upload the spec as Excel/CSV.")
     raise Busy("خدمة القراءة مشغولة الآن (ضغط على خدمة القراءة). انتظر دقيقة ثم أعد المحاولة. / The reader service is rate-limited; wait a minute and try again.")
 def provider():
     p=os.environ.get("READER_PROVIDER","groq").lower()
@@ -146,7 +157,7 @@ async function specPre(blob, st, hdr){
     var g=new FormData(); g.append('spec',blob,'spec.jpg'); g.append('done',rows.length);
     g.append('last',JSON.stringify(rows.slice(-2).map(function(r){return r.field;}))); g.append('limit',lim);
     var j=null;
-    for(var tries=0; tries<12; tries++){
+    for(var tries=0; tries<25; tries++){
       say(ar?('جاري قراءة جدول المواصفات: جزء '+pass+' (تم '+rows.length+' صف) ... '+el()+' ث'):('Reading spec table: part '+pass+' ('+rows.length+' rows so far) ... '+el()+'s'));
       var r=await fetch('/spec_read',{method:'POST',body:g}); var txt=await r.text();
       try{ j=JSON.parse(txt); }catch(e){ throw new Error(ar?'تعذرت قراءة الجدول (رد غير متوقع من الخادم).':'Spec read failed (unexpected server reply).'); }
