@@ -233,22 +233,22 @@ def _value_cmp(a,b):
     """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
     a2,b2=_strip_pfx2(a),_strip_pfx2(b)
     if norm(a2)==norm(b2) or (_loose(a2) and _loose(a2)==_loose(b2)): return "same",""
-    ca,cb=_codes(a),_codes(b)
-    if ca!=cb: return "material","the E-number differs (%s vs %s)"%(", ".join(sorted(ca)) or "—",", ".join(sorted(cb)) or "—")
-    na,nb=_nums(a),_nums(b)
-    if na!=nb: return "material","the number differs (%s vs %s)"%(" ".join(sorted(na)) or "—"," ".join(sorted(nb)))
     ta,tb=_toks(a2),_toks(b2)
     if ta and ta==tb: return "same","same words in a different order"
     if ta and tb and len(ta)==len(tb):
         if all(x==y or difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x,y in zip(ta,tb)):
             return "same","same ingredient, spelled slightly differently on the label"
+    # nothing in common: two different things, not a wording difference (checked before codes and numbers,
+    # so an unrelated line is never described as an E-number or number difference)
+    if not (set(ta) & set(tb)) and not any(difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x in ta for y in tb):
+        return "no",None
+    ca,cb=_codes(a),_codes(b)
+    if ca!=cb: return "material","the E-number differs (%s vs %s)"%(", ".join(sorted(ca)) or "—",", ".join(sorted(cb)) or "—")
+    na,nb=_nums(a),_nums(b)
+    if na!=nb: return "material","the number differs (%s vs %s)"%(" ".join(sorted(na)) or "—"," ".join(sorted(nb)))
     extra=[w for w in tb if w not in ta]+[w for w in ta if w not in tb]
     extra=[w for w in extra if w not in _BENIGN]
     if not extra: return "same","same value, the label adds words"
-    if not (set(ta) & set(tb)):
-        if any(difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x in ta for y in tb):
-            return "material","a word is added or missing: %s"%(" ".join(extra[:6]))
-        return "no",None
     q=[w for w in extra if w in _QUAL]
     if q: return "material","a qualifier differs: %s"%(" ".join(q))
     return "material","a word is added or missing: %s"%(" ".join(extra[:6]))
