@@ -217,7 +217,7 @@ def spec_read():
             if crows: return json.dumps({"rows":crows,"more":False,"total":ctotal or len(crows)},ensure_ascii=False),200,{"Content-Type":"application/json"}
         try:
             rows,more,total=read_spec_pass(pth,int(request.form.get("done") or 0),[str(x) for x in last][:2],max(2,min(12,int(request.form.get("limit") or 10))),nowait=True)
-        except hosted.RateWait as w: return json.dumps({"wait":w.secs}),200,{"Content-Type":"application/json"}
+        except hosted.RateWait as w: return json.dumps({"wait":w.secs,"why":hosted.LAST_LIMIT}),200,{"Content-Type":"application/json"}
         except ValueError as e:
             if str(e)=="SHRINK": return json.dumps({"shrink":True}),200,{"Content-Type":"application/json"}
             return json.dumps({"error":str(e)[:300]},ensure_ascii=False),400,{"Content-Type":"application/json"}
