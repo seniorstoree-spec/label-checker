@@ -1,9 +1,15 @@
-"""Hosted vision reader (OpenAI-compatible chat API: Groq, OpenRouter, or Gemini's compat endpoint). Key and provider come from env vars."""
+"""Hosted vision reader (OpenAI-compatible chat API: Groq, Gemini or OpenRouter).
+
+Keys come from env vars. Every provider that has a key is used, in order, so one
+provider's daily cap does not stop the check: the next provider with a key takes
+over. The reset time a provider reports is passed to the page, so the user sees
+when the free budget comes back instead of watching a spinner.
+"""
 import os, json, base64, re, mimetypes, time, requests
 PROVIDERS={
  "groq":("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","GROQ_MODEL","qwen/qwen3.8-27b"),
- "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
  "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-2.5-flash"),
+ "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
 }
 PROMPT="""You read a food product label photo for a quality-control review. Transcribe what is printed, separately for English and Arabic. Keep Arabic-Indic digits as printed. Do not correct anything to match what you expect.
 If text is blurry, cut off, glared or unclear: still give your best reading, put ? for any single character you cannot tell, and give a LOW confidence (below 0.5). If a line does not exist on the label, set text to null.
@@ -11,52 +17,89 @@ Return ONLY JSON: {"fields": {<field name>: {"en": {"text": str|null, "conf": 0-
 conf is how sure you are of the exact characters (1 = perfectly sharp and certain). Fields to find (name: what the spec says, only to tell you which line to look for, do not copy it): %s"""
 class TooLarge(Exception): pass
 class Busy(Exception): pass
-LAST_LIMIT=""   # which free-tier limit was hit last: "day", "minute", "tokens" or ""
+class RateWait(Exception):
+    def __init__(s,secs): s.secs=secs
+LAST_LIMIT=""      # which free-tier limit was hit last: "day", "minute", "tokens" or ""
+LAST_RESET=0.0     # seconds until that provider said its budget comes back
+LAST_PROVIDER=""   # provider that said it
+MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","800") or "800")
+MAXWAIT=float(os.environ.get("READER_MAX_WAIT","90") or 90)   # longer waits are reported, not slept through
 def _limit_kind(txt):
     t=(txt or "").lower()
-    if "per day" in t or "rpd" in t: return "day"
+    if "per day" in t or "rpd" in t or "tpd" in t or "tokens per day" in t: return "day"
     if "tokens per minute" in t or "tpm" in t: return "tokens"
     if "requests per minute" in t or "rpm" in t: return "minute"
     return ""
-class RateWait(Exception):
-    def __init__(s,secs): s.secs=secs
-MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","800") or "800")
+def _dur(t):
+    """'2m59.56s', '7.66s', '1h2m3s', '3.5h' -> seconds."""
+    t=(t or "").strip().lower()
+    if not t: return None
+    v=0.0; hit=False
+    for pat,mult in ((r"(\d+(?:\.\d+)?)h",3600.0),(r"(\d+(?:\.\d+)?)m(?!s)",60.0),(r"(\d+(?:\.\d+)?)s",1.0)):
+        m=re.search(pat,t)
+        if m: v+=float(m.group(1))*mult; hit=True
+    return v if hit else None
 def _wait_secs(txt):
-    m=re.search(r"try again in ([\d.]+)s", txt or "")
-    return min(float(m.group(1))+1.0, 60.0) if m else None
+    """Seconds the provider asked us to wait, from its message."""
+    t=(txt or "").lower()
+    m=re.search(r"(?:try again in|retry after|wait|in)\s+([0-9][0-9hms.]*)",t)
+    if not m: return None
+    v=_dur(m.group(1))
+    return min(v+1.0,86400.0) if v else None
+def _hdr_secs(r):
+    """Seconds from the rate-limit headers, when the body does not say."""
+    try: h=r.headers
+    except Exception: return None
+    try:
+        ra=h.get("retry-after")
+        if ra: return float(ra)
+    except Exception: pass
+    day=_dur(h.get("x-ratelimit-reset-requests"))
+    tok=_dur(h.get("x-ratelimit-reset-tokens"))
+    if LAST_LIMIT=="tokens" and tok: return tok
+    if day and tok: return min(day,tok) if LAST_LIMIT!="day" else day
+    return day or tok
 def _post(url, key, body, p, nowait=False):
-    """One POST with retries. 429s on free tiers are per-minute budgets: wait for the stated window and retry. 'Request too large' means max_tokens exceeds the tier cap: shrink it and retry."""
-    for attempt in range(5):
+    """One POST with retries. A 429 is a free-tier budget: short waits are slept through, long ones are raised as RateWait so the caller can switch provider or tell the user when it comes back."""
+    for attempt in range(4):
         r=requests.post(url,headers={"Authorization":"Bearer "+key},json=body,timeout=100)
         if r.status_code==429:
-            txt=r.text[:300]
-            global LAST_LIMIT
+            txt=r.text[:400]
+            global LAST_LIMIT, LAST_RESET, LAST_PROVIDER
+            LAST_PROVIDER=p
             LAST_LIMIT=_limit_kind(txt) or LAST_LIMIT
             if "oo large" in txt and body.get("max_tokens",0)>400:
                 body["max_tokens"]=400; continue
-            if nowait: raise RateWait(_wait_secs(txt) or 20)
-            time.sleep(_wait_secs(txt) or min(10*(attempt+1),45)); continue
+            b=_wait_secs(txt); h=_hdr_secs(r)
+            secs=max([x for x in (b,h) if x] or [20.0])
+            LAST_RESET=float(secs)
+            if nowait or secs>MAXWAIT: raise RateWait(secs)
+            time.sleep(secs); continue
         if r.status_code>=400: raise RuntimeError(f"{p} returned {r.status_code}: {r.text[:200]}")
         return r.json()
-    if LAST_LIMIT=="day":
-        raise Busy("وصل القارئ المجاني لحد الطلبات اليومي. جرّب بعد ساعة، أو ارفع المواصفات كملف Excel/CSV بدل الصورة. / The free reader has hit its daily limit; try again in about an hour, or upload the spec as Excel/CSV.")
-    raise Busy("خدمة القراءة مشغولة الآن (ضغط على خدمة القراءة). انتظر دقيقة ثم أعد المحاولة. / The reader service is rate-limited; wait a minute and try again.")
+    raise RateWait(LAST_RESET or 60.0)
+def providers():
+    """Providers with a key, in the order they should be tried."""
+    first=(os.environ.get("READER_PROVIDER") or "groq").lower()
+    order=[first]+[p for p in ("groq","gemini","openrouter") if p!=first]
+    return [p for p in order if p in PROVIDERS and os.environ.get(PROVIDERS[p][1])]
 def provider():
-    p=os.environ.get("READER_PROVIDER","groq").lower()
-    return p if p in PROVIDERS and os.environ.get(PROVIDERS[p][1]) else None
-def read_hosted(img_path, spec):
-    p=provider()
-    if not p: raise RuntimeError("No reader key configured")
-    mime=mimetypes.guess_type(img_path)[0] or "image/png"
-    b64=base64.b64encode(open(img_path,"rb").read()).decode()
-    extra=[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]
-    return _read_full(extra,spec,p,"")
-def read_hosted_text(text, spec):
-    """Read a label given as extracted file text (Word/Excel/CSV/TXT) instead of a photo."""
-    p=provider()
-    if not p: raise RuntimeError("No reader key configured")
-    extra=[{"type":"text","text":"The label is given below as text extracted from a file, not as a photo. Read it the same way, using only this text:\n\n"+text[:20000]}]
-    return _read_full(extra,spec,p," (from file text)")
+    ps=providers(); return ps[0] if ps else None
+def reset_text(ar=True):
+    s=int(LAST_RESET or 0)
+    if s<=0: return ""
+    h=int(s//3600); m=int((s%3600)//60)
+    if h: return (f"بعد {h} س {m} د" if ar else f"in {h}h {m}m")
+    return (f"بعد {max(m,1)} د" if ar else f"in {max(m,1)}m")
+def busy_msg():
+    t=reset_text(True)
+    if LAST_LIMIT=="day":
+        return ("وصل القارئ المجاني لحد الطلبات اليومي"+(f" ويرجع {t}" if t else "")+
+                ". ارفع المواصفات كملف Excel أو CSV دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع. / "
+                "The free reader has hit its daily limit"+(f" (back {reset_text(False)})" if t else "")+
+                "; upload the spec as Excel/CSV now, or try again after it resets.")
+    return ("خدمة القراءة مشغولة الآن"+(f" — جرّب {t}" if t else " — انتظر دقيقة")+
+            ". / The reader service is rate-limited"+(f"; try again {reset_text(False)}" if t else "; wait a minute")+".")
 def _ask(spec, extra, p):
     url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
     fl="; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
@@ -77,7 +120,7 @@ def _read(extra, spec, p, suffix):
         a=_read(extra,{**spec,"fields":flds[:mid]},p,suffix)
         b=_read(extra,{**spec,"fields":flds[mid:]},p,suffix)
         a["fields"].update(b["fields"]); return a
-def _read_full(extra, spec, p, suffix):
+def _read_one(extra, spec, p, suffix):
     """Read, then re-read once any field the model returned empty in both languages (same prompt, same path)."""
     out=_read(extra,spec,p,suffix)
     miss=[x for x in spec["fields"] if not any((out["fields"].get(x[0],{}).get(l) or (None,0))[0] for l in ("en","ar"))]
@@ -88,6 +131,31 @@ def _read_full(extra, spec, p, suffix):
                 if any((v.get(l) or (None,0))[0] for l in ("en","ar")): out["fields"][k]=v
         except Exception: pass
     return out
+def _read_full(extra, spec, p=None, suffix=""):
+    """Try each provider that has a key; a cap or an error on one hands the job to the next."""
+    ps=[p] if p else providers()
+    if not ps: raise RuntimeError("No reader key configured")
+    last=None
+    for i,pp in enumerate(ps):
+        try:
+            return _read_one(extra,spec,pp,suffix)
+        except TooLarge:
+            raise
+        except (Busy, RateWait, RuntimeError) as e:
+            last=e
+            if i+1<len(ps): continue
+            if isinstance(e,(Busy,RateWait)): raise Busy(busy_msg())
+            raise
+    raise Busy(busy_msg()) if isinstance(last,(Busy,RateWait)) else (last or RuntimeError("reader failed"))
+def read_hosted(img_path, spec):
+    mime=mimetypes.guess_type(img_path)[0] or "image/png"
+    b64=base64.b64encode(open(img_path,"rb").read()).decode()
+    extra=[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]
+    return _read_full(extra,spec,None,"")
+def read_hosted_text(text, spec):
+    """Read a label given as extracted file text (Word/Excel/CSV/TXT) instead of a photo."""
+    extra=[{"type":"text","text":"The label is given below as text extracted from a file, not as a photo. Read it the same way, using only this text:\n\n"+text[:20000]}]
+    return _read_full(extra,spec,None," (from file text)")
 def _fkey(s):
     import unicodedata
     t=(s or "").lower(); t=re.sub(r"[^\w\u0600-\u06FF]+"," ",t)
@@ -153,6 +221,9 @@ async function specPre(blob, st, hdr){
   var ar=document.documentElement.lang==='ar', rows=[], seen={}, total=0, lim=10, t0=Date.now();
   function say(m){ if(st) st.textContent=m; }
   function el(){ return Math.round((Date.now()-t0)/1000); }
+  function fmt(s){ s=Math.max(1,Math.round(s||0)); var h=Math.floor(s/3600), m=Math.round((s%3600)/60);
+    if(h) return ar?(h+' س '+m+' د'):(h+'h '+m+'m');
+    return ar?(Math.max(m,1)+' د'):(Math.max(m,1)+'m'); }
   for(var pass=1; pass<=16; pass++){
     var g=new FormData(); g.append('spec',blob,'spec.jpg'); g.append('done',rows.length);
     g.append('last',JSON.stringify(rows.slice(-2).map(function(r){return r.field;}))); g.append('limit',lim);
@@ -162,14 +233,17 @@ async function specPre(blob, st, hdr){
       var r=await fetch('/spec_read',{method:'POST',body:g}); var txt=await r.text();
       try{ j=JSON.parse(txt); }catch(e){ throw new Error(ar?'تعذرت قراءة الجدول (رد غير متوقع من الخادم).':'Spec read failed (unexpected server reply).'); }
       if(j.wait){
-        why=j.why||'';
-        for(var s=Math.ceil(j.wait); s>0; s--){ say(ar?((why==='day'?'القارئ المجاني وصل حده اليومي — استنى أو ارفع المواصفات Excel: ':'القارئ المجاني بيستنى حد الدقيقة: ')+'جزء '+pass+'، تم '+rows.length+' صف، استنى '+s+' ث ('+el()+' ث)'):((why==='day'?'Free reader daily limit reached - waiting or upload the spec as Excel: ':'Free reader limit, waiting ')+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
+        var why=j.why||'', w=Math.ceil(j.wait||0);
+        if(why==='day'||w>90){
+          throw new Error(ar?('القارئ المجاني وصل حده اليومي'+(j.reset?(' ويرجع '+fmt(j.reset)):'')+'. ارفع المواصفات كملف Excel أو CSV دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع.'):('The free reader has hit its daily limit'+(j.reset?' (back '+fmt(j.reset)+')':'')+'. Upload the spec as Excel/CSV now (no reader needed), or try again after it resets.'));
+        }
+        for(var s=w; s>0; s--){ say(ar?(('القارئ المجاني بيستنى حد الدقيقة — استنى '+s+' ث (جزء '+pass+'، تم '+rows.length+' صف، '+el()+' ث)'):('Free reader limit, waiting '+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
         continue;
       }
       if(j.shrink){ lim=Math.max(2,Math.floor(lim/2)); g.set('limit',lim); continue; }
       break;
     }
-    if(!j || j.error || j.wait || j.shrink) throw new Error((j&&j.error)||(ar?((j&&j.why==='day')?'وصل القارئ المجاني لحد الطلبات اليومي. جرّب بعد ساعة أو ارفع المواصفات كملف Excel/CSV.':'القارئ مشغول. حاول بعد دقيقة.'):((j&&j.why==='day')?'The free reader has hit its daily limit. Try again in about an hour, or upload the spec as Excel/CSV.':'Reader busy. Try again in a minute.')));
+    if(!j || j.error || j.wait || j.shrink) throw new Error((j&&j.error)||(ar?'القارئ مشغول. حاول بعد دقيقة.':'Reader busy. Try again in a minute.'));
     if(j.total) total=j.total;
     var added=0;
     var jr=(j.rows||[]).slice(); if(rows.length&&jr.length&&jr[0].field===rows[rows.length-1].field) jr.shift();
@@ -184,4 +258,3 @@ async function specPre(blob, st, hdr){
   return rows;
 }
 """
-
