@@ -1,7 +1,7 @@
 import os, io, json, uuid, base64, hmac, html, time, tempfile
 from flask import Flask, request, render_template_string, redirect, make_response, send_file, abort
 from itsdangerous import URLSafeTimedSerializer, BadSignature
-from checker import parse_spec, compare, to_image, label_input, LABEL_ANY
+from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
@@ -307,7 +307,11 @@ def run_report(label_path,spec,srows,sdata,extra=None):
         mime="image/png" if payload.endswith(".png") else "image/jpeg"
         limg=f'<img src="data:{mime};base64,{data}">'
     else:
-        lab=hosted.read_hosted_text(payload,spec)
+        lab=parse_label_file(label_path)
+        if lab and spec["fields"]:
+            matched=sum(1 for f,_,_ in spec["fields"] if has_field(lab,f))
+            if matched*2 < len(spec["fields"]): lab=None
+        if not lab: lab=hosted.read_hosted_text(payload,spec)
         limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
     rows=compare(spec,lab)
     cnt={}

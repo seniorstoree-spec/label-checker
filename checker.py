@@ -2,6 +2,30 @@
 import re, csv, io, json, base64, os, subprocess, tempfile
 AD = str.maketrans("٠١٢٣٤٥٦٧٨٩","0123456789")
 def norm(s): return re.sub(r"\s+"," ",(s or "").translate(AD)).strip().lower().replace("٪","%")
+_AR=re.compile(r"[\u0600-\u06FF]")
+def _loose(s):
+    """Comparison form: Arabic letter shapes and digits unified, every space and punctuation mark dropped."""
+    import unicodedata
+    s=unicodedata.normalize("NFKC",(s or "").translate(AD)).lower()
+    s=re.sub(r"[\u064B-\u0652\u0640]","",s)
+    s=s.replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ة","ه").replace("ؤ","و").replace("ئ","ي")
+    return re.sub(r"[^0-9a-z\u0600-\u06FF]","",s)
+def _fkey(s):
+    """Field-name key: same words with the Arabic article dropped, so 'الوزن الصافي' meets 'وزن صافي'."""
+    t=(s or "").lower()
+    t=re.sub(r"[^\w\u0600-\u06FF]+"," ",t)
+    words=[]
+    for w in t.split():
+        if w.startswith("ال") and len(w)>3: w=w[2:]
+        words.append(w)
+    return _loose("".join(words))
+def _is_ing(f):
+    k=_loose(f)
+    return k.startswith("ingredient") or k in ("المكونات","مكونات","المكون","مكون","قائمةالمكونات")
+def _script_value(en,ar):
+    """A two-column file has no language columns: decide from the text itself."""
+    if not ar and en and _AR.search(en): return "", en
+    return en, ar
 
 # ---------- spec ----------
 def parse_spec(path):
@@ -28,7 +52,10 @@ def parse_spec(path):
     if rows and rows[0][0].lower() in ("field","الحقل"): rows=rows[1:]
     scal,ing=[],[]
     for f,en,ar in rows:
-        if f.lower().startswith("ingredient"): ing.append({"en":en,"ar":ar})
+        f=(f or "").strip().rstrip(":").strip()
+        if not f: continue
+        en,ar=_script_value(en,ar)
+        if _is_ing(f): ing.append({"en":en,"ar":ar})
         else: scal.append((f,en,ar))
     return {"fields":scal,"ingredients":ing}
 
@@ -149,6 +176,7 @@ def cmp(spec,lab,conf,ocr=False):
         if re.sub(r"\s","",norm(spec))==re.sub(r"\s","",norm(lab)) and not re.search(r"\d\s+\d.*-|-\s+\d",lab) : return "Match","",""
         if re.search(r"\d\s+\d",lab) and re.sub(r"\s","",norm(spec))!=re.sub(r"\s","",norm(lab)): return "Unreadable","Gap or missing digit in the reading","Check the printed digits"
     if norm(spec)==norm(lab) or (lnorm(spec)==lnorm(lab) and re.search(r'[\u0600-\u06FF]',spec)): return "Match","",""
+    if _loose(spec) and _loose(spec)==_loose(lab): return "Match","",""
     return "Different","",f"Label should read: {spec}"
 def _zip_ing(i):
     e,a=split_ing(i.get("en")),split_ing(i.get("ar"))
@@ -161,6 +189,68 @@ def split_ing(t):
     """Same comma split for spec and label ingredient lists (so one long spec cell equals the label's list)."""
     t=re.sub(r"^[^:,]{1,20}:\s*","",t).strip() if t and ":" in t else (t or "")
     return [p.strip() for p in re.split(r"[,،]",t) if p.strip()]
+def _lab_field(lab,f):
+    """Find this spec field in the label: exact name, then same name after normalising, then one containing the other."""
+    d=(lab or {}).get("fields") or {}
+    if f in d: return d[f]
+    k=_fkey(f)
+    for name,v in d.items():
+        if _fkey(name)==k: return v
+    for name,v in d.items():
+        nk=_fkey(name)
+        if nk and k and (nk in k or k in nk): return v
+    return {}
+def has_field(lab,f):
+    return bool(_lab_field(lab,f))
+def _file_rows(path):
+    """Rows of a Word/Excel/CSV/TXT label file, exactly as printed."""
+    p=path.lower(); rows=[]
+    if p.endswith(".docx"):
+        import docx
+        doc=docx.Document(path)
+        for para in doc.paragraphs:
+            if para.text.strip(): rows.append([para.text.strip()])
+        for t in doc.tables:
+            for r in t.rows: rows.append([c.text.strip() for c in r.cells])
+    elif p.endswith((".xlsx",".xlsm")):
+        import openpyxl
+        wb=openpyxl.load_workbook(path,data_only=True)
+        for ws in wb.worksheets:
+            for r in ws.iter_rows(values_only=True):
+                rows.append(["" if c is None else str(c).strip() for c in r])
+    else:
+        txt=open(path,encoding="utf-8-sig",errors="replace").read()
+        for r in csv.reader(io.StringIO(txt)): rows.append([c.strip() for c in r])
+    return [r for r in rows if any(c for c in r)]
+def parse_label_file(path):
+    """Read a label given as a table/text file. The same text the spec was read from compares equal: nothing is guessed."""
+    rows=_file_rows(path)
+    if not rows: return None
+    h=rows[0]
+    if _loose(h[0]) in ("field","الحقل") or (len(h)>=3 and _loose(h[1]) in ("english","en","الانجليزي","العربي","arabic","ar")):
+        rows=rows[1:]
+    fields={}; ing={"en":[],"ar":[]}
+    for r in rows:
+        if len(r)>=3: f,en,ar=r[0],r[1],r[2]
+        elif len(r)==2: f,en,ar=r[0],r[1],""
+        else:
+            line=r[0]
+            if ":" in line: f,val=line.split(":",1); f=f.strip(); en,ar=val.strip(),""
+            else: continue
+        f=(f or "").strip().rstrip(":").strip(); en=(en or "").strip(); ar=(ar or "").strip()
+        if not f or not (en or ar): continue
+        en,ar=_script_value(en,ar)
+        if _is_ing(f):
+            if en: ing["en"]+=split_ing(en)
+            if ar: ing["ar"]+=split_ing(ar)
+            continue
+        cur=fields.get(f)
+        if cur is None: fields[f]={"en":(en,1.0),"ar":(ar,1.0)}
+        else:
+            if not cur["en"][0] and en: cur["en"]=(en,1.0)
+            if not cur["ar"][0] and ar: cur["ar"]=(ar,1.0)
+    if not fields and not ing["en"] and not ing["ar"]: return None
+    return {"fields":fields,"ingredients":ing,"reader":"قراءة مباشرة من الملف / direct file read (nothing guessed)"}
 def compare(spec,lab):
     rows=[]
     spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
@@ -168,7 +258,12 @@ def compare(spec,lab):
         for lang,sv in (("en",en),("ar",ar)):
             sv=strip_pfx(sv)
             if not sv: continue
-            lv,conf=lab["fields"].get(f,{}).get(lang,(None,0.0))
+            lf=_lab_field(lab,f)
+            lv,conf=lf.get(lang,(None,0.0))
+            if not lv:
+                other="ar" if lang=="en" else "en"
+                ov,oc=lf.get(other,(None,0.0))
+                if ov and (bool(_AR.search(sv))==bool(_AR.search(ov))): lv,conf=ov,oc
             st,note,fix=cmp(sv,lv,conf,lab.get('ocr',False))
             guess=False
             if st=="Unreadable" and lv and conf is not None:
@@ -179,7 +274,7 @@ def compare(spec,lab):
                 if a and b and re.match(r'[\d.]+$',a[0]) and a[0]==b[0] and a[-1]!=b[-1]: note=f"Same number, different unit: spec {a[-1]}, label {b[-1]}"
             rows.append(dict(field=f,lang=lang,spec=sv,label=lv or "—",status=st,note=note,fix=fix,guess=guess,conf=conf))
     # origin cross-language
-    o=lab["fields"].get(next((f for f,_,_ in spec["fields"] if "origin" in f.lower() or "منشأ" in f),""),{})
+    o=_lab_field(lab,next((f for f,_,_ in spec["fields"] if "origin" in f.lower() or "منشأ" in f),""))
     if o.get("en") and o.get("ar") and o["ar"][1] is not None and o["ar"][1]>=.6 and o["en"][1]>=.6 and o["en"][0] and o["ar"][0]:
         e="egypt" in o["en"][0].lower(); a="مصر" in o["ar"][0]
         if e!=a:
@@ -193,7 +288,7 @@ def compare(spec,lab):
             if lang=="ar" and lab.get("arabic_read") is False:
                 st,note,fix=cmp(s,None,None)
                 rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label="—",status=st,note=note,fix=fix)); continue
-            hit=next((x for x in labl if norm(x)==norm(s) or (lang=='ar' and lnorm(x)==lnorm(s))),None)
+            hit=next((x for x in labl if norm(x)==norm(s) or _loose(x)==_loose(s) or (lang=='ar' and lnorm(x)==lnorm(s))),None)
             st,note,fix=cmp(s,hit,1.0)
             if st=="Missing":
                 ot="ar" if lang=="en" else "en"

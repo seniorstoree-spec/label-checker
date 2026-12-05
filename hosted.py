@@ -70,21 +70,49 @@ def _read_full(extra, spec, p, suffix):
     """Read, then re-read once any field the model returned empty in both languages (same prompt, same path)."""
     out=_read(extra,spec,p,suffix)
     miss=[x for x in spec["fields"] if not any((out["fields"].get(x[0],{}).get(l) or (None,0))[0] for l in ("en","ar"))]
-    if miss and len(miss)<len(spec["fields"]):
+    if miss and (len(miss)<len(spec["fields"]) or len(spec["fields"])==1):
         try:
             r2=_read(extra,{**spec,"fields":miss},p,suffix)
             for k,v in r2["fields"].items():
                 if any((v.get(l) or (None,0))[0] for l in ("en","ar")): out["fields"][k]=v
         except Exception: pass
     return out
+def _fkey(s):
+    import unicodedata
+    t=(s or "").lower(); t=re.sub(r"[^\w\u0600-\u06FF]+"," ",t)
+    words=[]
+    for w in t.split():
+        if w.startswith("ال") and len(w)>3: w=w[2:]
+        words.append(w)
+    t=unicodedata.normalize("NFKC","".join(words)).translate(str.maketrans("٠١٢٣٤٥٦٧٨٩","0123456789"))
+    t=re.sub(r"[\u064B-\u0652\u0640]","",t)
+    t=t.replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ة","ه")
+    return re.sub(r"[^0-9a-z\u0600-\u06FF]","",t)
 def _parse(rm, spec, p, suffix):
     txt, model = rm
     m=re.search(r"\{.*\}",txt,re.S); d=json.loads(m.group(0))
     out={"fields":{},"ingredients":d.get("ingredients",{"en":[],"ar":[]}),"reader":f"Hosted vision model ({p}: {model})"+suffix}
     def strip(t):
         return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if t and ":" in t else t
+    got=d.get("fields") or {}
+    if isinstance(got,list):
+        tmp={}
+        for it in got:
+            if isinstance(it,dict):
+                nm=it.get("field") or it.get("name") or it.get("label")
+                if nm: tmp[str(nm)]=it
+        got=tmp
+    def pick(f):
+        if f in got: return got[f] or {}
+        k=_fkey(f)
+        for name,v in got.items():
+            if _fkey(name)==k: return v or {}
+        for name,v in got.items():
+            nk=_fkey(name)
+            if nk and k and (nk in k or k in nk): return v or {}
+        return {}
     for f,en,ar in spec["fields"]:
-        v=d.get("fields",{}).get(f,{})
+        v=pick(f)
         out["fields"][f]={l:(strip((v.get(l) or {}).get("text")),float((v.get(l) or {}).get("conf",0) or 0)) for l in ("en","ar")}
     ing=out.get("ingredients") or {}
     for lang in ("en","ar"):
