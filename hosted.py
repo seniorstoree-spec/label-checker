@@ -162,13 +162,14 @@ async function specPre(blob, st, hdr){
       var r=await fetch('/spec_read',{method:'POST',body:g}); var txt=await r.text();
       try{ j=JSON.parse(txt); }catch(e){ throw new Error(ar?'تعذرت قراءة الجدول (رد غير متوقع من الخادم).':'Spec read failed (unexpected server reply).'); }
       if(j.wait){
-        for(var s=Math.ceil(j.wait); s>0; s--){ say(ar?('القارئ المجاني بيستنى حد الدقيقة: جزء '+pass+'، تم '+rows.length+' صف، استنى '+s+' ث ('+el()+' ث)'):('Free reader limit, waiting '+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
+        why=j.why||'';
+        for(var s=Math.ceil(j.wait); s>0; s--){ say(ar?((why==='day'?'القارئ المجاني وصل حده اليومي — استنى أو ارفع المواصفات Excel: ':'القارئ المجاني بيستنى حد الدقيقة: ')+'جزء '+pass+'، تم '+rows.length+' صف، استنى '+s+' ث ('+el()+' ث)'):((why==='day'?'Free reader daily limit reached - waiting or upload the spec as Excel: ':'Free reader limit, waiting ')+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
         continue;
       }
       if(j.shrink){ lim=Math.max(2,Math.floor(lim/2)); g.set('limit',lim); continue; }
       break;
     }
-    if(!j || j.error || j.wait || j.shrink) throw new Error((j&&j.error)||(ar?'القارئ مشغول. حاول بعد دقيقة.':'Reader busy. Try again in a minute.'));
+    if(!j || j.error || j.wait || j.shrink) throw new Error((j&&j.error)||(ar?((j&&j.why==='day')?'وصل القارئ المجاني لحد الطلبات اليومي. جرّب بعد ساعة أو ارفع المواصفات كملف Excel/CSV.':'القارئ مشغول. حاول بعد دقيقة.'):((j&&j.why==='day')?'The free reader has hit its daily limit. Try again in about an hour, or upload the spec as Excel/CSV.':'Reader busy. Try again in a minute.')));
     if(j.total) total=j.total;
     var added=0;
     var jr=(j.rows||[]).slice(); if(rows.length&&jr.length&&jr[0].field===rows[rows.length-1].field) jr.shift();
