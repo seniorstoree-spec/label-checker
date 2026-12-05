@@ -145,6 +145,9 @@ def _clean_rows(raw):
         try: c=float(x.get("conf",0) or 0)
         except Exception: c=0.0
         if not f or f.lower() in ("field","الحقل") or not (en or ar): continue
+        # a row whose cells are only the column headings is the table header, not a product line
+        _hdr={"en","english","eng","ar","arabic","ع","عربي","العربي","الانجليزي","الإنجليزي","القيمة","value"}
+        if en.strip().lower() in _hdr and ar.strip().lower() in _hdr: continue
         if "?" in en+ar: c=min(c,0.4)
         out.append({"field":f,"en":en,"ar":ar,"conf":c})
     return out
@@ -319,7 +322,9 @@ def lab_from_rows(srows):
             if x.get("en"): ien+=split_ing(x["en"])
             if x.get("ar"): iar+=split_ing(x["ar"])
         else:
-            fields[x["field"]]={"en":(x.get("en") or None,c),"ar":(x.get("ar") or None,c)}
+            if x["field"] in fields and not (x.get("en") or x.get("ar")): continue
+            if x["field"] not in fields or (x.get("en") or x.get("ar")):
+                fields[x["field"]]={"en":(x.get("en") or None,c),"ar":(x.get("ar") or None,c)}
     return {"fields":fields,"ingredients":{"en":ien,"ar":iar},"reader":"Hosted vision model - same file as the spec, so the one reading is used for both sides"}
 def _cached_read(path,spec):
     """Read a label image once per file content, so checking the same photo twice gives the same reading."""
