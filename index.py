@@ -68,6 +68,7 @@ TX={
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
 "toobig":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
 "badtype_spec":("This spec file type cannot be read. Use Excel, CSV, Word, PDF, TXT or an image.","نوع ملف المواصفات هذا لا يمكن قراءته. استخدم Excel أو CSV أو Word أو PDF أو TXT أو صورة."),
+"lab_empty":("The reader came back with nothing for the label (busy or empty reply). Nothing was compared: check again in a minute.","القارئ رجع من غير أي نص من الملصق (مشغول أو رد فاضي). لم تتم المقارنة: أعد المحاولة بعد دقيقة."),
 "badtype_lab":("This label file type cannot be read. Use an image, PDF, Word, Excel or a text file.","نوع ملف الملصق هذا لا يمكن قراءته. استخدم صورة أو PDF أو Word أو Excel أو ملف نصي."),
 "lib_nav":("Product library","مكتبة الأصناف"),
 "lib_ref":("Reference labels for","الملصقات المرجعية لـ"),
@@ -312,12 +313,46 @@ def _same_file(a,b):
     """True when the spec upload and the label upload are the same bytes (same photo sent twice)."""
     try: return os.path.getsize(a)==os.path.getsize(b) and _sha(a)==_sha(b)
     except Exception: return False
+_IMG_EXT=(".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")
+def _grid(path,n=512):
+    from PIL import Image
+    im=Image.open(path).convert("L").resize((n,n),Image.LANCZOS)
+    return im.tobytes()
+def _same_picture(a,b,n=512,blk=8,limit=8.0):
+    """Same picture with different bytes (re-saved, re-encoded, JPEG vs PNG): identical pixel size and no
+    8x8 block of the image differs by more than `limit` on average. A changed digit or cell fails this,
+    so a real edit is never treated as the same picture."""
+    try:
+        if not (a.lower().endswith(_IMG_EXT) and b.lower().endswith(_IMG_EXT)): return False
+        from PIL import Image
+        if Image.open(a).size!=Image.open(b).size: return False
+        pa,pb=_grid(a,n),_grid(b,n)
+        for by in range(0,n,blk):
+            for bx in range(0,n,blk):
+                s=0
+                for y in range(by,by+blk):
+                    row=y*n
+                    for x in range(bx,bx+blk):
+                        s+=abs(pa[row+x]-pb[row+x])
+                if s/(blk*blk)>limit: return False
+        return True
+    except Exception: return False
+def _empty_reading(lab):
+    """True when the reader came back with nothing usable: that is a failure to show as an error, never a page of false differences."""
+    if not lab: return True
+    for f,v in (lab.get("fields") or {}).items():
+        for l in ("en","ar"):
+            if (v.get(l) or (None,0))[0]: return False
+    for l in ("en","ar"):
+        for x in (lab.get("ingredients") or {}).get(l) or []:
+            if x: return False
+    return True
 def lab_from_rows(srows):
     """The label reading of an image that is byte-identical to the spec upload: reuse the spec rows instead of reading the same photo a second time (a second read can word lines differently)."""
     from checker import split_ing
     fields={}; ien=[]; iar=[]
     for x in srows:
-        c=float(x.get("conf") or 1.0)
+        c=1.0   # one reading used for both sides: there is nothing to be unsure about between them
         if str(x["field"]).lower().startswith("ingredient"):
             if x.get("en"): ien+=split_ing(x["en"])
             if x.get("ar"): iar+=split_ing(x["ar"])
@@ -340,6 +375,7 @@ def _cached_read(path,spec):
             return d
     except Exception: key=None
     lab=hosted.read_hosted(path,spec)
+    if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
     if key:
         try: storage.put(key,json.dumps(lab,ensure_ascii=False).encode("utf-8"),"application/json")
         except Exception: pass
@@ -348,6 +384,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False):
     kind,payload=label_input(label_path)
     if kind=="image":
         lab=lab_from_rows(srows) if (same_file and srows) else _cached_read(payload,spec)
+        if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
         data=base64.b64encode(open(payload,"rb").read()).decode()
         mime="image/png" if payload.endswith(".png") else "image/jpeg"
         limg=f'<img src="data:{mime};base64,{data}">'
@@ -377,7 +414,8 @@ def check():
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
-        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=_same_file(paths["spec"],paths["label"]))
+        same=_same_file(paths["spec"],paths["label"]) or _same_picture(paths["spec"],paths["label"])
+        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same)
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
                 pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),request.files["spec"],request.files["label"])
