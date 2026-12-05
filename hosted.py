@@ -237,7 +237,7 @@ async function specPre(blob, st, hdr){
         if(why==='day'||w>90){
           throw new Error(ar?('القارئ المجاني وصل حده اليومي'+(j.reset?(' ويرجع '+fmt(j.reset)):'')+'. ارفع المواصفات كملف Excel أو CSV دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع.'):('The free reader has hit its daily limit'+(j.reset?' (back '+fmt(j.reset)+')':'')+'. Upload the spec as Excel/CSV now (no reader needed), or try again after it resets.'));
         }
-        for(var s=w; s>0; s--){ say(ar?(('القارئ المجاني بيستنى حد الدقيقة — استنى '+s+' ث (جزء '+pass+'، تم '+rows.length+' صف، '+el()+' ث)'):('Free reader limit, waiting '+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
+        for(var s=w; s>0; s--){ say(ar?('القارئ المجاني بيستنى حد الدقيقة — استنى '+s+' ث (جزء '+pass+'، تم '+rows.length+' صف، '+el()+' ث)'):('Free reader limit, waiting '+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
         continue;
       }
       if(j.shrink){ lim=Math.max(2,Math.floor(lim/2)); g.set('limit',lim); continue; }
