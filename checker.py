@@ -186,9 +186,39 @@ def strip_pfx(t):
     """Same label-prefix strip the label reader applies, used on BOTH sides so the same text compares equal."""
     return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if t and ":" in t else t
 def split_ing(t):
-    """Same comma split for spec and label ingredient lists (so one long spec cell equals the label's list)."""
+    """Split a printed ingredient list on commas, never inside brackets, so 'E330' style groups stay whole."""
     t=re.sub(r"^[^:,]{1,20}:\s*","",t).strip() if t and ":" in t else (t or "")
-    return [p.strip() for p in re.split(r"[,،]",t) if p.strip()]
+    out=[]; buf=""; depth=0
+    for ch in t:
+        if ch in "([{": depth+=1
+        elif ch in ")]}": depth=max(0,depth-1)
+        if ch in ",،;؛" and depth==0:
+            out.append(buf); buf=""
+        else:
+            buf+=ch
+    out.append(buf)
+    return [x.strip(" .-") for x in out if x.strip(" .-")]
+
+def _ing_match(s, labl):
+    """Find this spec ingredient in the label list. Same item written differently is a match, with a note."""
+    L=_loose(s)
+    if not L: return None,None
+    for x in labl:
+        if norm(x)==norm(s) or _loose(x)==L: return x,None
+    for x in labl:
+        lx=_loose(x)
+        if not lx: continue
+        if (L in lx or lx in L) and min(len(L),len(lx))>=3:
+            return x,"same ingredient, written in more detail on the label"
+    best=None; score=0.0
+    for x in labl:
+        lx=_loose(x)
+        if not lx: continue
+        r=difflib.SequenceMatcher(None,L,lx).ratio()
+        if r>score: score=r; best=x
+    if best is not None and score>=0.82:
+        return best,"same ingredient, spelled slightly differently on the label"
+    return None,None
 def _lab_field(lab,f):
     """Find this spec field in the label: exact name, then same name after normalising, then one containing the other."""
     d=(lab or {}).get("fields") or {}
@@ -269,6 +299,10 @@ def compare(spec,lab):
             if st=="Unreadable" and lv and conf is not None:
                 guess=True; agree=norm(lv)==norm(sv) or lnorm(lv)==lnorm(sv)
                 note=f"BEST GUESS, verify by eye (confidence {int(conf*100)}%). The guess {'agrees with' if agree else 'DIFFERS from'} the spec. Not a confirmed match."
+            if st=="Different" and lv:
+                A,B=_loose(sv),_loose(lv)
+                if A and B and min(len(A),len(B))>=4 and (A in B or B in A):
+                    st,note,fix="Match","same value, the label adds words",""
             if st=="Different":
                 a=re.findall(r"[\d.]+|[^\d.\s]+",norm(sv)); b=re.findall(r"[\d.]+|[^\d.\s]+",norm(lv))
                 if a and b and re.match(r'[\d.]+$',a[0]) and a[0]==b[0] and a[-1]!=b[-1]: note=f"Same number, different unit: spec {a[-1]}, label {b[-1]}"
@@ -288,11 +322,16 @@ def compare(spec,lab):
             if lang=="ar" and lab.get("arabic_read") is False:
                 st,note,fix=cmp(s,None,None)
                 rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label="—",status=st,note=note,fix=fix)); continue
-            hit=next((x for x in labl if norm(x)==norm(s) or _loose(x)==_loose(s) or (lang=='ar' and lnorm(x)==lnorm(s))),None)
-            st,note,fix=cmp(s,hit,1.0)
+            hit,wording=_ing_match(s,labl)
+            if hit is None:
+                hit=next((x for x in labl if lang=='ar' and lnorm(x)==lnorm(s)),None)
+            if wording:
+                st,note,fix="Match",wording,""
+            else:
+                st,note,fix=cmp(s,hit,1.0)
             if st=="Missing":
                 ot="ar" if lang=="en" else "en"
-                if any(norm(x)==norm(ing[ot]) for x in lab["ingredients"].get(ot,[])): note=f"Present in {'Arabic' if ot=='ar' else 'English'} list, missing in {'English' if lang=='en' else 'Arabic'} list"
+                if ing[ot] and any(norm(x)==norm(ing[ot]) for x in lab["ingredients"].get(ot,[])): note=f"Present in {'Arabic' if ot=='ar' else 'English'} list, missing in {'English' if lang=='en' else 'Arabic'} list"
             rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label=hit or "—",status=st,note=note,fix=fix))
     return rows
 
