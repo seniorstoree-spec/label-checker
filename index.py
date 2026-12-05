@@ -176,7 +176,7 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
         try:
             ch=hosted._post(url,os.environ[keyenv],body,p,nowait=nowait)["choices"][0]
             break
-        except (hosted.Busy,hosted.RateWait,hosted.RuntimeError):
+        except (hosted.Busy,hosted.RateWait,RuntimeError):
             if i+1<len(ps): continue
             raise
     if ch is None: raise RuntimeError("No reader available")
