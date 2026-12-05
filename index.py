@@ -185,6 +185,8 @@ def read_spec_image(path):
         try: return _spec_from_rows(_clean_rows(json.loads(sr)))
         except ValueError: raise
         except Exception: pass
+    crows,ctotal=spec_cached(path)
+    if crows: return _spec_from_rows(crows)
     rows,seen,done,last,limit=[],set(),0,None,10
     for _ in range(16):
         try: new,more,total=read_spec_pass(path,done,last,limit)
@@ -199,6 +201,7 @@ def read_spec_image(path):
             if k not in seen: seen.add(k); rows.append(x); added+=1
         done=len(rows); last=[x["field"] for x in rows[-2:]]
         if not more or not added: break
+    spec_store(path,rows)
     return _spec_from_rows(rows)
 @app.route("/spec_read",methods=["POST"])
 def spec_read():
@@ -209,6 +212,9 @@ def spec_read():
         pth=d+"/s.jpg"; f.save(pth)
         try: last=json.loads(request.form.get("last") or "[]")
         except Exception: last=[]
+        if not int(request.form.get("done") or 0):
+            crows,ctotal=spec_cached(pth)
+            if crows: return json.dumps({"rows":crows,"more":False,"total":ctotal or len(crows)},ensure_ascii=False),200,{"Content-Type":"application/json"}
         try:
             rows,more,total=read_spec_pass(pth,int(request.form.get("done") or 0),[str(x) for x in last][:2],max(2,min(12,int(request.form.get("limit") or 10))),nowait=True)
         except hosted.RateWait as w: return json.dumps({"wait":w.secs}),200,{"Content-Type":"application/json"}
@@ -361,6 +367,25 @@ def lab_from_rows(srows):
             if x["field"] not in fields or (x.get("en") or x.get("ar")):
                 fields[x["field"]]={"en":(x.get("en") or None,c),"ar":(x.get("ar") or None,c)}
     return {"fields":fields,"ingredients":{"en":ien,"ar":iar},"reader":"Hosted vision model - same file as the spec, so the one reading is used for both sides"}
+def _spec_key(path):
+    import hashlib
+    sig=(SPEC_PROMPT[:500]+SPEC_PASS_ADD[:200]+str(hosted.MAX_OUT)+str(hosted.provider()))
+    return "sr/%s-%s.json"%(_sha(path),hashlib.sha256(sig.encode()).hexdigest()[:12])
+def spec_cached(path):
+    """Rows of a spec photo that was already read: re-checking the same sheet must not call the reader again."""
+    try:
+        import storage
+        raw=storage.get(_spec_key(path))
+        if raw:
+            d=json.loads(raw.decode("utf-8"))
+            if d.get("rows"): return d["rows"],int(d.get("total") or 0)
+    except Exception: pass
+    return None,0
+def spec_store(path,rows,total=0):
+    try:
+        import storage
+        storage.put(_spec_key(path),json.dumps({"rows":rows,"total":total},ensure_ascii=False).encode("utf-8"),"application/json")
+    except Exception: pass
 def _cached_read(path,spec):
     """Read a label image once per file content, so checking the same photo twice gives the same reading."""
     import storage
@@ -414,6 +439,7 @@ def check():
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
+        if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         same=_same_file(paths["spec"],paths["label"]) or _same_picture(paths["spec"],paths["label"])
         out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same)
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
