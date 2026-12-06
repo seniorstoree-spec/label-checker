@@ -1,10 +1,10 @@
 import os, io, json, uuid, base64, hmac, html, time, tempfile
 from flask import Flask, request, render_template_string, redirect, make_response, send_file, abort
 from itsdangerous import URLSafeTimedSerializer, BadSignature
-from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
+from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06l")
+BUILD=os.environ.get("APP_BUILD","2026-12-06m")
 @app.after_request
 def _nocache(r):
     try:
@@ -117,6 +117,8 @@ TX={
 "th":(["Field","","Spec says","Label says","Status","Note / suggestion"],["الحقل","","المواصفة تقول","الملصق يقول","الحالة","ملاحظة / اقتراح"]),
 "unclear":("unclear","غير واضح"),
 "rej_h":("The picture is not clear enough","الصورة غير واضحة بما يكفي"),
+"ex_h":("The file has no readable text","الملف غير واضح"),
+"ex_p":("Nothing readable came out of the {slot} file ({f}), so nothing was compared. Upload it again, or a clearer copy of it.","لم يخرج أي نص مقروء من ملف {slot} ({f})، فلم تتم المقارنة. ارفع الملف مرة أخرى، أو نسخة أوضح منه."),
 "shoot":("Take photo","صوّر"),
 "need_spec":("Choose the spec file or take a photo of it.","اختَر ملف المواصفات أو صوّره."),
 "need_label":("Choose the label file or take a photo of it.","اختَر ملف الملصق أو صوّره."),
@@ -632,6 +634,9 @@ def _err_page(h,p,bullets=(),extra=""):
 <ul style="line-height:2;padding-inline-start:20px;margin:10px 0">{% for b in bullets %}<li>{{b}}</li>{% endfor %}</ul>
 <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class=btn href="/">{{again}}</a><button style="background:#555" onclick="history.back()">{{back}}</button></div></div></main></html>""",
 h=h,p=p,extra=extra,bullets=list(bullets),again=T("again"),back=T("back"),**ctx())
+def _no_text_page(slot,name=""):
+    sl=T("slot_spec") if slot=="spec" else T("slot_label")
+    return _err_page(T("ex_h"),T("ex_p").replace("{slot}",sl).replace("{f}",html.escape(name or sl)))
 def _spec_empty_page():
     return _err_page(T("sp_none_h"),T("sp_none_p"),[T("sp_none_b1"),T("sp_none_b2"),T("sp_none_b3")])
 def _reader_busy_page(secs=0):
@@ -645,7 +650,7 @@ def _reader_busy_page(secs=0):
 def check():
     if request.form.get("product_id"):
         return check_product_fn(request.form["product_id"])
-    d=tempfile.mkdtemp(); paths={}
+    d=tempfile.mkdtemp(); paths={}; nm={}
     try:
         up={}
         for k in ("spec","label"):
@@ -691,6 +696,7 @@ def check():
         return out
     except Exception as e:
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
+        if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
         return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
     finally:
