@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06f")
+BUILD=os.environ.get("APP_BUILD","2026-12-06g")
 @app.after_request
 def _nocache(r):
     try:
@@ -95,6 +95,17 @@ TX={
 "export":("Export Excel","تصدير Excel"),
 "print":("Print / PDF","طباعة / PDF"),
 "new":("New check","فحص جديد"),
+"sp_none_h":("No spec table found in the picture","مش لاقي جدول المواصفات في الصورة"),
+"sp_none_p":("The picture in the spec slot does not show the Field / English / Arabic table, or it is not clear enough for the reader to get even one line out of it.","الصورة اللي في خانة المواصفات مافيهاش جدول الحقل / الإنجليزي / العربي، أو مش واضحة كفاية لدرجة إن القارئ ماقرأش منها ولا سطر."),
+"sp_none_b1":("Upload the original spec as Excel, CSV or PDF: those are read without the reader, so they come out exact and never depend on the free reader's quota.","ارفع أصل المواصفات كملف Excel أو CSV أو PDF: الملفات دي بتتقري من غير قارئ، فبتطلع مضبوطة ومابتتأثرش بحصة القارئ المجاني."),
+"sp_none_b2":("Or send a straight, sharp picture of the whole table, taken close up with even light.","أو ابعت صورة مستقيمة وواضحة لكامل الجدول، قريبة منه والإضاءة كويسة."),
+"sp_none_b3":("Check that the first slot has the data sheet, not the label picture.","اتأكد إن الخانة الأولى فيها ورقة الداتا، مش صورة الملصق."),
+"rb_h":("The free reader is out of its daily quota","القارئ المجاني وصل حده اليومي"),
+"rb_p":("Reading pictures is paused until the free quota comes back. This is not about your picture.","قراءة الصور واقفة لحد ما حصة القارئ المجاني ترجع. المشكلة مش في صورتك."),
+"rb_back":("It comes back in about {m} minutes.","يرجع بعد حوالي {m} دقيقة."),
+"rb_b1":("Upload the spec as Excel, CSV or PDF now: no reader at all, and the result is exact.","ارفع المواصفات كملف Excel أو CSV أو PDF دلوقتي: من غير قارئ خالص، والنتيجة مضبوطة."),
+"rb_b2":("Or try again once the quota is back.","أو جرّب تاني لما الحصة ترجع."),
+"again":("Try again","جرّب تاني"),
 "uploaded":("Label uploaded","الملصق المرفوع"),
 "need":("lines need a human look","سطر يحتاج مراجعة بشرية"),
 "of":("of","من"),
@@ -185,8 +196,10 @@ def _dedupe_rows(rows):
         plen=len(prev.get("en") or "")+len(prev.get("ar") or ""); xlen=len(x.get("en") or "")+len(x.get("ar") or "")
         if (xc,xlen)>(pc,plen): out[pos[k]]=x
     return out
+class SpecEmpty(ValueError):
+    """The spec read produced no rows at all: that needs its own page, not a one-line error."""
 def _spec_from_rows(out):
-    if not out: raise ValueError("No spec table could be read from the image. Use a sharper photo with the columns Field | English | Arabic.")
+    if not out: raise SpecEmpty("no spec rows")
     scal,ing=[],[]
     for x in out:
         if x["field"].lower().startswith("ingredient"): ing.append({"en":x["en"],"ar":x["ar"]})
@@ -544,6 +557,19 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"]!="Match"]
     return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
+def _err_page(h,p,bullets=(),extra=""):
+    return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
+<main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
+<ul style="line-height:2;padding-inline-start:20px;margin:10px 0">{% for b in bullets %}<li>{{b}}</li>{% endfor %}</ul>
+<div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class=btn href="/">{{again}}</a><button style="background:#555" onclick="history.back()">{{back}}</button></div></div></main></html>""",
+h=h,p=p,extra=extra,bullets=list(bullets),again=T("again"),back=T("back"),**ctx())
+def _spec_empty_page():
+    return _err_page(T("sp_none_h"),T("sp_none_p"),[T("sp_none_b1"),T("sp_none_b2"),T("sp_none_b3")])
+def _reader_busy_page(secs=0):
+    try: m=max(1,int(round(float(secs or 0)/60.0)))
+    except Exception: m=0
+    extra=T("rb_back").replace("{m}",str(m)) if m else ""
+    return _err_page(T("rb_h"),T("rb_p"),[T("rb_b1"),T("rb_b2")],extra=extra)
 @app.route("/check",methods=["POST"])
 def check():
     if request.form.get("product_id"):
@@ -582,6 +608,8 @@ def check():
             out=out.replace("<main>","<main>"+b,1)
         return out
     except Exception as e:
+        if isinstance(e,SpecEmpty): return _spec_empty_page(),400
+        if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
         return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
     finally:
         import shutil; shutil.rmtree(d,ignore_errors=True)
