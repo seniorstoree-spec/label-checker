@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06m")
+BUILD=os.environ.get("APP_BUILD","2026-12-06n")
 @app.after_request
 def _nocache(r):
     try:
@@ -660,7 +660,7 @@ def check():
         if not (up["spec"] and up["spec"].filename): raise ValueError(T("qp_none"))
         if not (up["label"] and up["label"].filename): raise ValueError(T("qp_none"))
         for k in ("spec","label"):
-            f=up[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
+            f=up[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k]); nm[k]=f.filename
         for k in ("spec_orig","label_orig"):
             f=request.files.get(k)
             if f and f.filename:
@@ -683,7 +683,6 @@ def check():
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
         same=_same_file(sa,la) or _same_picture(sa,la)
-        nm={"spec":up["spec"].filename,"label":up["label"].filename}
         out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm)
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
