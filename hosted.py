@@ -22,7 +22,7 @@ class RateWait(Exception):
 LAST_LIMIT=""      # which free-tier limit was hit last: "day", "minute", "tokens" or ""
 LAST_RESET=0.0     # seconds until that provider said its budget comes back
 LAST_PROVIDER=""   # provider that said it
-MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","800") or "800")
+MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","1500") or "1500")
 MAXWAIT=float(os.environ.get("READER_MAX_WAIT","90") or 90)   # longer waits are reported, not slept through
 def _limit_kind(txt):
     t=(txt or "").lower()
