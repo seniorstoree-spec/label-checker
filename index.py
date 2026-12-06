@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06a")
+BUILD=os.environ.get("APP_BUILD","2026-12-06b")
 @app.after_request
 def _nocache(r):
     try:
@@ -288,7 +288,7 @@ const fd=new FormData(f);
 async function shrink(inp,nm,maxpx){const file=inp.files[0];if(file&&file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,(maxpx||2000)/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
 const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}catch(x){}}}
 try{const sp0=document.getElementById('sp').files[0],lb0=document.getElementById('lab').files[0];if(sp0)fd.set('spec_orig',sp0,sp0.name||'spec');if(lb0)fd.set('label_orig',lb0,lb0.name||'label');}catch(x){}
-await shrink(document.getElementById('lab'),'label',2000);await shrink(document.getElementById('sp'),'spec',1400);
+await shrink(document.getElementById('lab'),'label',2000);await shrink(document.getElementById('sp'),'spec',2000);
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
@@ -505,5 +505,4 @@ def export():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
-
 
