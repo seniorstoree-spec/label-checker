@@ -277,7 +277,8 @@ f.addEventListener('submit',async e=>{e.preventDefault();const s=document.getEle
 const fd=new FormData(f);
 async function shrink(inp,nm,maxpx){const file=inp.files[0];if(file&&file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,(maxpx||2000)/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
 const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}catch(x){}}}
-await shrink(document.getElementById('lab'),'label',2000);await shrink(document.getElementById('sp'),'spec',2000);
+try{const sp0=document.getElementById('sp').files[0],lb0=document.getElementById('lab').files[0];if(sp0)fd.set('spec_orig',sp0,sp0.name||'spec');if(lb0)fd.set('label_orig',lb0,lb0.name||'label');}catch(x){}
+await shrink(document.getElementById('lab'),'label',2000);await shrink(document.getElementById('sp'),'spec',1400);
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
@@ -442,13 +443,18 @@ def check():
         if not request.files.get("spec") or not request.files["spec"].filename: raise ValueError(T("qp_none"))
         for k in ("spec","label"):
             f=request.files[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
+        for k in ("spec_orig","label_orig"):
+            f=request.files.get(k)
+            if f and f.filename:
+                ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
         if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
-        same=_same_file(paths["spec"],paths["label"]) or _same_picture(paths["spec"],paths["label"])
+        sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
+        same=_same_file(sa,la) or _same_picture(sa,la)
         out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same)
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
