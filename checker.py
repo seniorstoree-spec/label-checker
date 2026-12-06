@@ -225,6 +225,10 @@ _QGROUPS=[{"بقري","جاموسي","ضاني","غنمي","ماعز","ابل","
           {"مملح","مالح"},
           {"مبستر","خام"}]
 # a plant qualifier on a dairy or meat ingredient is a different product, not another way of writing the same one
+_SUBST=set("""صويا سوداني فول لوز جوز هند بندق كاجو فستق شوفان ارز شعير ذره حمص عدس
+بودره مجفف مجففه سائل مركز سريع
+soy soya peanut groundnut almond coconut oat rice barley corn maize chickpea cashew hazelnut pistachio
+powder powdered dried liquid concentrate instant""".split())
 _ANIMAL_BASE=set("""لبن زبده سمن جبن حليب لحم بيض دهن شحم مخيض قشطه yogurt milk butter ghee cheese meat egg cream""".split())
 _PLANT_Q=set("نباتي نباتيه vegan plant plantbased".split())
 def _strip_pfx2(t):
@@ -246,20 +250,26 @@ def _toks(s):
 def _codes(s): return set(re.findall(r"e\s?(\d{3,4})",(s or "").lower()))
 def _nums(s): return set(re.findall(r"\d+(?:\.\d+)?",(s or "").translate(AD)))
 def _qual_equiv(a,b):
-    """The generic name and its specified form are the same ingredient, in either direction:
-    لبن == لبن بقري, زبدة == زبدة بقري. It is a real difference only when a qualifier contradicts the other
-    side (بقري/جاموسي, طبيعي/نباتي, كامل/خالي) or the base ingredient itself is not the same."""
+    """A generic name and its specified form are the same ingredient, in either direction, whatever the food is:
+    لبن == لبن بقري, زبدة == زبدة بقري, عصير == عصير برتقال, دقيق == دقيق القمح.
+    The rule is structural, not a list of ingredients: if one side's words are the other side's plus extra words,
+    the extra words only specify it. It is a real difference when a word names another substance or physical form
+    (لبن صويا, زبدة فول سوداني, لبن بودرة), when it carries a number or an E-number, or when the two sides
+    contradict each other (بقري/جاموسي, طبيعي/نباتي, كامل/خالي) - and two contradictions are never a subset,
+    so they fall through to the ordinary comparison and are reported as a difference."""
     ta,tb=_toks(a),_toks(b)
     if not ta or not tb: return False,""
     sa,sb=set(ta),set(tb)
-    base=sa&sb
-    if not base: return False,""
-    extra=(sa-base)|(sb-base)
-    if not extra or not extra<=_QSPEC: return False,""
+    if sa==sb: return False,""
+    if not (sa<=sb or sb<=sa): return False,""
+    base,extra=(sa,sb-sa) if sa<=sb else (sb,sa-sb)
+    if not base or not extra: return False,""
+    if extra&_SUBST: return False,""
+    if any(ch.isdigit() for w in extra for ch in w): return False,""
     for g in _QGROUPS:
         if len(extra&g)>1: return False,""
     if (base&_ANIMAL_BASE) and (extra&_PLANT_Q): return False,""
-    return True,"same ingredient: the qualifier %s does not change what it is"%(" ".join(sorted(extra)))
+    return True,"same ingredient: the word %s only specifies it"%(" ".join(sorted(extra)))
 def _value_cmp(a,b):
     """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
     a2,b2=_strip_pfx2(a),_strip_pfx2(b)
