@@ -8,7 +8,7 @@ when the free budget comes back instead of watching a spinner.
 import os, json, base64, re, mimetypes, time, requests
 PROVIDERS={
  "groq":("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","GROQ_MODEL","qwen/qwen3.8-27b"),
- "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-2.5-flash"),
+ "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-3.5-flash-lite"),
  "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
 }
 PROMPT="""You read a food product label photo for a quality-control review. Transcribe what is printed, separately for English and Arabic. Keep Arabic-Indic digits as printed. Do not correct anything to match what you expect.
