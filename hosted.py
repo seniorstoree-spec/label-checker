@@ -95,7 +95,7 @@ def busy_msg():
     t=reset_text(True)
     if LAST_LIMIT=="day":
         return ("وصل القارئ المجاني لحد الطلبات اليومي"+(f" ويرجع {t}" if t else "")+
-                ". ارفع المواصفات كملف Excel أو CSV دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع. / "
+                ". ارفع المواصفات كملف Excel أو CSV أو PDF دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع. / "
                 "The free reader has hit its daily limit"+(f" (back {reset_text(False)})" if t else "")+
                 "; upload the spec as Excel/CSV now, or try again after it resets.")
     return ("خدمة القراءة مشغولة الآن"+(f" — جرّب {t}" if t else " — انتظر دقيقة")+
@@ -235,7 +235,7 @@ async function specPre(blob, st, hdr){
       if(j.wait){
         var why=j.why||'', w=Math.ceil(j.wait||0);
         if(why==='day'||w>90){
-          throw new Error(ar?('القارئ المجاني وصل حده اليومي'+(j.reset?(' ويرجع '+fmt(j.reset)):'')+'. ارفع المواصفات كملف Excel أو CSV دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع.'):('The free reader has hit its daily limit'+(j.reset?' (back '+fmt(j.reset)+')':'')+'. Upload the spec as Excel/CSV now (no reader needed), or try again after it resets.'));
+          throw new Error(ar?('القارئ المجاني وصل حده اليومي'+(j.reset?(' ويرجع '+fmt(j.reset)):'')+'. ارفع المواصفات كملف Excel أو CSV أو PDF دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع.'):('The free reader has hit its daily limit'+(j.reset?' (back '+fmt(j.reset)+')':'')+'. Upload the spec as Excel/CSV/PDF now (no reader needed), or try again after it resets.'));
         }
         for(var s=w; s>0; s--){ say(ar?('القارئ المجاني بيستنى حد الدقيقة — استنى '+s+' ث (جزء '+pass+'، تم '+rows.length+' صف، '+el()+' ث)'):('Free reader limit, waiting '+s+'s: part '+pass+', '+rows.length+' rows so far ('+el()+'s)')); await new Promise(function(z){setTimeout(z,1000);}); }
         continue;
