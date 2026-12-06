@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06n")
+BUILD=os.environ.get("APP_BUILD","2026-12-06o")
 @app.after_request
 def _nocache(r):
     try:
@@ -148,38 +148,56 @@ def lang():
     l=request.cookies.get("ui","ar"); return l if l in ("ar","en") else "ar"
 def T(k,L=None):
     L=L or lang(); v=TX[k]; return v[1] if L=="ar" else v[0]
+_FN_AR={"Product name":"الاسم","Allergens":"مسببات الحساسية","Standard":"المواصفة","Origin":"بلد المنشأ","Ingredient":"المكونات"}
 def tfield(f,L):
     if L=="en": return f
     m=_re.match(r"^Ingredient (\d+)$",f)
-    return f"مكوّن {m.group(1)}" if m else f
+    if m: return f"مكوّن {m.group(1)}"
+    return _FN_AR.get(f,f)
 _NP=[
-(r"^the Arabic line was not read on the label, so it was not compared$",lambda m:"السطر العربي لم يُقرأ من الملصق، فلم تتم مقارنته"),
-(r"^the label line could not be read, so it was not compared$",lambda m:"سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
-(r"^the spec line could not be read clearly, so it was not compared$",lambda m:"سطر المواصفات لم يُقرأ بوضوح، فلم تتم مقارنته"),
-(r"^Upload the label again, or a sharper photo of this line$",lambda m:"ارفع الملصق مرة أخرى، أو صورة أوضح لهذا السطر"),
-(r"^Upload the spec again, or the original Excel/CSV/PDF$",lambda m:"ارفع المواصفات مرة أخرى، أو الملف الأصلي Excel/CSV/PDF"),
-(r"^Not found on label$",lambda m:"غير موجود على الملصق"),
-(r"^Add: (.*)$",lambda m:"أضف: "+m.group(1)),
-(r"^gap or missing digit in the reading, so it was not compared$",lambda m:"فراغ أو رقم ناقص في القراءة، فلم تتم المقارنة"),
-(r"^Label should read: (.*)$",lambda m:"يجب أن يُكتب على الملصق: "+m.group(1)),
-(r"^Same number, different unit: spec (.*), label (.*)$",lambda m:f"نفس الرقم بوحدة مختلفة: المواصفة ({m.group(1)})، الملصق ({m.group(2)})"),
-(r"^English and Arabic origin lines disagree \(EN: (.*), AR: (.*)\)$",lambda m:f"سطرا بلد المنشأ بالإنجليزي والعربي غير متفقين (EN: {m.group(1)}، AR: {m.group(2)})"),
-(r"^Present in (Arabic|English) list, missing in (English|Arabic) list$",lambda m:"موجود في قائمة "+("العربية" if m.group(1)=="Arabic" else "الإنجليزية")+"، وناقص في قائمة "+("الإنجليزية" if m.group(2)=="English" else "العربية")),
-(r"^same ingredient: the word (.*) only specifies it$",lambda m:"نفس المكوّن: كلمة ("+m.group(1)+") تحدد نوعه فقط"),
-(r"^same ingredient, but a qualifier differs: (.*)$",lambda m:"نفس المكوّن، لكن الصفة مختلفة: "+m.group(1)),
-(r"^same ingredient, but a word is added or missing: (.*)$",lambda m:"نفس المكوّن، لكن هناك كلمة زائدة أو ناقصة: "+m.group(1)),
-(r"^same ingredient, but the E-number differs \((.*)\)$",lambda m:"نفس المكوّن، لكن رقم الـE مختلف ("+m.group(1)+")"),
-(r"^same ingredient, but the number differs \((.*)\)$",lambda m:"نفس المكوّن، لكن الرقم مختلف ("+m.group(1)+")"),
-(r"^the E-number differs \((.*)\)$",lambda m:"رقم الـE مختلف ("+m.group(1)+")"),
-(r"^the number differs \((.*)\)$",lambda m:"الرقم مختلف ("+m.group(1)+")"),
-(r"^a qualifier differs: (.*)$",lambda m:"الصفة مختلفة: "+m.group(1)),
-(r"^a word is added or missing: (.*)$",lambda m:"هناك كلمة زائدة أو ناقصة: "+m.group(1)),
+(r"^the Arabic line was not read on the label, so it was not compared$",lambda m,L=None:"السطر العربي لم يُقرأ من الملصق، فلم تتم مقارنته"),
+(r"^the label line could not be read, so it was not compared$",lambda m,L=None:"سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
+(r"^the spec line could not be read clearly, so it was not compared$",lambda m,L=None:"سطر المواصفات لم يُقرأ بوضوح، فلم تتم مقارنته"),
+(r"^Upload the label again, or a sharper photo of this line$",lambda m,L=None:"ارفع الملصق مرة أخرى، أو صورة أوضح لهذا السطر"),
+(r"^Upload the spec again, or the original Excel/CSV/PDF$",lambda m,L=None:"ارفع المواصفات مرة أخرى، أو الملف الأصلي Excel/CSV/PDF"),
+(r"^Not found on label$",lambda m,L=None:"غير موجود على الملصق"),
+(r"^Add: (.*)$",lambda m,L=None:"أضف: "+m.group(1)),
+(r"^gap or missing digit in the reading, so it was not compared$",lambda m,L=None:"فراغ أو رقم ناقص في القراءة، فلم تتم المقارنة"),
+(r"^Label should read: (.*)$",lambda m,L=None:"يجب أن يُكتب على الملصق: "+m.group(1)),
+(r"^Same number, different unit: spec (.*), label (.*)$",lambda m,L=None:f"نفس الرقم بوحدة مختلفة: المواصفة ({m.group(1)})، الملصق ({m.group(2)})"),
+(r"^English and Arabic origin lines disagree \(EN: (.*), AR: (.*)\)$",lambda m,L=None:f"سطرا بلد المنشأ بالإنجليزي والعربي غير متفقين (EN: {m.group(1)}، AR: {m.group(2)})"),
+(r"^Present in (Arabic|English) list, missing in (English|Arabic) list$",lambda m,L=None:"موجود في قائمة "+("العربية" if m.group(1)=="Arabic" else "الإنجليزية")+"، وناقص في قائمة "+("الإنجليزية" if m.group(2)=="English" else "العربية")),
+(r"^same ingredient: the word (.*) only specifies it$",lambda m,L=None:"نفس المكوّن: كلمة ("+m.group(1)+") تحدد نوعه فقط"),
+(r"^same ingredient, but a qualifier differs: (.*)$",lambda m,L=None:"نفس المكوّن، لكن الصفة مختلفة: "+m.group(1)),
+(r"^same ingredient, but a word is added or missing: (.*)$",lambda m,L=None:"نفس المكوّن، لكن هناك كلمة زائدة أو ناقصة: "+m.group(1)),
+(r"^same ingredient, but the E-number differs \((.*)\)$",lambda m,L=None:"نفس المكوّن، لكن رقم الـE مختلف ("+m.group(1)+")"),
+(r"^same ingredient, but the number differs \((.*)\)$",lambda m,L=None:"نفس المكوّن، لكن الرقم مختلف ("+m.group(1)+")"),
+(r"^the E-number differs \((.*)\)$",lambda m,L=None:"رقم الـE مختلف ("+m.group(1)+")"),
+(r"^the number differs \((.*)\)$",lambda m,L=None:"الرقم مختلف ("+m.group(1)+")"),
+(r"^a qualifier differs: (.*)$",lambda m,L=None:"الصفة مختلفة: "+m.group(1)),
+(r"^a word is added or missing: (.*)$",lambda m,L=None:"هناك كلمة زائدة أو ناقصة: "+m.group(1)),
+(r"^(.*) \(the label adds: (.*)\)$",lambda m,L=None:_tn(m.group(1),L)+" (الملصق يضيف: "+m.group(2)+")"),
+(r"^(.*) \(the label is missing: (.*)\)$",lambda m,L=None:_tn(m.group(1),L)+" (الملصق ناقصه: "+m.group(2)+")"),
+(r"^the E-number differs: the label has (.*), the reference does not; the reference has (.*), the label does not$",lambda m,L=None:"رقم الـE مختلف: الملصق فيه "+m.group(1)+" والمواصفات ليس فيها، والمواصفات فيها "+m.group(2)+" والملصق ليس فيه"),
+(r"^the E-number differs: the label has (.*), the reference does not$",lambda m,L=None:"رقم الـE مختلف: الملصق فيه "+m.group(1)+" والمواصفات ليس فيها"),
+(r"^the E-number differs: the reference has (.*), the label does not$",lambda m,L=None:"رقم الـE مختلف: المواصفات فيها "+m.group(1)+" والملصق ليس فيه"),
+(r"^the label adds: (.*)$",lambda m,L=None:"الملصق يضيف: "+m.group(1)),
+(r"^the label is missing: (.*)$",lambda m,L=None:"الملصق ناقصه: "+m.group(1)),
+(r"^same ingredient, written differently on the label$",lambda m,L=None:"نفس المكوّن، مكتوب بشكل مختلف على الملصق"),
+(r"^same ingredient, spelled slightly differently on the label$",lambda m,L=None:"نفس المكوّن، مكتوب بحروف مختلفة قليلًا على الملصق"),
+(r"^same value, the label adds words$",lambda m,L=None:"نفس القيمة، والملصق فيه كلمات زائدة"),
+(r"^same words in a different order$",lambda m,L=None:"نفس الكلمات بترتيب مختلف"),
+(r"^same ingredient, but (.*)$",lambda m,L=None:"نفس المكوّن، لكن "+_tn(m.group(1),L)),
+
 ]
-def tn(x,L):
+def tn(x,L=None):
+    L=L or lang()
     if L=="en" or not x: return x
+    return _tn(x,L)
+def _tn(x,L):
     for p,f in _NP:
         m=_re.match(p,x,_re.S)
-        if m: return f(m)
+        if m: return f(m,L)
     return x
 import requests as _rq, mimetypes as _mt
 SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Write every ingredient name exactly as the sheet prints it: if it says لبن write لبن, if it says لبن بقري keep بقري, and never add or drop a qualifier such as بقري أو جاموسي أو نباتي أو طبيعي أو بلدي. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
