@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06d")
+BUILD=os.environ.get("APP_BUILD","2026-12-06e")
 @app.after_request
 def _nocache(r):
     try:
@@ -164,6 +164,26 @@ def _clean_rows(raw):
         if en.strip().lower() in _hdr and ar.strip().lower() in _hdr: continue
         if "?" in en+ar: c=min(c,0.4)
         out.append({"field":f,"en":en,"ar":ar,"conf":c})
+    return _dedupe_rows(out)
+def _fkey(f):
+    """Field-name key for spotting the same cell emitted twice in one read."""
+    t=(f or "").strip().lower().rstrip(":").strip()
+    return "".join(t.split())
+def _dedupe_rows(rows):
+    """One field name is one value in a spec sheet. If a read emits the same name twice (usually the reader re-reading a cell as a continuation line), keep the better reading and drop the other, so the same file in both slots can never differ against itself."""
+    out=[]; pos={}
+    for x in rows:
+        k=_fkey(x.get("field"))
+        if not k: continue
+        if k not in pos:
+            pos[k]=len(out); out.append(x); continue
+        prev=out[pos[k]]
+        same=(prev.get("en","")==x.get("en","") and prev.get("ar","")==x.get("ar",""))
+        if same: continue
+        try: pc=float(prev.get("conf") or 0); xc=float(x.get("conf") or 0)
+        except Exception: pc=xc=0.0
+        plen=len(prev.get("en") or "")+len(prev.get("ar") or ""); xlen=len(x.get("en") or "")+len(x.get("ar") or "")
+        if (xc,xlen)>(pc,plen): out[pos[k]]=x
     return out
 def _spec_from_rows(out):
     if not out: raise ValueError("No spec table could be read from the image. Use a sharper photo with the columns Field | English | Arabic.")
@@ -226,6 +246,7 @@ def read_spec_image(path):
             if k not in seen: seen.add(k); rows.append(x); added+=1
         done=len(rows); last=[x["field"] for x in rows[-2:]]
         if not more or not added: break
+    rows=_dedupe_rows(rows)
     spec_store(path,rows)
     rows,c,w,h=_cap_rows(rows,path)
     return _spec_from_rows(rows)
