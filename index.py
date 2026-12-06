@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06j")
+BUILD=os.environ.get("APP_BUILD","2026-12-06k")
 @app.after_request
 def _nocache(r):
     try:
@@ -101,6 +101,8 @@ TX={
 "sp_none_b2":("Or send a straight, sharp picture of the whole table, taken close up with even light.","أو ابعت صورة مستقيمة وواضحة لكامل الجدول، قريبة منه والإضاءة كويسة."),
 "sp_none_b3":("Check that the first slot has the data sheet, not the label picture.","اتأكد إن الخانة الأولى فيها ورقة الداتا، مش صورة الملصق."),
 "rb_h":("The free reader is out of its daily quota","القارئ المجاني وصل حده اليومي"),
+"rb_h2":("Both free readers are out of their daily quota","القارئين المجانيين الاتنين وصلوا حدهم اليومي"),
+"rb_p2":("Both picture readers are paused until their free quota comes back, so this is not about your picture and nothing was lost. Uploading the spec as Excel, CSV or PDF skips the readers completely.","قارئين الصور الاتنين واقفين لحد ما حصتهم المجانية ترجع، فالمشكلة مش في صورتك ومفيش حاجة ضاعت. لو رفعت المواصفات كملف Excel أو CSV أو PDF بتتقرا من غير أي قارئ خالص."),
 "rb_p":("Reading pictures is paused until the free quota comes back. This is not about your picture.","قراءة الصور واقفة لحد ما حصة القارئ المجاني ترجع. المشكلة مش في صورتك."),
 "rb_back":("It comes back in about {m} minutes.","يرجع بعد حوالي {m} دقيقة."),
 "rb_b1":("Upload the spec as Excel, CSV or PDF now: no reader at all, and the result is exact.","ارفع المواصفات كملف Excel أو CSV أو PDF دلوقتي: من غير قارئ خالص، والنتيجة مضبوطة."),
@@ -213,7 +215,7 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     b64=base64.b64encode(open(path,"rb").read()).decode()
     where=("Start from the first data row." if not done else ("You already transcribed the first %d data rows. The last row you gave was named \"%s\". Start this part by repeating that exact row, then continue with every row after it in table order, skipping none."%(done,(last or [""])[-1])))
     prompt=SPEC_PROMPT.split("Return ONLY JSON")[0]+SPEC_PASS_ADD%(limit+1,where)
-    ch=None
+    ch=None; mx=0.0
     for i,p in enumerate(ps):
         url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
         body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
@@ -222,8 +224,10 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
         try:
             ch=hosted._post(url,os.environ[keyenv],body,p,nowait=nowait)["choices"][0]
             break
-        except (hosted.Busy,hosted.RateWait,RuntimeError):
+        except (hosted.Busy,hosted.RateWait,RuntimeError) as ex:
+            if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
             if i+1<len(ps): continue
+            if mx: raise hosted.RateWait(mx)
             raise
     if ch is None: raise RuntimeError("No reader available")
     if (ch.get("finish_reason") or "")=="length": raise ValueError("SHRINK")
@@ -569,7 +573,9 @@ def _reader_busy_page(secs=0):
     try: m=max(1,int(round(float(secs or 0)/60.0)))
     except Exception: m=0
     extra=T("rb_back").replace("{m}",str(m)) if m else ""
-    return _err_page(T("rb_h"),T("rb_p"),[T("rb_b1"),T("rb_b2")],extra=extra)
+    two=len(hosted.providers())>1
+    h=T("rb_h2") if two else T("rb_h"); p=T("rb_p2") if two else T("rb_p")
+    return _err_page(h,p,[T("rb_b1"),T("rb_b2")],extra=extra)
 @app.route("/check",methods=["POST"])
 def check():
     if request.form.get("product_id"):
