@@ -4,6 +4,16 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
+BUILD=os.environ.get("APP_BUILD","2026-12-06a")
+@app.after_request
+def _nocache(r):
+    try:
+        if (getattr(r,"mimetype","") or "").startswith("text/html"):
+            r.headers["Cache-Control"]="no-store, no-cache, must-revalidate, max-age=0"
+            r.headers["Pragma"]="no-cache"
+            r.headers["Expires"]="0"
+    except Exception: pass
+    return r
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
 ser=URLSafeTimedSerializer(SECRET or "unset")
 COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a"}
@@ -241,7 +251,7 @@ def gate():
 LOGIN="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b></header><main><div class=card style="max-width:420px;margin:auto"><form method=post>
 <label>{{T("pw")}}</label><input type=password name=pw autofocus required><p><button>{{T("enter")}}</button></p>{% if bad %}<div class=warn>{{T("badpw")}}</div>{% endif %}</form></div></main>"""
 def ctx():
-    L=lang(); return dict(spj=hosted.SPEC_JS,css=CSS,L=L,D="rtl" if L=="ar" else "ltr",T=T,OL="en" if L=="ar" else "ar",OLN="English" if L=="ar" else "العربية")
+    L=lang(); return dict(spj=hosted.SPEC_JS,css=CSS,L=L,D="rtl" if L=="ar" else "ltr",T=T,OL="en" if L=="ar" else "ar",OLN="English" if L=="ar" else "العربية",B=BUILD)
 @app.route("/lang")
 def setlang():
     l=request.args.get("l","ar"); l=l if l in ("ar","en") else "ar"
@@ -258,7 +268,7 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
+HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
 <div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec required><span class=qc-fn id=fn1></span>
 {% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
@@ -298,7 +308,7 @@ def sr_html(srows):
         tag=("<span class=gtag>"+T("sr_g",L)+" ("+str(int(x["conf"]*100))+"%)</span>") if g else T("sr_ok",L)
         o+=f'<tr{" style=background:#fff8e1" if g else ""}><td>{html.escape(tfield(x["field"],L))}</td><td class=ltr>{html.escape(x["en"])}</td><td class=rtl>{html.escape(x["ar"])}</td><td>{tag}</td></tr>'
     return o+"</table>"
-REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> &nbsp;
+REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
@@ -376,6 +386,15 @@ def lab_from_rows(srows):
             if x["field"] not in fields or (x.get("en") or x.get("ar")):
                 fields[x["field"]]={"en":(x.get("en") or None,c),"ar":(x.get("ar") or None,c)}
     return {"fields":fields,"ingredients":{"en":ien,"ar":iar},"reader":"Hosted vision model - same file as the spec, so the one reading is used for both sides"}
+def lab_from_spec(spec):
+    """One file in both slots: the spec is compared with itself, so nothing can differ."""
+    from checker import split_ing
+    fields={f:{"en":(en or None,1.0),"ar":(ar or None,1.0)} for f,en,ar in spec["fields"]}
+    ing={"en":[],"ar":[]}
+    for x in (spec.get("ingredients") or []):
+        if x.get("en"): ing["en"]+=split_ing(x["en"])
+        if x.get("ar"): ing["ar"]+=split_ing(x["ar"])
+    return {"fields":fields,"ingredients":ing,"reader":"same file in both slots - the spec is compared with itself / نفس الملف في الخانتين"}
 def _spec_key(path):
     import hashlib
     sig=(SPEC_PROMPT[:500]+SPEC_PASS_ADD[:200]+str(hosted.MAX_OUT)+",".join(hosted.providers()))
@@ -417,17 +436,20 @@ def _cached_read(path,spec):
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False):
     kind,payload=label_input(label_path)
     if kind=="image":
-        lab=lab_from_rows(srows) if (same_file and srows) else _cached_read(payload,spec)
+        lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _cached_read(payload,spec)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
         data=base64.b64encode(open(payload,"rb").read()).decode()
         mime="image/png" if payload.endswith(".png") else "image/jpeg"
         limg=f'<img src="data:{mime};base64,{data}">'
     else:
-        lab=parse_label_file(label_path)
-        if lab and spec["fields"]:
-            matched=sum(1 for f,_,_ in spec["fields"] if has_field(lab,f))
-            if matched*2 < len(spec["fields"]): lab=None
-        if not lab: lab=hosted.read_hosted_text(payload,spec)
+        if same_file:
+            lab=lab_from_spec(spec)
+        else:
+            lab=parse_label_file(label_path)
+            if lab and spec["fields"]:
+                matched=sum(1 for f,_,_ in spec["fields"] if has_field(lab,f))
+                if matched*2 < len(spec["fields"]): lab=None
+            if not lab: lab=hosted.read_hosted_text(payload,spec)
         limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
     rows=compare(spec,lab)
     cnt={}
