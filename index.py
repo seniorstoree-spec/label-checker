@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06k")
+BUILD=os.environ.get("APP_BUILD","2026-12-06l")
 @app.after_request
 def _nocache(r):
     try:
@@ -24,7 +24,7 @@ button,.btn{background:#1a3a5c;color:#fff;border:0;padding:10px 22px;border-radi
 .pill{color:#fff;padding:2px 10px;border-radius:12px;font-size:12px;font-weight:700;white-space:nowrap}.sum span{display:inline-block;margin-inline-end:8px;margin-bottom:8px;padding:6px 14px;border-radius:20px;color:#fff;font-weight:600}
 table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{padding:7px 9px;border-bottom:1px solid #e3e3e3;text-align:start;vertical-align:top}th{background:#eef1f5}
 .rtl{direction:rtl;text-align:right}.ltr{direction:ltr;text-align:left}.sw{float:inline-end;color:#fff;text-decoration:underline;font-size:14px}.lang{color:#777;font-size:12px}.warn{background:#fff8e1;border-inline-start:4px solid #f9a825;padding:8px 12px;font-size:13px;margin:12px 0}
-.note{font-size:13px}img{max-width:430px;border-radius:6px}.top{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}small{color:#666}.gtag{font-size:11px;color:#6a1b9a;font-weight:700}
+.note{font-size:13px}img{max-width:430px;border-radius:6px}.top{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}small{color:#666}.gtag{font-size:11px;color:#6a1b9a;font-weight:700}.qc-cam{background:#2e7d32;margin-top:8px;font-size:14px;padding:8px 16px}
 .layout{display:flex;gap:20px;max-width:1500px;margin:auto;padding:22px 28px;align-items:flex-start}.content{flex:1;min-width:0}
 .side{width:300px;flex:none;position:sticky;top:12px;background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 4px #0002;max-height:calc(100vh - 24px);overflow:auto}
 .side-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.btn-sm{background:#1a3a5c;color:#fff;border-radius:6px;padding:5px 10px;font-size:13px;text-decoration:none}
@@ -74,10 +74,10 @@ TX={
 "sr_w":("The spec was read from a photo. Check this table against your sheet: rows marked best guess may be misread and are never treated as certain.","المواصفات قُرئت من صورة. راجع هذا الجدول مع ورقتك: السطور المعلّمة بتخمين قد تكون مقروءة بشكل خاطئ ولا تُعتبر مؤكدة."),
 "sr_h":(["Field","English","Arabic","Reading"],["الحقل","الإنجليزي","العربي","القراءة"]),
 "sr_ok":("clear","واضح"),
-"sr_g":("best guess, verify by eye","تخمين، افحصه بالعين"),
+"sr_g":("unclear","غير واضح"),
 "lowread":("guessed from a low-resolution picture, verify by eye","مقروء من صورة منخفضة الدقة، تحقق بالعين"),
-"lowpic":("This picture is {w} px wide: small, so the reader may guess words and dates. Upload the original Excel/CSV/PDF file, or a sharper picture.","الصورة {w} بكسل عرضًا: صغيرة، وقد يخمّن القارئ الكلمات والتواريخ. ارفع الملف الأصلي Excel أو CSV أو PDF، أو صورة أوضح."),
-"lowrep":("The spec was read from a {w} px wide picture: too small to carry this table's text, so every line below is a guess and words, dates and ingredients may be wrong. Upload the original Excel/CSV/PDF file instead of the picture.","المواصفات قُرئت من صورة عرضها {w} بكسل: أصغر من أن تحمل نص هذا الجدول، فكل سطر أدناه تخمين وقد تكون الكلمات والتواريخ والمكوّنات خاطئة. ارفع الملف الأصلي Excel أو CSV أو PDF بدل الصورة."),
+"lowpic":("This picture is {w} px wide: small for this table, so some lines may come back unclear. Upload the original Excel/CSV/PDF file, or a sharper picture.","الصورة {w} بكسل عرضًا: صغيرة لهذا الجدول، فقد ترجع بعض السطور غير واضحة. ارفع الملف الأصلي Excel أو CSV أو PDF، أو صورة أوضح."),
+"lowrep":("The spec was read from a {w} px wide picture, which is small for this table. The original Excel/CSV/PDF is read exactly.","المواصفات قُرئت من صورة عرضها {w} بكسل، وهي صغيرة لهذا الجدول. الملف الأصلي Excel/CSV/PDF يُقرأ مضبوطًا."),
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
 "toobig":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
 "badtype_spec":("This spec file type cannot be read. Use Excel, CSV, Word, PDF, TXT or an image.","نوع ملف المواصفات هذا لا يمكن قراءته. استخدم Excel أو CSV أو Word أو PDF أو TXT أو صورة."),
@@ -109,13 +109,23 @@ TX={
 "rb_b2":("Or try again once the quota is back.","أو جرّب تاني لما الحصة ترجع."),
 "again":("Try again","جرّب تاني"),
 "uploaded":("Label uploaded","الملصق المرفوع"),
-"need":("lines need a human look","سطر يحتاج مراجعة بشرية"),
+"need":("lines flagged","سطر معلَّم"),
 "of":("of","من"),
 "warn_rep":("Review aid only. Not an approval and not a legal compliance verdict. A \"Best guess\" is never a confirmed match: check it by eye.","أداة مراجعة فقط. ليست اعتمادًا وليست حكمًا قانونيًا بالمطابقة. \"التخمين\" ليس مطابقة مؤكدة: افحصه بالعين."),
 "attn":("Needs attention","يحتاج انتباه"),
 "all":("All lines","كل السطور"),
 "th":(["Field","","Spec says","Label says","Status","Note / suggestion"],["الحقل","","المواصفة تقول","الملصق يقول","الحالة","ملاحظة / اقتراح"]),
-"guess":("best guess, verify by eye","أفضل تخمين، افحصه بالعين"),
+"unclear":("unclear","غير واضح"),
+"rej_h":("The picture is not clear enough","الصورة غير واضحة بما يكفي"),
+"shoot":("Take photo","صوّر"),
+"need_spec":("Choose the spec file or take a photo of it.","اختَر ملف المواصفات أو صوّره."),
+"need_label":("Choose the label file or take a photo of it.","اختَر ملف الملصق أو صوّره."),
+"slot_spec":("spec","المواصفات"),
+"slot_label":("label","الملصق"),
+"rej_small":("The {slot} picture is {w} px wide, which is too small to read. Upload a sharper picture or the original file.","صورة {slot} عرضها {w} بكسل، وهذا أصغر من أن تُقرأ. ارفع صورة أوضح أو الملف الأصلي."),
+"rej_blur":("The {slot} picture has no readable text in it: it is blank or too soft. Upload a clearer picture.","صورة {slot} لا تحتوي نصًا واضحًا: إما فارغة أو غير حادة. ارفع صورة أوضح."),
+"unc_lab":("{n} lines could not be read from the label ({f}). Upload the label again, or a sharper photo of it.","{n} سطر لم يُقرأ من الملصق ({f}). ارفع الملصق مرة أخرى، أو صورة أوضح له."),
+"unc_spec":("{n} lines could not be read from the spec ({f}). Upload the spec again, or the original Excel/CSV/PDF.","{n} سطر لم يُقرأ من المواصفات ({f}). ارفع المواصفات مرة أخرى، أو الملف الأصلي Excel/CSV/PDF."),
 "sugg":("Suggested (for your review)","المقترح (للمراجعة)"),
 "bestguess":("Best guess","تخمين"),
 "err":("Could not process the files","تعذرت معالجة الملفات"),
@@ -123,10 +133,14 @@ TX={
 "nopw":("App password is not configured. Set APP_PASSWORD.","كلمة مرور التطبيق غير مُعدّة. اضبط APP_PASSWORD."),
 "sheet":("Label check","فحص الملصق"),
 "xh":(["Field","Lang","Spec says","Label says","Status","Note","Suggested correction (for human review)"],["الحقل","اللغة","المواصفة تقول","الملصق يقول","الحالة","ملاحظة","التصحيح المقترح (للمراجعة البشرية)"]),
-"xguess":("[BEST GUESS - verify by eye]","[تخمين - افحصه بالعين]"),
+"xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير مقروء"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح"}
+ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear"}
+def st_disp(k,L=None):
+    L=L or lang()
+    return ST_AR.get(k,k) if L=="ar" else ST_EN.get(k,k)
 LG_AR={"en":"EN","ar":"ع"}
 def lang():
     l=request.cookies.get("ui","ar"); return l if l in ("ar","en") else "ar"
@@ -137,20 +151,27 @@ def tfield(f,L):
     m=_re.match(r"^Ingredient (\d+)$",f)
     return f"مكوّن {m.group(1)}" if m else f
 _NP=[
-(r"^Arabic reader not connected\. Not guessed\.$",lambda m:"قارئ العربية غير متصل. لم يتم التخمين."),
-(r"^Connect the vision reader, or check by eye$",lambda m:"وصّل قارئ الصور، أو افحص بالعين"),
+(r"^the Arabic line was not read on the label, so it was not compared$",lambda m:"السطر العربي لم يُقرأ من الملصق، فلم تتم مقارنته"),
+(r"^the label line could not be read, so it was not compared$",lambda m:"سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
+(r"^the spec line could not be read clearly, so it was not compared$",lambda m:"سطر المواصفات لم يُقرأ بوضوح، فلم تتم مقارنته"),
+(r"^Upload the label again, or a sharper photo of this line$",lambda m:"ارفع الملصق مرة أخرى، أو صورة أوضح لهذا السطر"),
+(r"^Upload the spec again, or the original Excel/CSV/PDF$",lambda m:"ارفع المواصفات مرة أخرى، أو الملف الأصلي Excel/CSV/PDF"),
 (r"^Not found on label$",lambda m:"غير موجود على الملصق"),
 (r"^Add: (.*)$",lambda m:"أضف: "+m.group(1)),
-(r"^Cannot read reliably\. Not guessed\.$",lambda m:"لا يمكن قراءته بشكل موثوق. لم يتم التخمين."),
-(r"^Get a sharper photo of this line$",lambda m:"صوّر هذا السطر بصورة أوضح"),
-(r"^Gap or missing digit in the reading$",lambda m:"فراغ أو رقم ناقص في القراءة"),
-(r"^Check the printed digits$",lambda m:"راجع الأرقام المطبوعة"),
+(r"^gap or missing digit in the reading, so it was not compared$",lambda m:"فراغ أو رقم ناقص في القراءة، فلم تتم المقارنة"),
 (r"^Label should read: (.*)$",lambda m:"يجب أن يُكتب على الملصق: "+m.group(1)),
-(r"^BEST GUESS, verify by eye \(confidence (\d+)%\)\. The guess (agrees with|DIFFERS from) the spec\. Not a confirmed match\.$",
- lambda m:f"تخمين، افحصه بالعين (الثقة {m.group(1)}%). التخمين "+("يتفق مع" if m.group(2)=="agrees with" else "يختلف عن")+" المواصفة. ليس مطابقة مؤكدة."),
 (r"^Same number, different unit: spec (.*), label (.*)$",lambda m:f"نفس الرقم بوحدة مختلفة: المواصفة ({m.group(1)})، الملصق ({m.group(2)})"),
 (r"^English and Arabic origin lines disagree \(EN: (.*), AR: (.*)\)$",lambda m:f"سطرا بلد المنشأ بالإنجليزي والعربي غير متفقين (EN: {m.group(1)}، AR: {m.group(2)})"),
 (r"^Present in (Arabic|English) list, missing in (English|Arabic) list$",lambda m:"موجود في قائمة "+("العربية" if m.group(1)=="Arabic" else "الإنجليزية")+"، وناقص في قائمة "+("الإنجليزية" if m.group(2)=="English" else "العربية")),
+(r"^same ingredient: the word (.*) only specifies it$",lambda m:"نفس المكوّن: كلمة ("+m.group(1)+") تحدد نوعه فقط"),
+(r"^same ingredient, but a qualifier differs: (.*)$",lambda m:"نفس المكوّن، لكن الصفة مختلفة: "+m.group(1)),
+(r"^same ingredient, but a word is added or missing: (.*)$",lambda m:"نفس المكوّن، لكن هناك كلمة زائدة أو ناقصة: "+m.group(1)),
+(r"^same ingredient, but the E-number differs \((.*)\)$",lambda m:"نفس المكوّن، لكن رقم الـE مختلف ("+m.group(1)+")"),
+(r"^same ingredient, but the number differs \((.*)\)$",lambda m:"نفس المكوّن، لكن الرقم مختلف ("+m.group(1)+")"),
+(r"^the E-number differs \((.*)\)$",lambda m:"رقم الـE مختلف ("+m.group(1)+")"),
+(r"^the number differs \((.*)\)$",lambda m:"الرقم مختلف ("+m.group(1)+")"),
+(r"^a qualifier differs: (.*)$",lambda m:"الصفة مختلفة: "+m.group(1)),
+(r"^a word is added or missing: (.*)$",lambda m:"هناك كلمة زائدة أو ناقصة: "+m.group(1)),
 ]
 def tn(x,L):
     if L=="en" or not x: return x
@@ -159,7 +180,7 @@ def tn(x,L):
         if m: return f(m)
     return x
 import requests as _rq, mimetypes as _mt
-SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
+SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Write every ingredient name exactly as the sheet prints it: if it says لبن write لبن, if it says لبن بقري keep بقري, and never add or drop a qualifier such as بقري أو جاموسي أو نباتي أو طبيعي أو بلدي. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
 Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}]}"""
 SPEC_PASS_ADD="""
 This table may be long, so you read it in parts. Return at most %d data rows in this part. %s
@@ -275,6 +296,9 @@ def spec_read():
         f=request.files.get("spec")
         if not f: return json.dumps({"error":T("qp_none")}),400,{"Content-Type":"application/json"}
         pth=d+"/s.jpg"; f.save(pth)
+        _why,_w,_h=_clarity(pth)
+        if _why:
+            return json.dumps({"error":_rej(_why,"spec",_w)[1]},ensure_ascii=False),400,{"Content-Type":"application/json"}
         try: last=json.loads(request.form.get("last") or "[]")
         except Exception: last=[]
         if not int(request.form.get("done") or 0):
@@ -319,11 +343,11 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#cfe">{{T("aid")}}</small> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
+HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
-<div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec required><span class=qc-fn id=fn1></span>
+<div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec><input type=file id=spc name=spec_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=spc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn1></span>
 {% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
-<div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label required><span class=qc-fn id=fn2></span></div></div>
+<div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label><input type=file id=lbc name=label_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=lbc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn2></span></div></div>
 <div class=qc-save id=svw><label class=qs-l><input type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}</label>
 <div id=svf hidden class=qs-f><input type=text id=svn name=save_name maxlength=120 placeholder="{{T('qs_name')}}"><input type=text name=save_code maxlength=60 placeholder="{{T('qs_code')}}"></div></div>
 <div class=qc-go><button id=b>{{T("check")}}</button> <small id=s></small></div>
@@ -333,15 +357,21 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 const f=document.getElementById('f');const LOWW={{T('lowpic')|tojson}};
 function lowWarn(e,x){const box=document.getElementById(x);let w=box.querySelector('.qc-low');const file=e.files[0];if(!file||!(file.type||'').startsWith('image/')){if(w)w.remove();return;}createImageBitmap(file).then(b=>{if(b.width<1500){if(!w){w=document.createElement('div');w.className='qc-low';w.style.cssText='background:#b71c1c;color:#fff;font-weight:700;padding:8px;border-radius:8px;font-size:13px;line-height:1.5';box.appendChild(w);}w.textContent=LOWW.replace('{w}',b.width);}else if(w)w.remove();}).catch(()=>{});}
 [['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);lowWarn(e,x);});});
+[['spc','fn1','bx1','sp'],['lbc','fn2','bx2','lab']].forEach(([i,n,x,m])=>{const c=document.getElementById(i);if(!c)return;c.addEventListener('change',()=>{if(!c.files[0])return;document.getElementById(n).textContent='\u2713 '+c.files[0].name;document.getElementById(x).classList.add('has');lowWarn(c,x);try{const d=new DataTransfer();d.items.add(c.files[0]);document.getElementById(m).files=d.files;}catch(e){}});});
 const G={{gj|safe}};const pd=document.getElementById('pd'),pp=document.getElementById('pp');
 function prodChanged(){const v=pp?pp.value:'';const sp=document.getElementById('sp');sp.required=!v;sp.disabled=!!v;const ph=document.getElementById('ph');if(ph)ph.hidden=!v;document.getElementById('svw').style.display=v?'none':'';}
 if(pd&&pp){pd.addEventListener('change',()=>{pp.innerHTML='';if(pd.value===''){pp.hidden=true;prodChanged();return;}const g=G[+pd.value];const o0=document.createElement('option');o0.value='';o0.textContent={{T('qp_prod')|tojson}};pp.appendChild(o0);for(const p of g.items){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+(p.code?' ('+p.code+')':'')+(p.spec?'':' *');pp.appendChild(o);}pp.hidden=false;prodChanged();});pp.addEventListener('change',prodChanged);}
 f.addEventListener('submit',async e=>{e.preventDefault();const s=document.getElementById('s');s.textContent={{T('reading')|tojson}};document.getElementById('b').disabled=true;
+const hasf=i=>{const el=document.getElementById(i);return !!(el&&el.files&&el.files[0]);};
+const byp=document.getElementById('pp')&&document.getElementById('pp').value;
+if(!byp&&!hasf('sp')&&!hasf('spc')){alert({{T('need_spec')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}
+if(!byp&&!hasf('lab')&&!hasf('lbc')){alert({{T('need_label')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}
 const fd=new FormData(f);
 async function shrink(inp,nm,maxpx){const file=inp.files[0];if(file&&file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,(maxpx||2000)/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
 const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}catch(x){}}}
 try{const sp0=document.getElementById('sp').files[0],lb0=document.getElementById('lab').files[0];if(sp0)fd.set('spec_orig',sp0,sp0.name||'spec');if(lb0)fd.set('label_orig',lb0,lb0.name||'label');}catch(x){}
 await shrink(document.getElementById('lab'),'label',2000);await shrink(document.getElementById('sp'),'spec',2000);
+for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getElementById(ci);if(c&&c.files&&c.files[0]){try{fd.set(nm+'_orig',c.files[0],c.files[0].name||nm);}catch(x){}await shrink(c,nm,2000);}}
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
@@ -350,24 +380,23 @@ def tbl(rows,L="ar"):
     o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
     for r in rows:
         ar="rtl" if r["lang"]=="ar" else "ltr"
-        lab=("<i>"+html.escape(r["label"])+"</i><br><span class=gtag>"+T("guess",L)+" ("+str(int((r.get("conf") or 0)*100))+"%)</span>") if r.get("guess") else html.escape(r["label"])
-        o+=f'<tr{" style=background:#fff8e1" if r.get("readguess") else ""}><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{html.escape(r["spec"])}</td><td class="{ar}">{lab}</td><td><span class=pill style="background:{COL[r["status"]]}">{T("bestguess",L) if r.get("guess") else (ST_AR[r["status"]] if L=="ar" else r["status"])}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b style=color:#b71c1c>"+T("lowread",L)+"</b>" if r.get("readguess") else ""}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
+        lab='<i style="color:#6a1b9a">'+html.escape(T("unclear",L))+"</i>" if r["status"]=="Unreadable" else html.escape(r["label"])
+        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{html.escape(r["spec"])}</td><td class="{ar}">{lab}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
     return o+"</table>"
 def sr_html(srows):
     L=lang(); th=TX["sr_h"][1 if L=="ar" else 0]
     o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
     for x in srows:
-        g=x["conf"]<0.6
-        tag=("<span class=gtag>"+T("sr_g",L)+" ("+str(int(x["conf"]*100))+"%)</span>") if g else T("sr_ok",L)
-        o+=f'<tr{" style=background:#fff8e1" if g else ""}><td>{html.escape(tfield(x["field"],L))}</td><td class=ltr>{html.escape(x["en"])}</td><td class=rtl>{html.escape(x["ar"])}</td><td>{tag}</td></tr>'
+        g=float(x.get("rawconf",x["conf"]) or 0)<0.6
+        tag=('<span class=gtag>'+T("sr_g",L)+"</span>") if g else T("sr_ok",L)
     return o+"</table>"
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
-{% for k,c in cnt %}<span style="background:{{COL[k]}}">{{(ST[k] if L=="ar" else k)}}: {{c}}</span>{% endfor %}
-<div class=warn>{{T("warn_rep")}}</div>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
+{% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
+{% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
+<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
 def home():
     import storage
@@ -403,6 +432,27 @@ def _ceiling(path):
     elif m>=700: c=0.4
     else: c=0.3
     return c,w,h
+REJ_MIN_PX=int(os.environ.get("REJ_MIN_PX","1000") or "1000")     # long side: under this a table cannot carry its text
+REJ_MIN_EDGE=float(os.environ.get("REJ_MIN_EDGE","400") or "400")  # edge-strength variance: under this there is no text at all
+def _clarity(path):
+    """Is this picture clear enough to read at all? Called on upload, before anything is compared.
+    Returns (reason key, width, height); an empty key means it passes."""
+    w,h=_img_size(path)
+    if not w: return "",0,0
+    m=max(w,h)
+    if m<REJ_MIN_PX: return "rej_small",w,h
+    try:
+        from PIL import Image, ImageFilter, ImageStat
+        im=Image.open(path).convert("L"); k=1000.0/m
+        if k<1: im=im.resize((max(1,int(w*k)),max(1,int(h*k))),Image.LANCZOS)
+        v=ImageStat.Stat(im.filter(ImageFilter.FIND_EDGES)).var[0]
+    except Exception: v=None
+    if v is not None and v<REJ_MIN_EDGE: return "rej_blur",w,h
+    return "",w,h
+def _rej(key,slot,w):
+    """The one short line shown when an upload is refused, naming the picture and what is wrong with it."""
+    L=lang()
+    return T("rej_h",L),T(key,L).replace("{slot}",T("slot_"+slot,L)).replace("{w}",str(w))
 def _cap_rows(rows,path):
     """Hold every read confidence at or below what the pixels can support. Stored rows stay raw; the cap is applied on the way out."""
     c,w,h=_ceiling(path)
@@ -410,6 +460,7 @@ def _cap_rows(rows,path):
     for x in rows:
         try: xc=float(x.get("conf") or 0)
         except Exception: xc=0.0
+        x["rawconf"]=xc
         x["conf"]=min(xc,c) if xc else c
         if w<1600 and len((x.get("en") or "")+(x.get("ar") or ""))>140: x["conf"]=min(x["conf"],0.4)
         x["lowres"]=True
@@ -532,7 +583,7 @@ def _cached_read(path,spec):
         try: storage.put(key,json.dumps(lab,ensure_ascii=False).encode("utf-8"),"application/json")
         except Exception: pass
     return lab
-def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None):
+def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None):
     kind,payload=label_input(label_path)
     if kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _cached_read(payload,spec)
@@ -550,17 +601,31 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                 if matched*2 < len(spec["fields"]): lab=None
             if not lab: lab=hosted.read_hosted_text(payload,spec)
         limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
+    from checker import _loose
+    if srows:                      # a spec line the sheet picture did not give clearly is not compared against anything
+        uf,uv=set(),set()
+        for x in srows:
+            if float(x.get("rawconf",x.get("conf")) or 0)>=0.6: continue
+            if str(x.get("field","")).lower().startswith("ingredient"):
+                for cell in (x.get("en"),x.get("ar")):
+                    if cell: uv.add(_loose(cell))
+            else: uf.add(x["field"])
+        spec["unclear_fields"],spec["unclear_vals"]=uf,uv
     rows=compare(spec,lab)
     lr=""
     if srows and spec_path:
         c,w,h=_ceiling(spec_path)
-        if c<0.6:
-            for r in rows: r["readguess"]=True
-            lr=(T("lowrep").replace("{w}",str(w))+" ("+str(w)+"x"+str(h)+")")
+        if c<0.6: lr=T("lowrep").replace("{w}",str(w))
+    nm=names or {}
+    nu_lab=sum(1 for r in rows if r["status"]=="Unreadable" and not r.get("specside"))
+    nu_spec=sum(1 for r in rows if r["status"]=="Unreadable" and r.get("specside"))
+    L0=lang()
+    ul=(T("unc_lab",L0).replace("{n}",str(nu_lab)).replace("{f}",nm.get("label") or ("the label" if L0=="en" else "الملصق"))) if nu_lab else ""
+    us=(T("unc_spec",L0).replace("{n}",str(nu_spec)).replace("{f}",nm.get("spec") or ("the spec" if L0=="en" else "المواصفات"))) if nu_spec else ""
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"]!="Match"]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
 <main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
@@ -582,9 +647,15 @@ def check():
         return check_product_fn(request.form["product_id"])
     d=tempfile.mkdtemp(); paths={}
     try:
-        if not request.files.get("spec") or not request.files["spec"].filename: raise ValueError(T("qp_none"))
+        up={}
         for k in ("spec","label"):
-            f=request.files[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
+            f=request.files.get(k)
+            if not (f and f.filename): f=request.files.get(k+"_cam")
+            up[k]=f
+        if not (up["spec"] and up["spec"].filename): raise ValueError(T("qp_none"))
+        if not (up["label"] and up["label"].filename): raise ValueError(T("qp_none"))
+        for k in ("spec","label"):
+            f=up[k]; ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
         for k in ("spec_orig","label_orig"):
             f=request.files.get(k)
             if f and f.filename:
@@ -592,6 +663,10 @@ def check():
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
+        for _k in ("spec","label"):
+            if paths[_k].lower().endswith(_IMG_EXT):
+                _why,_w,_h=_clarity(paths[_k])
+                if _why: return _err_page(*_rej(_why,_k,_w)),400
         if paths["spec"].lower().endswith(_IMG_EXT): spec,srows=read_spec_image(paths["spec"])
         elif paths["spec"].lower().endswith(".pdf"):
             try: spec=parse_spec(paths["spec"])
@@ -603,10 +678,11 @@ def check():
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
         same=_same_file(sa,la) or _same_picture(sa,la)
-        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"])
+        nm={"spec":up["spec"].filename,"label":up["label"].filename}
+        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm)
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
-                pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),request.files["spec"],request.files["label"])
+                pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),up["spec"],up["label"])
                 nm=html.escape(request.form["save_name"].strip()[:120])
                 b=f'<div class="saved noprint"><b>{T("qs_ok")}: {nm}</b> <a class=btn href="/p/{pid}">{T("qs_open")}</a>'+("".join(f"<br><small>{html.escape(x)}</small>" for x in probs))+'</div>'
             except Exception as e:
@@ -626,9 +702,8 @@ def export():
     if L=="ar": ws.sheet_view.rightToLeft=True
     ws.append(TX["xh"][1 if L=="ar" else 0])
     for r in rows:
-        g=r.get("guess"); ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],(r["label"]+"  "+T("xguess",L)) if (g or r.get("readguess")) else r["label"],T("bestguess",L) if g else (ST_AR[r["status"]] if L=="ar" else r["status"]),tn(r["note"],L),tn(r["fix"],L)])
+        ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L)])
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
-    ws.append([]); ws.append([T("xfoot",L)])
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
 import library
 library.register(app,globals())
