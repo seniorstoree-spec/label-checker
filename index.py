@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06c")
+BUILD=os.environ.get("APP_BUILD","2026-12-06d")
 @app.after_request
 def _nocache(r):
     try:
@@ -354,13 +354,13 @@ def _img_size(path):
     except Exception: return (0,0)
 def _ceiling(path):
     """How much text this picture can honestly carry. A 1208 px wide screenshot of a six-column Arabic table cannot hold its cells, so every line read from it is a guess no matter what the model claims."""
-    w,h=_img_size(path)
+    w,h=_img_size(path); m=max(w,h)
     if not w: return 1.0,w,h
-    if w>=2000: c=1.0
-    elif w>=1600: c=0.85
-    elif w>=1300: c=0.62
-    elif w>=1000: c=0.5
-    elif w>=700: c=0.4
+    if m>=2000: c=1.0
+    elif m>=1600: c=0.85
+    elif m>=1300: c=0.62
+    elif m>=1000: c=0.5
+    elif m>=700: c=0.4
     else: c=0.3
     return c,w,h
 def _cap_rows(rows,path):
@@ -374,6 +374,25 @@ def _cap_rows(rows,path):
         if w<1600 and len((x.get("en") or "")+(x.get("ar") or ""))>140: x["conf"]=min(x["conf"],0.4)
         x["lowres"]=True
     return rows,c,w,h
+def _pdf_to_img(path,dpi=300,maxpx=2000):
+    """A scanned PDF has no text layer, so pdfplumber finds no table. Render its pages to one picture and read that instead of refusing the file."""
+    try: import pymupdf as fitz
+    except Exception: import fitz
+    from PIL import Image
+    doc=fitz.open(path); ims=[]
+    for pg in doc:
+        pix=pg.get_pixmap(dpi=dpi)
+        ims.append(Image.frombytes("RGB",[pix.width,pix.height],pix.samples))
+    if not ims: raise ValueError("The PDF has no pages.")
+    if len(ims)>1:
+        W=max(i.width for i in ims); H=sum(i.height for i in ims)
+        c=Image.new("RGB",(W,H),"white"); y=0
+        for i in ims: c.paste(i,(0,y)); y+=i.height
+        ims=[c]
+    im=ims[0]; m=max(im.size)
+    if m>maxpx:
+        k=maxpx/float(m); im=im.resize((max(1,int(im.width*k)),max(1,int(im.height*k))),Image.LANCZOS)
+    out=path+".png"; im.save(out); return out
 def _same_file(a,b):
     """True when the spec upload and the label upload are the same bytes (same photo sent twice)."""
     try: return os.path.getsize(a)==os.path.getsize(b) and _sha(a)==_sha(b)
@@ -518,7 +537,13 @@ def check():
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
-        if paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec,srows=read_spec_image(paths["spec"])
+        if paths["spec"].lower().endswith(_IMG_EXT): spec,srows=read_spec_image(paths["spec"])
+        elif paths["spec"].lower().endswith(".pdf"):
+            try: spec=parse_spec(paths["spec"])
+            except ValueError as pe:
+                if "No table found" not in str(pe): raise
+                paths["spec"]=_pdf_to_img(paths["spec"])
+                spec,srows=read_spec_image(paths["spec"])
         else: spec=parse_spec(paths["spec"])
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
