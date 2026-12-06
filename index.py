@@ -277,7 +277,7 @@ f.addEventListener('submit',async e=>{e.preventDefault();const s=document.getEle
 const fd=new FormData(f);
 async function shrink(inp,nm,maxpx){const file=inp.files[0];if(file&&file.type.startsWith('image/')){try{const bmp=await createImageBitmap(file);const k=Math.min(1,(maxpx||2000)/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
 const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));fd.set(nm,blob,nm+'.jpg');}catch(x){}}}
-await shrink(document.getElementById('lab'),'label',2000);await shrink(document.getElementById('sp'),'spec',1400);
+await shrink(document.getElementById('lab'),'label',2000);await shrink(document.getElementById('sp'),'spec',2000);
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
