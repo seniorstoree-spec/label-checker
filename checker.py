@@ -169,12 +169,12 @@ def read_label(img_path, spec, prefer="auto"):
 
 # ---------- compare ----------
 def cmp(spec,lab,conf,ocr=False):
-    if conf is None: return "Unreadable","Arabic reader not connected. Not guessed.","Connect the vision reader, or check by eye"
+    if conf is None: return "Unreadable","the Arabic line was not read on the label, so it was not compared","Upload the label again, or a sharper photo of this line"
     if lab is None or lab=="": return "Missing","Not found on label",f"Add: {spec}"
-    if conf<.6 or "?" in lab: return "Unreadable","Cannot read reliably. Not guessed.","Get a sharper photo of this line"
+    if conf<.6 or "?" in lab: return "Unreadable","the label line could not be read, so it was not compared","Upload the label again, or a sharper photo of this line"
     if ocr and re.search(r"\d",norm(spec)):
         if re.sub(r"\s","",norm(spec))==re.sub(r"\s","",norm(lab)) and not re.search(r"\d\s+\d.*-|-\s+\d",lab) : return "Match","",""
-        if re.search(r"\d\s+\d",lab) and re.sub(r"\s","",norm(spec))!=re.sub(r"\s","",norm(lab)): return "Unreadable","Gap or missing digit in the reading","Check the printed digits"
+        if re.search(r"\d\s+\d",lab) and re.sub(r"\s","",norm(spec))!=re.sub(r"\s","",norm(lab)): return "Unreadable","gap or missing digit in the reading, so it was not compared","Upload the label again, or a sharper photo of this line"
     if norm(spec)==norm(lab) or (lnorm(spec)==lnorm(lab) and re.search(r'[\u0600-\u06FF]',spec)): return "Match","",""
     if _loose(spec) and _loose(spec)==_loose(lab): return "Match","",""
     return "Different","",f"Label should read: {spec}"
@@ -211,6 +211,22 @@ unsalted salted sweetened unsweetened organic hydrogenated partially fortified e
 _STOP=set("""و and من في of the with مع its products منتجاته منتجاتها""".split())
 _BENIGN=set("""صنع انتاج بلد منشا المنشا made produced origin country net صافي وزن weight محتوي حجم size""".split())
 _PFX=("contains","containing","allergens","ingredients","يحتوي علي","يحتوي على","يحتوى على","يشمل","يتضمن","المكونات","مكونات","مسببات الحساسية")
+# A qualifier narrows the same ingredient instead of naming a different one: لبن = لبن بقري, زبدة = زبدة بقري.
+# The same rule works in both directions, so the spec may carry the qualifier or the label may.
+_QSPEC=set("""بقري بقريه جاموسي جاموسيه ضاني ضانيه غنمي غنميه ماعز ماعزيه ابل جملي جمل دجاج دجاجي سمك سمكي بحري
+حيواني حيوانيه نباتي نباتيه vegan plant plantbased بلدي بلديه فاخر فاخره ممتاز ممتازه اولي درجه
+كامل دسم دسمه خالي خاليه منزوع قليل منخفض نصف عالي طبيعي طبيعيه صناعي صناعيه مبستر خام نقي صافي
+مملح مالح
+pure whole skim skimmed low light natural artificial refined raw""".split())
+# qualifiers that cannot both be true of one ingredient
+_QGROUPS=[{"بقري","جاموسي","ضاني","غنمي","ماعز","ابل","جمل","دجاج","سمك","بحري"},
+          {"طبيعي","نباتي","صناعي"},
+          {"كامل","خالي","منزوع","قليل","منخفض","نصف","عالي"},
+          {"مملح","مالح"},
+          {"مبستر","خام"}]
+# a plant qualifier on a dairy or meat ingredient is a different product, not another way of writing the same one
+_ANIMAL_BASE=set("""لبن زبده سمن جبن حليب لحم بيض دهن شحم مخيض قشطه yogurt milk butter ghee cheese meat egg cream""".split())
+_PLANT_Q=set("نباتي نباتيه vegan plant plantbased".split())
 def _strip_pfx2(t):
     s=(t or "").strip(); low=s.lower()
     for q in _PFX:
@@ -229,6 +245,21 @@ def _toks(s):
     return out
 def _codes(s): return set(re.findall(r"e\s?(\d{3,4})",(s or "").lower()))
 def _nums(s): return set(re.findall(r"\d+(?:\.\d+)?",(s or "").translate(AD)))
+def _qual_equiv(a,b):
+    """The generic name and its specified form are the same ingredient, in either direction:
+    لبن == لبن بقري, زبدة == زبدة بقري. It is a real difference only when a qualifier contradicts the other
+    side (بقري/جاموسي, طبيعي/نباتي, كامل/خالي) or the base ingredient itself is not the same."""
+    ta,tb=_toks(a),_toks(b)
+    if not ta or not tb: return False,""
+    sa,sb=set(ta),set(tb)
+    base=sa&sb
+    if not base: return False,""
+    extra=(sa-base)|(sb-base)
+    if not extra or not extra<=_QSPEC: return False,""
+    for g in _QGROUPS:
+        if len(extra&g)>1: return False,""
+    if (base&_ANIMAL_BASE) and (extra&_PLANT_Q): return False,""
+    return True,"same ingredient: the qualifier %s does not change what it is"%(" ".join(sorted(extra)))
 def _value_cmp(a,b):
     """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
     a2,b2=_strip_pfx2(a),_strip_pfx2(b)
@@ -249,7 +280,7 @@ def _value_cmp(a,b):
     extra=[w for w in tb if w not in ta]+[w for w in ta if w not in tb]
     extra=[w for w in extra if w not in _BENIGN]
     if not extra: return "same","same value, the label adds words"
-    q=[w for w in extra if w in _QUAL]
+    q=[w for w in extra if w in _QUAL or w in _QSPEC]
     if q: return "material","a qualifier differs: %s"%(" ".join(q))
     return "material","a word is added or missing: %s"%(" ".join(extra[:6]))
 
@@ -261,6 +292,10 @@ def _ing_match(s, labl):
     if not L: return None,None,None
     for x in labl:
         if norm(x)==norm(s) or _loose(x)==L: return x,None,None
+    for x in labl:                       # generic name and its specified form are the same ingredient
+        if not _loose(x): continue
+        ok,note=_qual_equiv(s,x)
+        if ok: return x,note,None
     material=None
     for x in labl:
         if not _loose(x): continue
@@ -338,6 +373,8 @@ def compare(spec,lab):
         for lang,sv in (("en",en),("ar",ar)):
             sv=strip_pfx(sv)
             if not sv: continue
+            if f in (spec.get("unclear_fields") or ()):
+                rows.append(dict(field=f,lang=lang,spec=sv,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
             lf=_lab_field(lab,f)
             lv,conf=lf.get(lang,(None,0.0))
             if not lv:
@@ -346,13 +383,11 @@ def compare(spec,lab):
                 if ov and (bool(_AR.search(sv))==bool(_AR.search(ov))): lv,conf=ov,oc
             st,note,fix=cmp(sv,lv,conf,lab.get('ocr',False))
             guess=False
-            if st=="Unreadable" and lv and conf is not None:
-                guess=True; agree=norm(lv)==norm(sv) or lnorm(lv)==lnorm(sv)
-                note=f"BEST GUESS, verify by eye (confidence {int(conf*100)}%). The guess {'agrees with' if agree else 'DIFFERS from'} the spec. Not a confirmed match."
+            if st=="Unreadable": lv=""   # a line that was not read is never shown as a reading
             if st=="Different" and lv:
                 _k,_why=_value_cmp(sv,lv)
                 if _k=="same": st,note,fix="Match",(_why or "same value, the label adds words"),""
-                elif _k=="material": note="check by eye: "+_why
+                elif _k=="material": note=_why
             if st=="Different":
                 a=re.findall(r"[\d.]+|[^\d.\s]+",norm(sv)); b=re.findall(r"[\d.]+|[^\d.\s]+",norm(lv))
                 if a and b and re.match(r'[\d.]+$',a[0]) and a[0]==b[0] and a[-1]!=b[-1]: note=f"Same number, different unit: spec {a[-1]}, label {b[-1]}"
@@ -369,6 +404,8 @@ def compare(spec,lab):
         for i,ing in enumerate(spec["ingredients"]):
             s=ing[lang]
             if not s: continue
+            if _loose(s) in (spec.get("unclear_vals") or ()):
+                rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
             if lang=="ar" and lab.get("arabic_read") is False:
                 st,note,fix=cmp(s,None,None)
                 rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label="—",status=st,note=note,fix=fix)); continue
@@ -378,7 +415,7 @@ def compare(spec,lab):
             if wording:
                 st,note,fix="Match",wording,""
             elif mat:
-                st,note,fix="Different","same ingredient but "+mat+" - check by eye",""
+                st,note,fix="Different","same ingredient, but "+mat,""
             else:
                 st,note,fix=cmp(s,hit,1.0)
             if st=="Missing":
