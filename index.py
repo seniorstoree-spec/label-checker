@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06b")
+BUILD=os.environ.get("APP_BUILD","2026-12-06c")
 @app.after_request
 def _nocache(r):
     try:
@@ -75,6 +75,9 @@ TX={
 "sr_h":(["Field","English","Arabic","Reading"],["الحقل","الإنجليزي","العربي","القراءة"]),
 "sr_ok":("clear","واضح"),
 "sr_g":("best guess, verify by eye","تخمين، افحصه بالعين"),
+"lowread":("guessed from a low-resolution picture, verify by eye","مقروء من صورة منخفضة الدقة، تحقق بالعين"),
+"lowpic":("This picture is {w} px wide: small, so the reader may guess words and dates. Upload the original Excel/CSV/PDF file, or a sharper picture.","الصورة {w} بكسل عرضًا: صغيرة، وقد يخمّن القارئ الكلمات والتواريخ. ارفع الملف الأصلي Excel أو CSV أو PDF، أو صورة أوضح."),
+"lowrep":("The spec was read from a {w} px wide picture: too small to carry this table's text, so every line below is a guess and words, dates and ingredients may be wrong. Upload the original Excel/CSV/PDF file instead of the picture.","المواصفات قُرئت من صورة عرضها {w} بكسل: أصغر من أن تحمل نص هذا الجدول، فكل سطر أدناه تخمين وقد تكون الكلمات والتواريخ والمكوّنات خاطئة. ارفع الملف الأصلي Excel أو CSV أو PDF بدل الصورة."),
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
 "toobig":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
 "badtype_spec":("This spec file type cannot be read. Use Excel, CSV, Word, PDF, TXT or an image.","نوع ملف المواصفات هذا لا يمكن قراءته. استخدم Excel أو CSV أو Word أو PDF أو TXT أو صورة."),
@@ -200,11 +203,15 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
 def read_spec_image(path):
     sr=request.form.get("spec_rows") if request else None
     if sr:
-        try: return _spec_from_rows(_clean_rows(json.loads(sr)))
+        try:
+            rw=_clean_rows(json.loads(sr)); rw,c,w,h=_cap_rows(rw,path)
+            return _spec_from_rows(rw)
         except ValueError: raise
         except Exception: pass
     crows,ctotal=spec_cached(path)
-    if crows: return _spec_from_rows(crows)
+    if crows:
+        crows,c,w,h=_cap_rows(crows,path)
+        return _spec_from_rows(crows)
     rows,seen,done,last,limit=[],set(),0,None,10
     for _ in range(16):
         try: new,more,total=read_spec_pass(path,done,last,limit)
@@ -220,6 +227,7 @@ def read_spec_image(path):
         done=len(rows); last=[x["field"] for x in rows[-2:]]
         if not more or not added: break
     spec_store(path,rows)
+    rows,c,w,h=_cap_rows(rows,path)
     return _spec_from_rows(rows)
 @app.route("/spec_read",methods=["POST"])
 def spec_read():
@@ -232,7 +240,9 @@ def spec_read():
         except Exception: last=[]
         if not int(request.form.get("done") or 0):
             crows,ctotal=spec_cached(pth)
-            if crows: return json.dumps({"rows":crows,"more":False,"total":ctotal or len(crows)},ensure_ascii=False),200,{"Content-Type":"application/json"}
+            if crows:
+                crows,c,w,h=_cap_rows(crows,pth)
+                return json.dumps({"rows":crows,"more":False,"total":ctotal or len(crows)},ensure_ascii=False),200,{"Content-Type":"application/json"}
         try:
             rows,more,total=read_spec_pass(pth,int(request.form.get("done") or 0),[str(x) for x in last][:2],max(2,min(12,int(request.form.get("limit") or 10))),nowait=True)
         except hosted.RateWait as w: return json.dumps({"wait":w.secs,"why":hosted.LAST_LIMIT,"reset":hosted.LAST_RESET}),200,{"Content-Type":"application/json"}
@@ -240,6 +250,7 @@ def spec_read():
             if str(e)=="SHRINK": return json.dumps({"shrink":True}),200,{"Content-Type":"application/json"}
             return json.dumps({"error":str(e)[:300]},ensure_ascii=False),400,{"Content-Type":"application/json"}
         except Exception as e: return json.dumps({"error":str(e)[:300]},ensure_ascii=False),400,{"Content-Type":"application/json"}
+        rows,c,w,h=_cap_rows(rows,pth)
         return json.dumps({"rows":rows,"more":more,"total":total},ensure_ascii=False),200,{"Content-Type":"application/json"}
     finally:
         import shutil; shutil.rmtree(d,ignore_errors=True)
@@ -279,7 +290,9 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 <div class=qc-steps>{% for x in qst %}<span>{{x}}</span>{% endfor %}</div></form>
 </div>
 <script>{{spj|safe}}</script><script>
-const f=document.getElementById('f');[['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);});});
+const f=document.getElementById('f');const LOWW={{T('lowpic')|tojson}};
+function lowWarn(e,x){const box=document.getElementById(x);let w=box.querySelector('.qc-low');const file=e.files[0];if(!file||!(file.type||'').startsWith('image/')){if(w)w.remove();return;}createImageBitmap(file).then(b=>{if(b.width<1500){if(!w){w=document.createElement('div');w.className='qc-low';w.style.cssText='background:#b71c1c;color:#fff;font-weight:700;padding:8px;border-radius:8px;font-size:13px;line-height:1.5';box.appendChild(w);}w.textContent=LOWW.replace('{w}',b.width);}else if(w)w.remove();}).catch(()=>{});}
+[['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);lowWarn(e,x);});});
 const G={{gj|safe}};const pd=document.getElementById('pd'),pp=document.getElementById('pp');
 function prodChanged(){const v=pp?pp.value:'';const sp=document.getElementById('sp');sp.required=!v;sp.disabled=!!v;const ph=document.getElementById('ph');if(ph)ph.hidden=!v;document.getElementById('svw').style.display=v?'none':'';}
 if(pd&&pp){pd.addEventListener('change',()=>{pp.innerHTML='';if(pd.value===''){pp.hidden=true;prodChanged();return;}const g=G[+pd.value];const o0=document.createElement('option');o0.value='';o0.textContent={{T('qp_prod')|tojson}};pp.appendChild(o0);for(const p of g.items){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+(p.code?' ('+p.code+')':'')+(p.spec?'':' *');pp.appendChild(o);}pp.hidden=false;prodChanged();});pp.addEventListener('change',prodChanged);}
@@ -298,7 +311,7 @@ def tbl(rows,L="ar"):
     for r in rows:
         ar="rtl" if r["lang"]=="ar" else "ltr"
         lab=("<i>"+html.escape(r["label"])+"</i><br><span class=gtag>"+T("guess",L)+" ("+str(int((r.get("conf") or 0)*100))+"%)</span>") if r.get("guess") else html.escape(r["label"])
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{html.escape(r["spec"])}</td><td class="{ar}">{lab}</td><td><span class=pill style="background:{COL[r["status"]]}">{T("bestguess",L) if r.get("guess") else (ST_AR[r["status"]] if L=="ar" else r["status"])}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
+        o+=f'<tr{" style=background:#fff8e1" if r.get("readguess") else ""}><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{html.escape(r["spec"])}</td><td class="{ar}">{lab}</td><td><span class=pill style="background:{COL[r["status"]]}">{T("bestguess",L) if r.get("guess") else (ST_AR[r["status"]] if L=="ar" else r["status"])}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b style=color:#b71c1c>"+T("lowread",L)+"</b>" if r.get("readguess") else ""}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
     return o+"</table>"
 def sr_html(srows):
     L=lang(); th=TX["sr_h"][1 if L=="ar" else 0]
@@ -313,8 +326,8 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for k,c in cnt %}<span style="background:{{COL[k]}}">{{(ST[k] if L=="ar" else k)}}: {{c}}</span>{% endfor %}
-<div class=warn>{{T("warn_rep")}}</div></div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div><div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
+<div class=warn>{{T("warn_rep")}}</div>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
+<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3><div class=warn>{{T("sr_w")}}</div>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
 def home():
     import storage
@@ -334,6 +347,33 @@ def _sha(p):
     with open(p,"rb") as f:
         for b in iter(lambda: f.read(1<<20), b""): h.update(b)
     return h.hexdigest()
+def _img_size(path):
+    try:
+        from PIL import Image
+        im=Image.open(path); return im.size
+    except Exception: return (0,0)
+def _ceiling(path):
+    """How much text this picture can honestly carry. A 1208 px wide screenshot of a six-column Arabic table cannot hold its cells, so every line read from it is a guess no matter what the model claims."""
+    w,h=_img_size(path)
+    if not w: return 1.0,w,h
+    if w>=2000: c=1.0
+    elif w>=1600: c=0.85
+    elif w>=1300: c=0.62
+    elif w>=1000: c=0.5
+    elif w>=700: c=0.4
+    else: c=0.3
+    return c,w,h
+def _cap_rows(rows,path):
+    """Hold every read confidence at or below what the pixels can support. Stored rows stay raw; the cap is applied on the way out."""
+    c,w,h=_ceiling(path)
+    if c>=0.99 or not rows: return rows,c,w,h
+    for x in rows:
+        try: xc=float(x.get("conf") or 0)
+        except Exception: xc=0.0
+        x["conf"]=min(xc,c) if xc else c
+        if w<1600 and len((x.get("en") or "")+(x.get("ar") or ""))>140: x["conf"]=min(x["conf"],0.4)
+        x["lowres"]=True
+    return rows,c,w,h
 def _same_file(a,b):
     """True when the spec upload and the label upload are the same bytes (same photo sent twice)."""
     try: return os.path.getsize(a)==os.path.getsize(b) and _sha(a)==_sha(b)
@@ -433,7 +473,7 @@ def _cached_read(path,spec):
         try: storage.put(key,json.dumps(lab,ensure_ascii=False).encode("utf-8"),"application/json")
         except Exception: pass
     return lab
-def run_report(label_path,spec,srows,sdata,extra=None,same_file=False):
+def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None):
     kind,payload=label_input(label_path)
     if kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _cached_read(payload,spec)
@@ -452,10 +492,16 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False):
             if not lab: lab=hosted.read_hosted_text(payload,spec)
         limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
     rows=compare(spec,lab)
+    lr=""
+    if srows and spec_path:
+        c,w,h=_ceiling(spec_path)
+        if c<0.6:
+            for r in rows: r["readguess"]=True
+            lr=(T("lowrep").replace("{w}",str(w))+" ("+str(w)+"x"+str(h)+")")
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"]!="Match"]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(k,cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
 @app.route("/check",methods=["POST"])
 def check():
     if request.form.get("product_id"):
@@ -477,7 +523,7 @@ def check():
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
         same=_same_file(sa,la) or _same_picture(sa,la)
-        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same)
+        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"])
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
                 pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),request.files["spec"],request.files["label"])
@@ -498,7 +544,7 @@ def export():
     if L=="ar": ws.sheet_view.rightToLeft=True
     ws.append(TX["xh"][1 if L=="ar" else 0])
     for r in rows:
-        g=r.get("guess"); ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],(r["label"]+"  "+T("xguess",L)) if g else r["label"],T("bestguess",L) if g else (ST_AR[r["status"]] if L=="ar" else r["status"]),tn(r["note"],L),tn(r["fix"],L)])
+        g=r.get("guess"); ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],(r["label"]+"  "+T("xguess",L)) if (g or r.get("readguess")) else r["label"],T("bestguess",L) if g else (ST_AR[r["status"]] if L=="ar" else r["status"]),tn(r["note"],L),tn(r["fix"],L)])
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
     ws.append([]); ws.append([T("xfoot",L)])
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
