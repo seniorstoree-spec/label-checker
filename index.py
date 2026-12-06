@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06o")
+BUILD=os.environ.get("APP_BUILD","2026-12-06p")
 @app.after_request
 def _nocache(r):
     try:
@@ -148,12 +148,19 @@ def lang():
     l=request.cookies.get("ui","ar"); return l if l in ("ar","en") else "ar"
 def T(k,L=None):
     L=L or lang(); v=TX[k]; return v[1] if L=="ar" else v[0]
-_FN_AR={"Product name":"الاسم","Allergens":"مسببات الحساسية","Standard":"المواصفة","Origin":"بلد المنشأ","Ingredient":"المكونات"}
+# field names he types in his own sheet, shown in Arabic on the Arabic page. A name with no entry stays exactly as he
+# typed it. Only the label changes: the value, the matching and the comparison all keep his own name.
+_FN_AR={"productname":"الاسم","product":"الاسم","ingredients":"المكونات","ingredient":"المكونات",
+"allergens":"مسببات الحساسية","allergen":"مسببات الحساسية","standard":"المواصفة","standardno":"المواصفة","specification":"المواصفة",
+"origin":"بلد المنشأ","countryoforigin":"بلد المنشأ","madein":"بلد المنشأ",
+"shelflife":"مدة الصلاحية","barcode":"الباركود","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
+"productiondate":"تاريخ الإنتاج","expirydate":"تاريخ الانتهاء","expiry":"تاريخ الانتهاء","expirationdate":"تاريخ الانتهاء"}
+def _fnkey(f): return _re.sub(r"[^0-9a-z\u0600-\u06FF]+","",(f or "").lower())
 def tfield(f,L):
     if L=="en": return f
     m=_re.match(r"^Ingredient (\d+)$",f)
     if m: return f"مكوّن {m.group(1)}"
-    return _FN_AR.get(f,f)
+    return _FN_AR.get(_fnkey(f),f)
 _NP=[
 (r"^the Arabic line was not read on the label, so it was not compared$",lambda m,L=None:"السطر العربي لم يُقرأ من الملصق، فلم تتم مقارنته"),
 (r"^the label line could not be read, so it was not compared$",lambda m,L=None:"سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
