@@ -388,7 +388,7 @@ def _lab_blob(lab):
         for l in ("ar","en"):
             t=v.get(l)
             vals.append(_as_text(t[0]) if isinstance(t,(list,tuple)) and t else _as_text(t))
-    return " ".join([_as_text(gi.get("ar")),_as_text(gi.get("en"))]+vals)
+    return " ".join([_as_text(lab.get("text")),_as_text(gi.get("ar")),_as_text(gi.get("en"))]+vals)
 def _pieces_num(t):
     """The pieces-per-box count out of a clause like the Arabic 'number of pieces inside the box 50' or 'Pieces per box: 50'."""
     if not t: return ""
@@ -542,7 +542,12 @@ def _file_rows(path):
         for r in csv.reader(io.StringIO(txt)): rows.append([c.strip() for c in r])
     return [r for r in rows if any(c for c in r)]
 def parse_label_file(path):
-    """Read a label given as a table/text file. The same text the spec was read from compares equal: nothing is guessed."""
+    """Read a label given as a table/text file. The same text the spec was read from compares equal: nothing is guessed.
+    The whole label text is kept on the reading too, so a value the rows did not pick up can still be found in it."""
+    _full=""
+    if path.lower().endswith((".docx",".xlsx",".xlsm",".csv",".txt")):
+        try: _full=read_label_text(path)
+        except Exception: _full=""
     rows=_field_rows(_file_rows(path),free=path.lower().endswith((".docx",".txt")))
     if not rows: raise EmptyExtract("label")
     h=rows[0]
@@ -569,7 +574,7 @@ def parse_label_file(path):
             if not cur["en"][0] and en: cur["en"]=(en,1.0)
             if not cur["ar"][0] and ar: cur["ar"]=(ar,1.0)
     if not fields and not ing["en"] and not ing["ar"]: raise EmptyExtract("label")
-    return {"fields":fields,"ingredients":ing,"reader":"قراءة مباشرة من الملف / direct file read (nothing guessed)"}
+    return {"fields":fields,"ingredients":ing,"text":_full,"reader":"قراءة مباشرة من الملف / direct file read (nothing guessed)"}
 _UNIT_WORDS={"\u0634\u0647\u0648\u0631":"month","\u0634\u0647\u0631":"month","\u0627\u0634\u0647\u0631":"month","\u0623\u0634\u0647\u0631":"month","month":"month","months":"month",
 "\u064a\u0648\u0645":"day","\u0627\u064a\u0627\u0645":"day","\u0623\u064a\u0627\u0645":"day","day":"day","days":"day",
 "\u0633\u0646\u0647":"year","\u0633\u0646\u0629":"year","\u0633\u0646\u0648\u0627\u062a":"year","year":"year","years":"year",
@@ -634,8 +639,8 @@ def compare(spec,lab):
                 rows.append(dict(field=f,lang=lang,spec=sv,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
             lf=_lab_field(lab,f)
             lv,conf=lf.get(lang,(None,0.0))
-            if not lv and recl:
-                _cands=[_as_text((lab.get("ingredients") or {}).get("ar")),_as_text((lab.get("ingredients") or {}).get("en"))]
+            if not lv and (recl or lab.get("text")):
+                _cands=[_as_text(lab.get("text")),_as_text((lab.get("ingredients") or {}).get("ar")),_as_text((lab.get("ingredients") or {}).get("en"))]
                 for _v in (lab.get("fields") or {}).values():
                     if isinstance(_v,dict):
                         for _l in ("ar","en"):
