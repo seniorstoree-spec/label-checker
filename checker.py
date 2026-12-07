@@ -353,6 +353,31 @@ def _is_note_field(f):
     """His own notes row is not a label field: it is shown as a reference and never flagged."""
     k=_fkey(f)
     return k in ("\u0645\u0644\u0627\u062d\u0638\u0627\u062a","\u0645\u0644\u0627\u062d\u0638\u0647","\u0645\u0644\u0627\u062d\u0638\u0629","\u0645\u0644\u062d\u0648\u0638\u0627\u062a","notes","note")
+_CANON=[("name",["الاسم","اسم","product name","name","product","الصنف"]),
+ ("ingredients",["المكونات","مكونات","ingredients","ingredient"]),
+ ("allergens",["مسببات الحساسية","مسببات الحساسيه","الحساسية","allergens","allergen"]),
+ ("net",["الوزن الصافي","الوزن الصافى","وزن صافي","الوزن","net weight","net wt","weight"]),
+ ("mfg",["تاريخ الانتاج","تاريخ الإنتاج","تاريخ التصنيع","manufacturing date","production date","mfg date","mfg","dom"]),
+ ("exp",["تاريخ الانتهاء","تاريخ انتهاء الصلاحية","expiry date","expiration date","best before","exp date","exp"]),
+ ("shelf",["مدة الصلاحية","مده الصلاحيه","الصلاحية","shelf life","shelf","validity"]),
+ ("barcode",["الباركود","باركود","barcode","bar code","ean","gtin"]),
+ ("pieces",["عدد القطع","عدد القطع داخل العبوة","pieces per box","pieces","pcs per box","count"]),
+ ("standard",["المواصفة","المواصفه","standard","specification","standard no"]),
+ ("origin",["بلد المنشأ","بلد المنشا","المنشأ","origin","country of origin","made in"]),
+ ("notes",["ملاحظات","ملاحظة","notes","note"])]
+def _ckey(f):
+    k=_fkey(f)
+    if not k: return ""
+    for canon,names in _CANON:
+        for n in names:
+            if _fkey(n)==k: return canon
+    return ""
+def _strip_pack(t):
+    """Packaging counts are not ingredients: drop a pieces-per-box clause and parenthetical piece-count lists."""
+    if not t: return t
+    t=re.sub(r"[\(\[]?\s*(?:\u0639\u062f\u062f\s*\u0627\u0644\u0642\u0637\u0639|\u0639\u062f\u062f\s*\u0627\u0644\u0639\u0628\u0648\u0627\u062a|pieces?\s*per\s*box)[^)\]]*[)\]]?","",t,flags=re.I)
+    t=re.sub(r"[\(\[]\s*\d+\s*(?:\u0642\u0637\u0639\u0647|\u0642\u0637\u0639\u0629|\u062d\u0628\u0647|\u062d\u0628\u0629|pcs?|pieces?)[^()\[\]]*(?:[-\u2013\u060c,]\s*\d+\s*(?:\u0642\u0637\u0639\u0647|\u0642\u0637\u0639\u0629|\u062d\u0628\u0647|\u062d\u0628\u0629|pcs?|pieces?)[^()\[\]]*)*\s*[)\]]","",t,flags=re.I)
+    return t
 def _lab_field(lab,f):
     """Find this spec field in the label: exact name, then same name after normalising, then one containing the other."""
     d=(lab or {}).get("fields") or {}
@@ -363,6 +388,10 @@ def _lab_field(lab,f):
     for name,v in d.items():
         nk=_fkey(name)
         if nk and k and (nk in k or k in nk): return v
+    ck=_ckey(f)
+    if ck:
+        for name,v in d.items():
+            if _ckey(name)==ck: return v
     return {}
 def has_field(lab,f):
     return bool(_lab_field(lab,f))
@@ -558,6 +587,7 @@ def compare(spec,lab):
                 st,note,fix=cmp(spec_str,None,None)
                 rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label="\u2014",status=st,note=note,fix=fix,guess=False,conf=None))
                 continue
+            spec_str=_strip_pack(spec_str); lab_str=_strip_pack(lab_str)
             sw=_words(spec_str); lw=_words(lab_str)
             sset,lset=set(sw),set(lw)
             only_lab=[]; only_ref=[]
