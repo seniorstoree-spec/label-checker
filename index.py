@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07c")
+BUILD=os.environ.get("APP_BUILD","2026-12-07d")
 @app.after_request
 def _nocache(r):
     try:
@@ -71,6 +71,7 @@ TX={
 "spec_l":("Product spec / data sheet","مواصفات المنتج / ورقة البيانات"),
 "spec_h":("(Excel .xlsx, CSV, Word .docx, PDF table, or a photo/scan of the sheet: Field | English | Arabic)","(ملف Excel بصيغة xlsx أو CSV أو Word بصيغة docx أو جدول PDF أو صورة/مسح للورقة بالأعمدة: الحقل | الإنجليزي | العربي)"),
 "sr_t":("Spec as read from the image","المواصفات كما قُرئت من الصورة"),
+"man_ref_t":("The reference text you saved","النص المرجعي اللي حفظته"),
 "sr_w":("The spec was read from a photo. Check this table against your sheet: rows marked best guess may be misread and are never treated as certain.","المواصفات قُرئت من صورة. راجع هذا الجدول مع ورقتك: السطور المعلّمة بتخمين قد تكون مقروءة بشكل خاطئ ولا تُعتبر مؤكدة."),
 "sr_h":(["Field","English","Arabic","Reading"],["الحقل","الإنجليزي","العربي","القراءة"]),
 "sr_ok":("clear","واضح"),
@@ -285,6 +286,30 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     try: total=int(d.get("total_rows") or 0)
     except Exception: total=0
     return _clean_rows(d.get("rows",[])), bool(d.get("more")), total
+SPEC_TEXT_PROMPT="""You read a food product specification sheet that the user pasted as free text, for a quality-control review. Turn it into structured rows with the columns Field | English | Arabic. Use the field names a spec sheet uses: Product Name, Ingredients, Allergens, Net Weight, Shelf Life, Barcode, Origin, Standard, Production Date, Expiry Date. Split an ingredient list into Ingredient 1, Ingredient 2, ... in the order printed, one row each. Copy every value exactly as written: never translate, correct, complete or summarise. Put a value in the column of the language it is written in and leave the other empty. A line that is a note rather than a field value keeps its whole wording under the field name "ملاحظات".
+Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}]}"""
+def read_spec_text(text):
+    """The pasted sheet goes through the same reader a spec photo goes through, so a paste is read, not pattern-matched."""
+    ps=hosted.providers()
+    if not ps: raise RuntimeError("No reader key configured")
+    ch=None; mx=0.0
+    for i,p in enumerate(ps):
+        url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
+        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
+              "messages":[{"role":"user","content":[{"type":"text","text":SPEC_TEXT_PROMPT+"\n\nThe sheet, pasted by the user:\n\n"+text[:20000]}]}]}
+        if p=="groq": body["reasoning_effort"]="none"
+        try:
+            ch=hosted._post(url,os.environ[keyenv],body,p)["choices"][0]; break
+        except (hosted.Busy,hosted.RateWait,RuntimeError) as ex:
+            if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
+            if i+1<len(ps): continue
+            if mx: raise hosted.RateWait(mx)
+            raise
+    if ch is None: raise RuntimeError("No reader available")
+    m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
+    if not m: raise ValueError("no json")
+    d=json.loads(m.group(0))
+    return _clean_rows(d.get("rows",[]))
 def read_spec_image(path):
     sr=request.form.get("spec_rows") if request else None
     if sr:
@@ -424,7 +449,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("sr_t")}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top><div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div><div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
+<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
 def home():
     import storage
@@ -653,7 +678,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"]!="Match"]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""))
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
 <main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
