@@ -341,6 +341,10 @@ def _ing_match(s, labl):
         if k=="same": return best,(why or "same ingredient, written differently on the label"),None
         if k=="material": return best,None,why
     return None,None,None
+def _is_note_field(f):
+    """His own notes row is not a label field: it is shown as a reference and never flagged."""
+    k=_fkey(f)
+    return k in ("\u0645\u0644\u0627\u062d\u0638\u0627\u062a","\u0645\u0644\u0627\u062d\u0638\u0647","\u0645\u0644\u0627\u062d\u0638\u0629","\u0645\u0644\u062d\u0648\u0638\u0627\u062a","notes","note")
 def _lab_field(lab,f):
     """Find this spec field in the label: exact name, then same name after normalising, then one containing the other."""
     d=(lab or {}).get("fields") or {}
@@ -488,6 +492,12 @@ def compare(spec,lab):
         for lang,sv in (("en",en),("ar",ar)):
             sv=strip_pfx(sv)
             if not sv: continue
+            if _is_note_field(f):
+                lf0=_lab_field(lab,f); lv0=None
+                for kk in (lang,"en","ar"):
+                    t0=lf0.get(kk)
+                    if t0 and t0[0]: lv0=t0[0]; break
+                rows.append(dict(field=f,lang=lang,spec=sv,label=lv0 or "\u2014",status="Reference",note="his own note: shown for reference, not compared",fix="",guess=False,conf=None,refonly=True)); continue
             if f in (spec.get("unclear_fields") or ()):
                 rows.append(dict(field=f,lang=lang,spec=sv,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
             lf=_lab_field(lab,f)
