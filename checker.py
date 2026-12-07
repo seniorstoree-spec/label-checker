@@ -257,6 +257,14 @@ def _toks(s):
         out.append(w)
     return out
 def _codes(s): return set(re.findall(r"e\s?(\d{3,4})",_clean_fmt(s).lower()))
+def _ecodes(s):
+    """Every E-number in a raw ingredient string, one flat scan: no bracket depth, no atom splitting.
+    Both spellings appear in real sheets: E330, E-330, E 330, and 330E / (450E)."""
+    t=(s or "").translate(AD)
+    t=re.sub(r"[\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]","",t)
+    out=set(re.findall(r"[eE]\s*[-\u2013\u2014]?\s*(\d{3,4})",t))
+    out|=set(re.findall(r"(\d{3,4})\s*[-\u2013\u2014]?\s*[eE](?![a-zA-Z\u0621-\u064a])",t))
+    return set(x.lstrip("0") or x for x in out)
 def _nums(s): return set(re.findall(r"\d+(?:\.\d+)?",(s or "").translate(AD)))
 def _qual_equiv(a,b):
     """A generic name and its specified form are the same ingredient, in either direction, whatever the food is:
@@ -552,7 +560,7 @@ def compare(spec,lab):
                 st,note,fix=cmp(spec_str,None,None)
                 rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label="\u2014",status=st,note=note,fix=fix,guess=False,conf=None))
                 continue
-            _ea,_eb=_codes(spec_str),_codes(lab_str)
+            _ea,_eb=_ecodes(spec_str),_ecodes(lab_str)
             miss=[];diff=[];seen=set()
             for part in s_parts:
                 for one in split_ing(part):
@@ -588,6 +596,28 @@ def compare(spec,lab):
                 note=" | ".join(bits); fix=""
             rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0))
     return rows
+
+def ref_warning(spec, lab):
+    """Reasons the REFERENCE side looks damaged, so the reader can say so instead of showing noise.
+    Returns codes: 'unclosed_bracket', 'cut:<tail>', 'count:<ref>:<label>'. Empty when it looks healthy."""
+    out=[]
+    for lang in ("ar","en"):
+        s_parts=[(p.get(lang) or "").strip() for p in (spec.get("ingredients") or []) if (p.get(lang) or "").strip()]
+        if not s_parts: continue
+        sv=" ".join(s_parts)
+        lv=" ".join((lab.get("ingredients",{}) or {}).get(lang) or [])
+        if not lv: continue
+        if sv.count("(")+sv.count("[")+sv.count("{") > sv.count(")")+sv.count("]")+sv.count("}"):
+            out.append("unclosed_bracket")
+        tail=[x for x in re.split(r"[\s\u060c,]+",sv.strip()) if x]
+        if tail and len(tail[-1])<=2 and len(sv)>25: out.append("cut:"+tail[-1])
+        na=len(split_ing(sv)); nb=len(split_ing(lv))
+        if nb>=6 and na+3<=nb: out.append("count:%d:%d"%(na,nb))
+    seen=set(); uniq=[]
+    for x in out:
+        if x in seen: continue
+        seen.add(x); uniq.append(x)
+    return uniq
 
 # ---------- local free reader: EasyOCR (Arabic + English, no key, no internet at run time after first model download) ----------
 import difflib, unicodedata
