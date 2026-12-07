@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07v")
+BUILD=os.environ.get("APP_BUILD","2026-12-07w")
 @app.after_request
 def _nocache(r):
     try:
@@ -766,11 +766,11 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if same_file:
             lab=lab_from_spec(spec)
         else:
-            lab=parse_label_file(label_path)
-            if lab and spec["fields"]:
-                matched=sum(1 for f,_,_ in spec["fields"] if has_field(lab,f))
-                if matched*2 < len(spec["fields"]): lab=None
+            # a Word/Excel/CSV label has a deterministic reader that keeps the header: read the file, not the model
+            try: lab=parse_label_file(label_path)
+            except EmptyExtract: lab=None
             if not lab: lab=hosted.read_hosted_text(payload,spec)
+        if isinstance(lab,dict) and payload: lab.setdefault("text",payload)
         limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
     from checker import _loose
     if srows:                      # a spec line the sheet picture did not give clearly is not compared against anything
