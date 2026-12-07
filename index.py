@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07j")
+BUILD=os.environ.get("APP_BUILD","2026-12-07k")
 @app.after_request
 def _nocache(r):
     try:
@@ -197,6 +197,8 @@ _NP=[
 (r"^same value, the unit is only written on one side$",lambda m,L=None:"نفس القيمة، والوحدة مكتوبة على ناحية واحدة فقط"),
 (r"^missing from the label: (.*)$",lambda m,L=None:"غير موجود على الملصق: "+m.group(1)),
 (r"^different on the label: (.*)$",lambda m,L=None:"مختلف على الملصق: "+_tn(m.group(1),L)),
+(r"^E-numbers the label declares and the reference does not: (.*)$",lambda m,L=None:"أرقام E التي يذكرها الملصق ولا تذكرها المواصفة: "+m.group(1)),
+(r"^E-numbers the reference declares and the label does not: (.*)$",lambda m,L=None:"أرقام E التي تذكرها المواصفة ولا يذكرها الملصق: "+m.group(1)),
 (r"^(.*) \(different sub-list\)$",lambda m,L=None:m.group(1)+" (القائمة داخل الأقواس مختلفة)"),
 (r"^his own note: shown for reference, not compared$",lambda m,L=None:"ملاحظتك أنت: معروضة للمراجعة فقط، ولا تدخل في المقارنة"),
 (r"^same words in a different order$",lambda m,L=None:"نفس الكلمات بترتيب مختلف"),
