@@ -419,6 +419,14 @@ def _lab_field(lab,f):
 def has_field(lab,f):
     return bool(_lab_field(lab,f))
 _W="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+def _p_text(p):
+    """The paragraph's text in order. A line break or a tab inside it is a space: joining runs blindly glues
+    two words together ('chocolate' + break + 'white') and the word-by-word comparison then sees a word that is not there."""
+    buf=[]
+    for el in p.iter():
+        if el.tag==_W+"t": buf.append(el.text or "")
+        elif el.tag in (_W+"br",_W+"cr",_W+"tab"): buf.append(" ")
+    return " ".join("".join(buf).split())
 def _docx_blocks(path):
     """Every text block of a Word file in reading order: headers, body, then footers.
     Word keeps label text in a header surprisingly often and a text box is not in the body's paragraph list,
@@ -438,13 +446,13 @@ def _docx_blocks(path):
         if host is None: host=root
         for ch in list(host):
             if ch.tag==_W+"p":
-                t="".join(x.text or "" for x in ch.iter(_W+"t")).strip()
+                t=_p_text(ch)
                 if t: out.append([t])
             elif ch.tag==_W+"tbl":
                 for tr in ch.findall(_W+"tr"):
                     cells=[]
                     for tc in tr.findall(_W+"tc"):
-                        cells.append(" ".join("".join(x.text or "" for x in q.iter(_W+"t")).strip() for q in tc.findall(_W+"p")).strip())
+                        cells.append(" ".join(_p_text(q) for q in tc.findall(_W+"p")).strip())
                     if any(cells): out.append(cells)
     seen=set(); uniq=[]
     for b in out:
