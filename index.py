@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07l")
+BUILD=os.environ.get("APP_BUILD","2026-12-07m")
 @app.after_request
 def _nocache(r):
     try:
@@ -199,6 +199,8 @@ _NP=[
 (r"^same value, the unit is only written on one side$",lambda m,L=None:"نفس القيمة، والوحدة مكتوبة على ناحية واحدة فقط"),
 (r"^missing from the label: (.*)$",lambda m,L=None:"غير موجود على الملصق: "+m.group(1)),
 (r"^different on the label: (.*)$",lambda m,L=None:"مختلف على الملصق: "+_tn(m.group(1),L)),
+(r"^words on the label that are not in the reference: (.*)$",lambda m,L=None:"كلمات على الملصق وليست في المواصفة: "+m.group(1)),
+(r"^words in the reference that are not on the label: (.*)$",lambda m,L=None:"كلمات في المواصفة وليست على الملصق: "+m.group(1)),
 (r"^E-numbers the label declares and the reference does not: (.*)$",lambda m,L=None:"أرقام E التي يذكرها الملصق ولا تذكرها المواصفة: "+m.group(1)),
 (r"^E-numbers the reference declares and the label does not: (.*)$",lambda m,L=None:"أرقام E التي تذكرها المواصفة ولا يذكرها الملصق: "+m.group(1)),
 (r"^(.*) \(different sub-list\)$",lambda m,L=None:m.group(1)+" (القائمة داخل الأقواس مختلفة)"),
@@ -212,9 +214,13 @@ def tn(x,L=None):
     if L=="en" or not x: return x
     return _tn(x,L)
 def _tn(x,L):
+    if " | " in x: return " | ".join(_tn(p,L) for p in x.split(" | "))
     for p,f in _NP:
         m=_re.match(p,x,_re.S)
-        if m: return f(m,L)
+        if m:
+            y=f(m,L)
+            if L=="ar": y=_re.sub(r"\+(\d+) more",lambda m:"+"+m.group(1)+" أخرى",y)
+            return y
     return x
 import requests as _rq, mimetypes as _mt
 SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Write every ingredient name exactly as the sheet prints it: if it says لبن write لبن, if it says لبن بقري keep بقري, and never add or drop a qualifier such as بقري أو جاموسي أو نباتي أو طبيعي أو بلدي. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
@@ -549,7 +555,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
-{% if rwarn %}<div class=card style="border-right:6px solid #b26a00;background:#fff4e0;margin:10px 0"><b style="color:#8a4b00">{{T("rw_h")}}</b><br><small>{{T("rw_p")}}</small><ul style="margin:6px 0 0 18px">{% for r in rwarn %}<li><small>{{r}}</small></li>{% endfor %}</ul></div>{% endif %}
+
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
 <h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
@@ -777,11 +783,6 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             else: uf.add(x["field"])
         spec["unclear_fields"],spec["unclear_vals"]=uf,uv
     rows=compare(spec,lab)
-    try: _rw=ref_warning(spec,lab)
-    except Exception: _rw=[]
-    try: _rL=lang()
-    except Exception: _rL="ar"
-    rwarn=[_rwtext(x,_rL) for x in _rw]
     lr=""
     if srows and spec_path:
         c,w,h=_ceiling(spec_path)
@@ -795,7 +796,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"] not in ("Match","Reference")]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,rwarn=rwarn,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
 <main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
