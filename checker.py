@@ -554,45 +554,26 @@ def compare(spec,lab):
             labl=lab["ingredients"].get(lang,[])
             spec_str="\u060c ".join(s_parts)
             lab_str="\u060c ".join((x or "").strip() for x in labl if (x or "").strip())
-            if lab_str and lnorm(spec_str)==lnorm(lab_str):
-                rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str,status="Match",note="",fix="",guess=False,conf=1.0)); continue
             if lang=="ar" and lab.get("arabic_read") is False:
                 st,note,fix=cmp(spec_str,None,None)
                 rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label="\u2014",status=st,note=note,fix=fix,guess=False,conf=None))
                 continue
-            _ea,_eb=_ecodes(spec_str),_ecodes(lab_str)
-            miss=[];diff=[];seen=set()
-            for part in s_parts:
-                for one in split_ing(part):
-                    one=one.strip(" .\u060c")
-                    if len(one)<2: continue
-                    k=lnorm(one)
-                    if k in seen: continue
-                    seen.add(k)
-                    hit,wording,mat=_ing_match(one,labl)
-                    if hit is None: hit=next((x for x in labl if lnorm(x)==lnorm(one)),None)
-                    if wording: continue
-                    if mat and mat.startswith("the E-number differs"): continue
-                    if mat: diff.append("%s (%s)"%(one,mat)); continue
-                    if hit is None:
-                        nm=_name_of(one)
-                        nm=nm or one
-                        other=next((x for x in labl if lnorm(_name_of(x))==lnorm(nm)),None)
-                        if other is not None or (lnorm(nm) and lnorm(nm) in lnorm(" ".join(labl))):
-                            diff.append("%s (different sub-list)"%nm); continue
-                        miss.append(one)
-            enum=[]
-            if _ea!=_eb:
-                _add=sorted(_eb-_ea); _mis=sorted(_ea-_eb)
-                if _add: enum.append("E-numbers the label declares and the reference does not: "+", ".join("E"+x for x in _add))
-                if _mis: enum.append("E-numbers the reference declares and the label does not: "+", ".join("E"+x for x in _mis))
-            if not miss and not diff and not enum:
+            sw=_words(spec_str); lw=_words(lab_str)
+            sset,lset=set(sw),set(lw)
+            only_lab=[]; only_ref=[]
+            for w in lw:
+                if w not in sset and w not in only_lab: only_lab.append(w)
+            for w in sw:
+                if w not in lset and w not in only_ref: only_ref.append(w)
+            if not only_lab and not only_ref:
                 st,note,fix="Match","",""
             else:
                 st="Different"; bits=[]
-                if miss: bits.append("missing from the label: "+"\u060c ".join(miss))
-                if diff: bits.append("different on the label: "+"\u061b ".join(diff))
-                bits+=enum
+                def _lst(v):
+                    more=len(v)-12
+                    return ", ".join(v[:12])+(" +%d more"%more if more>0 else "")
+                if only_lab: bits.append("words on the label that are not in the reference: "+_lst(only_lab))
+                if only_ref: bits.append("words in the reference that are not on the label: "+_lst(only_ref))
                 note=" | ".join(bits); fix=""
             rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0))
     return rows
@@ -618,6 +599,28 @@ def ref_warning(spec, lab):
         if x in seen: continue
         seen.add(x); uniq.append(x)
     return uniq
+
+_STRIP_CHARS = "()[]{}\u3008\u3009<>\u00ab\u00bb\"'\u2018\u2019\u201c\u201d.,\u060c;\u061b:!?\u061f-\u2013\u2014_/\\|\u2022*+=~^%$#@&\u2026"
+_INVIS = re.compile("[\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]")
+def _wnorm(w):
+    """One word, spelled one way: alef in any form -> bare alef, hamza dropped, ta marbuta -> ha,
+    alef maqsura -> ya, diacritics dropped. Repeated letters are left alone. Digits stay exact."""
+    w=unicodedata.normalize("NFKD",w)
+    w="".join(c for c in w if not unicodedata.combining(c))
+    w=w.replace("\u0623","\u0627").replace("\u0625","\u0627").replace("\u0622","\u0627").replace("\u0671","\u0627")
+    w=w.replace("\u0624","\u0648").replace("\u0626","\u064a").replace("\u0621","")
+    w=w.replace("\u0629","\u0647").replace("\u0649","\u064a")
+    return w.lower()
+def _words(s):
+    """The words of a line, structure thrown away first: brackets of every kind, commas, stops, colons,
+    dashes, tatweel and the RTL marks are separators, never content. E-numbers survive as one exact token."""
+    t=(s or "").translate(AD)
+    t=_INVIS.sub("",t)
+    t=re.sub(r"[eE]\s*[-\u2013\u2014]?\s*(\d{3,4})|(?<![eE\d])(\d{3,4})\s*[-\u2013\u2014]?\s*[eE](?![a-zA-Z\u0621-\u064a])",lambda m:" E"+(m.group(1) or m.group(2))+" ",t)
+    t=re.sub(r"^[^:\n]{1,20}:\s*","",t)
+    for ch in _STRIP_CHARS:
+        t=t.replace(ch," ")
+    return [x for x in (_wnorm(w) for w in t.split()) if x]
 
 # ---------- local free reader: EasyOCR (Arabic + English, no key, no internet at run time after first model download) ----------
 import difflib, unicodedata
