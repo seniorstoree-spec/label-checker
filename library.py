@@ -166,7 +166,7 @@ def register(app, d):
         html = render_template_string(PAGE, body=body, msg=msg, lt=lt, persist=storage.configured(), sb=sidebar_html(active), **ctx())
         return html, code
     def get_product(pid):
-        for fresh in (False, True):
+        for fresh in (True,):          # never a cached index: a check right after a save must see the save
             idx = storage.load_index(fresh=fresh)
             for p in idx["products"]:
                 if p["id"] == pid: return idx, p
@@ -548,7 +548,7 @@ def register(app, d):
         try:
             lf = request.files["label"]; lab = save_upload(lf, d_)
             if os.path.splitext(lab)[1].lower() not in LABEL_OK: return err(lt("lab_unread"), "/p/" + pid, pid)
-            nf = request.files.get("spec"); srows = None; sdata = ""
+            nf = request.files.get("spec"); srows = None; sdata = ""; used_new = False
             if nf and nf.filename:
                 sp = save_upload(nf, d_); ext = os.path.splitext(sp)[1].lower()
                 if ext in IMG_EXT:
@@ -556,8 +556,11 @@ def register(app, d):
                     sdata = "data:" + mime_of(sp) + ";base64," + __import__("base64").b64encode(open(sp, "rb").read()).decode()
                 elif ext in PARSE_SPEC: spec = parse_spec(sp)
                 else: return err(lt("unread"), "/p/" + pid, pid)
+                used_new = True
             mtext = ""; srt = None
-            if p.get("spec") and (p["spec"].get("rows") or p["spec"].get("text")):
+            if used_new:
+                pass                        # the spec uploaded for this check is the one compared; the saved reference is not mixed in
+            elif p.get("spec") and (p["spec"].get("rows") or p["spec"].get("text")):
                 s = p["spec"]; spec = rows_to_spec(s["rows"] or [])
                 if s["src"] == "image": srows = s["rows"]; sdata = furl(s["file"])
                 elif s["src"] == "manual":
