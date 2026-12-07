@@ -552,6 +552,7 @@ def compare(spec,lab):
                 st,note,fix=cmp(spec_str,None,None)
                 rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label="\u2014",status=st,note=note,fix=fix,guess=False,conf=None))
                 continue
+            _ea,_eb=_codes(spec_str),_codes(lab_str)
             miss=[];diff=[];seen=set()
             for part in s_parts:
                 for one in split_ing(part):
@@ -563,6 +564,7 @@ def compare(spec,lab):
                     hit,wording,mat=_ing_match(one,labl)
                     if hit is None: hit=next((x for x in labl if lnorm(x)==lnorm(one)),None)
                     if wording: continue
+                    if mat and mat.startswith("the E-number differs"): continue
                     if mat: diff.append("%s (%s)"%(one,mat)); continue
                     if hit is None:
                         nm=_name_of(one)
@@ -571,12 +573,18 @@ def compare(spec,lab):
                         if other is not None or (lnorm(nm) and lnorm(nm) in lnorm(" ".join(labl))):
                             diff.append("%s (different sub-list)"%nm); continue
                         miss.append(one)
-            if not miss and not diff:
+            enum=[]
+            if _ea!=_eb:
+                _add=sorted(_eb-_ea); _mis=sorted(_ea-_eb)
+                if _add: enum.append("E-numbers the label declares and the reference does not: "+", ".join("E"+x for x in _add))
+                if _mis: enum.append("E-numbers the reference declares and the label does not: "+", ".join("E"+x for x in _mis))
+            if not miss and not diff and not enum:
                 st,note,fix="Match","",""
             else:
                 st="Different"; bits=[]
                 if miss: bits.append("missing from the label: "+"\u060c ".join(miss))
                 if diff: bits.append("different on the label: "+"\u061b ".join(diff))
+                bits+=enum
                 note=" | ".join(bits); fix=""
             rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0))
     return rows
