@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-06p")
+BUILD=os.environ.get("APP_BUILD","2026-12-07a")
 @app.after_request
 def _nocache(r):
     try:
@@ -414,8 +414,9 @@ def sr_html(srows):
     L=lang(); th=TX["sr_h"][1 if L=="ar" else 0]
     o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
     for x in srows:
-        g=float(x.get("rawconf",x["conf"]) or 0)<0.6
-        tag=('<span class=gtag>'+T("sr_g",L)+"</span>") if g else T("sr_ok",L)
+        c=float(x.get("rawconf",x.get("conf")) or 0)
+        tag=('<span class=gtag>'+T("sr_g",L)+"</span>") if c<0.6 else ""
+        o+='<tr><td>%s</td><td class=ltr>%s</td><td class=rtl>%s</td><td>%s</td></tr>'%(html.escape(tfield(x.get("field") or "",L)),html.escape(x.get("en") or ""),html.escape(x.get("ar") or ""),tag)
     return o+"</table>"
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
