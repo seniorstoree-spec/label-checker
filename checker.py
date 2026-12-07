@@ -355,6 +355,10 @@ def _is_note_field(f):
     return k in ("\u0645\u0644\u0627\u062d\u0638\u0627\u062a","\u0645\u0644\u0627\u062d\u0638\u0647","\u0645\u0644\u0627\u062d\u0638\u0629","\u0645\u0644\u062d\u0648\u0638\u0627\u062a","notes","note")
 _PIECES_FIELD="\u0639\u062f\u062f \u0627\u0644\u0642\u0637\u0639"
 _PIECES_RE=r"(?:\u0639\u062f\u062f\s*\u0627\u0644\u0642\u0637\u0639|\u0639\u062f\u062f\s*\u0627\u0644\u0639\u0628\u0648\u0627\u062a|pieces?\s*per\s*box|pcs\s*per\s*box)"
+def _as_text(v):
+    """Ingredients arrive as a list from the picture reader and as a string from the direct file read: both become one text."""
+    if isinstance(v,(list,tuple)): return " ".join(str(x) for x in v if x)
+    return v or ""
 def _pieces_num(t):
     """The pieces-per-box count out of a clause like the Arabic 'number of pieces inside the box 50' or 'Pieces per box: 50'."""
     if not t: return ""
@@ -566,8 +570,14 @@ def compare(spec,lab):
                     t0=lf.get(kk)
                     if t0 and t0[0]: lv=t0[0]; conf=t0[1]; break
                 if not lv:
-                    blob=" ".join([(lab.get("ingredients") or {}).get("ar") or "",(lab.get("ingredients") or {}).get("en") or ""]
-                                  +[ (v.get(l) or ("",0))[0] for v in (lab.get("fields") or {}).values() for l in ("ar","en") ])
+                    _gi=lab.get("ingredients") or {}
+                    _vals=[]
+                    for _v in (lab.get("fields") or {}).values():
+                        if not isinstance(_v,dict): continue
+                        for _l in ("ar","en"):
+                            _t=_v.get(_l)
+                            _vals.append(_as_text(_t[0]) if isinstance(_t,(list,tuple)) and _t else _as_text(_t))
+                    blob=" ".join([_as_text(_gi.get("ar")),_as_text(_gi.get("en"))]+_vals)
                     cl=_pieces_clause(blob)
                     if cl: lv=cl; conf=1.0
                 sn=_pieces_num(sv); ln=_pieces_num(lv) if lv else ""
