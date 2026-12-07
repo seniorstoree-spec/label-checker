@@ -94,6 +94,11 @@ LT = {
 "man_src": ("Typed by hand", "مكتوبة بالإيد"),
 "man_need": ("Enter at least one row with a field name and a value.", "أدخل سطرًا واحدًا على الأقل فيه اسم الحقل وقيمة."),
 "man_open": ("Manual entry", "إدخال يدوي"),
+"man_fmt": ("One field per line: field | english | arabic, or field: value. Paste the whole sheet at once if you like.", "كل حقل في سطر: الحقل | الإنجليزي | العربي، أو الحقل: القيمة. وتقدر تلزق الشيت كله مرة واحدة."),
+"man_ph": ("Product Name | Mixed Pack 1 Kg | علبة مشكل 1 ك\nShelf Life | 7 months | ٧ شهور\nBarcode: 6224008630401", "Product Name | Mixed Pack 1 Kg | علبة مشكل 1 ك\nShelf Life | 7 months | ٧ شهور\nBarcode: 6224008630401"),
+"man_bad_t": ("Some lines could not be read", "فيه سطور مش مفهومة"),
+"man_bad_sub": ("Nothing was saved. Fix these lines and save again.", "مفيش حاجة اتحفظت. صلّح السطور دي واحفظ تاني."),
+"man_add_save": ("Add the product and save the reference data", "أضف الصنف واحفظ الداتا المرجعية"),
 }
 def _L():
     l = request.cookies.get("ui", "ar"); return l if l in ("ar", "en") else "ar"
@@ -181,6 +186,61 @@ def register(app, d):
     def err(e, back="/library", active=""):
         return page(R("<div class=card><h3>{{lt('err')}}</h3><p>{{e}}</p><a class=btn href='{{back}}'>{{T('back')}}</a></div>", e=str(e)[:300], back=back), code=400, active=active)
 
+    AR_FIELDS = {"الاسم": "Product Name", "المكونات": "Ingredients", "مسببات الحساسية": "Allergens",
+             "الوزن الصافي": "Net Weight", "مدة الصلاحية": "Shelf Life", "الباركود": "Barcode",
+             "بلد المنشأ": "Origin", "بلد المنشا": "Origin", "المواصفة": "Standard",
+             "تاريخ الإنتاج": "Production Date", "تاريخ الانتاج": "Production Date",
+             "تاريخ الانتهاء": "Expiry Date", "سعر": "Price"}
+    EN_FIELDS = {"product name": "Product Name", "shelf life": "Shelf Life", "barcode": "Barcode",
+                 "net weight": "Net Weight", "allergens": "Allergens", "standard": "Standard",
+                 "origin": "Origin", "country of origin": "Origin", "ingredients": "Ingredients",
+                 "production date": "Production Date", "manufacturing date": "Manufacturing Date",
+                 "expiry date": "Expiry Date"}
+    def _is_ar(x): return any("\u0600" <= ch <= "\u06ff" for ch in (x or ""))
+    def _field_name(f):
+        f = (f or "").strip().strip(":").strip()
+        m = re.match(r"^(?:مكوّن|مكون|ingredient)\s*(\d+)$", f, re.I)
+        if m: return "Ingredient " + m.group(1)
+        if f in AR_FIELDS: return AR_FIELDS[f]
+        return EN_FIELDS.get(f.lower(), f)
+    def parse_box(text):
+        """One box in, rows out. Every line is either a row or reported back; nothing is dropped quietly."""
+        rows, bad = [], []
+        for raw in (text or "").splitlines():
+            line = raw.strip()
+            if not line: continue
+            low = line.lower()
+            if (low.startswith("field") or line.startswith("الحقل")) and ("|" in line or "\t" in line or "," in line):
+                continue  # a header row from a copied sheet
+            parts = None
+            if "\t" in line: parts = line.split("\t")
+            elif "|" in line: parts = line.split("|")
+            elif ":" in line or "\uff1a" in line or "=" in line:
+                cut = min([i for i in (line.find(":"), line.find("\uff1a"), line.find("=")) if i >= 0])
+                parts = [line[:cut], line[cut + 1:]]
+            elif "," in line: parts = line.split(",")
+            parts = [(x or "").strip() for x in (parts or [])]
+            if len(parts) < 2 or not parts[0]:
+                bad.append(raw.rstrip()); continue
+            field = _field_name(parts[0])
+            if len(parts) == 2:
+                val = parts[1]
+                if not field or not val: bad.append(raw.rstrip()); continue
+                en, ar = ("", val) if _is_ar(val) else (val, "")
+            else:
+                en, ar = parts[1], parts[2]
+                if not field or not (en or ar): bad.append(raw.rstrip()); continue
+            rows.append({"field": field[:80], "en": en[:300], "ar": ar[:300], "conf": 1.0})
+        return rows, bad
+    def box_from_rows(rows):
+        return "\n".join(" | ".join([r.get("field", "") or "", r.get("en", "") or "", r.get("ar", "") or ""]).rstrip() for r in (rows or []))
+    def box_error(bad, text, action, hidden="", extra=""):
+        body = R("""<div class=card><h3 style="margin-top:0">{{lt('man_bad_t')}}</h3>
+<p>{{lt('man_bad_sub')}}</p><ul>{% for b in bad %}<li><code dir=auto>{{b}}</code></li>{% endfor %}</ul>
+<form method=post action="{{action}}" enctype=multipart/form-data>{{hidden|safe}}
+<textarea name=box rows=10 dir=auto style="width:100%">{{text}}</textarea>
+{{extra|safe}}<p style="margin:10px 0 0"><button style="width:100%;font-size:17px;padding:13px">{{lt('man_save')}}</button></p></form></div>""", bad=bad[:20], text=text, action=action, hidden=hidden, extra=extra)
+        return page(body)
     def rows_from_form():
         rows = []
         for f, en, ar in zip(request.form.getlist("field"), request.form.getlist("en"), request.form.getlist("ar")):
@@ -258,16 +318,13 @@ def register(app, d):
 {% if cur %}<div class=card id=addp><h3 style="margin-top:0">{{lt('add_in')}}: {{cur}}</h3>
 <form class=shr method=post action=/library/add enctype=multipart/form-data><input type=hidden name=dept value="{{cur}}"><label>{{lt('name')}}</label><input type=text name=name required maxlength=120>
 <label>{{lt('code')}}</label><input type=text name=code maxlength=60>
-<div style="border-top:1px solid #eee;margin:14px 0 4px;padding-top:10px"><b>{{lt('man_t')}}</b></div>
-<small>{{lt('man_sub')}}</small><br><small>{{lt('man_names')}}</small><br><small>{{lt('rows_hint')}}</small>
-<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">{% for lbl,val in chips %}<button type=button class=btn-sm style="background:#eef1f5;color:#1a3a5c" onclick='mAdd({{val|tojson}},"","")'>{{lbl}}</button>{% endfor %}</div>
-<table id=mt><tr><th>{{srhh[0]}}</th><th>{{srhh[1]}}</th><th>{{srhh[2]}}</th><th></th></tr>{% for x in mrows %}<tr><td><input type=text name=field dir=auto value="{{x.field}}"></td><td><input type=text name=en dir=ltr value="{{x.en}}"></td><td><input type=text name=ar dir=rtl value="{{x.ar}}"></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest('tr').remove()">&#215;</button></td></tr>{% endfor %}</table>
-<p><button type=button class=grey onclick="mAdd()">+ {{lt('add_row')}}</button></p>
-<details style="margin-top:8px"><summary><small>{{lt('man_paste')}}</small></summary><textarea id=paste rows=5 dir=auto style="margin-top:6px"></textarea><p><button type=button class=grey onclick="mPaste()">{{lt('man_paste_go')}}</button></p></details>
 <label>{{lt('add_spec_opt')}}</label><div class=upbox><input type=file name=spec></div>
 <label>{{lt('add_lab_opt')}}</label><div class=upbox><input type=file name=label multiple></div>
-<p><button>{{lt('add')}}</button> <small class=st></small></p></form></div>{% endif %}<script>function mAdd(f,en,ar){const t=document.getElementById('mt');const r=t.insertRow();r.innerHTML='<td><input type=text name=field dir=auto></td><td><input type=text name=en dir=ltr></td><td><input type=text name=ar dir=rtl></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest(\'tr\').remove()">&#215;</button></td>';if(f!==undefined&&f!==null){const i=r.querySelectorAll('input');i[0].value=f;i[1].value=en||'';i[2].value=ar||'';}return r;}
-function mPaste(){const b=document.getElementById('paste');(b.value||'').split('\n').forEach(l=>{l=l.trim();if(!l)return;let p;if(l.indexOf('|')>-1){p=l.split('|').map(s=>s.trim());}else if(l.indexOf(':')>-1){const i=l.indexOf(':');p=[l.slice(0,i).trim(),l.slice(i+1).trim(),''];}else{p=[l,'',''];}const f=p[0]||'',en=p[1]||'',ar=p[2]||'';if(!f||!(en||ar))return;mAdd(f,en,ar);});b.value='';}</script>""", groups=groups, cur=cur, chips=chips, mrows=mrows, srhh=T("sr_h")[:3])
+<div style="border-top:1px solid #eee;margin:16px 0 4px;padding-top:12px"><b>{{lt('man_t')}}</b></div>
+<small>{{lt('man_sub')}}</small><br><small>{{lt('man_fmt')}}</small>
+<textarea name=box rows=10 dir=auto style="width:100%;margin-top:8px;font-size:16px;line-height:1.7" placeholder="{{lt('man_ph')}}"></textarea>
+<p style="margin:10px 0 0"><button style="width:100%;font-size:17px;padding:13px">{{lt('man_add_save')}}</button></p>
+<p><small class=st></small></p></form></div>{% endif %}""", groups=groups, cur=cur, chips=chips, mrows=mrows, srhh=T("sr_h")[:3])
         return page(body)
 
     def _depts(idx):
@@ -300,7 +357,13 @@ function mPaste(){const b=document.getElementById('paste');(b.value||'').split('
         if not name: return err(lt("name_req"))
         idx = storage.load_index(fresh=True)
         if (request.form.get("dept") or "").strip() not in _depts(idx): return err(lt("dept_req"))
-        typed = rows_from_form()
+        text = request.form.get("box") or ""
+        typed, bad = parse_box(text)
+        if bad:
+            hidden = R('{% for k,v in h %}<input type=hidden name="{{k}}" value="{{v}}">{% endfor %}',
+                       h=[("dept", (request.form.get("dept") or "").strip()), ("name", (request.form.get("name") or "").strip()), ("code", (request.form.get("code") or "").strip())])
+            extra = R('<label>{{lt("add_spec_opt")}}</label><div class=upbox><input type=file name=spec></div><label>{{lt("add_lab_opt")}}</label><div class=upbox><input type=file name=label multiple></div>')
+            return box_error(bad, text, "/library/add", hidden=hidden, extra=extra)
         p = {"id": storage.new_id(), "name": name[:120], "code": (request.form.get("code") or "").strip()[:60], "notes": "", "created": int(time.time()), "spec": None, "labels": [], "dept": (request.form.get("dept") or "").strip()[:80]}
         idx["products"].append(p); d_ = tempfile.mkdtemp(); problem = None; olds = []
         try:
@@ -351,15 +414,11 @@ function mPaste(){const b=document.getElementById('paste');(b.value||'').split('
 {% else %}<small><a href="{{furl(spec.file)}}">{{spec.fname}}</a></small>{{srh|safe}}{% endif %}
 
 <form method=post action="/p/{{p.id}}/spec/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})" style="margin-top:8px"><button class="grey">{{lt('spec_del')}}</button></form>{% endif %}
-<details style="margin-top:12px" {{ 'open' if not spec else '' }}><summary><b>{{lt('man_t')}}</b></summary>
-<p><small>{{lt('man_sub')}}</small><br><small>{{lt('man_names')}}</small><br><small>{{lt('rows_hint')}}</small>{% if spec %}<br><small>{{lt('man_repl')}}</small>{% endif %}</p>
-<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">{% for lbl,val in chips %}<button type=button class=btn-sm style="background:#eef1f5;color:#1a3a5c" onclick='mAdd({{val|tojson}},"","")'>{{lbl}}</button>{% endfor %}</div>
-<form method=post action="/p/{{p.id}}/spec/manual"><table id=mt><tr><th>{{srhh[0]}}</th><th>{{srhh[1]}}</th><th>{{srhh[2]}}</th><th></th></tr>{% for x in mrows %}<tr><td><input type=text name=field dir=auto value="{{x.field}}"></td><td><input type=text name=en dir=ltr value="{{x.en}}"></td><td><input type=text name=ar dir=rtl value="{{x.ar}}"></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest('tr').remove()">&#215;</button></td></tr>{% endfor %}</table>
-<p><button type=button class=grey onclick="mAdd()">+ {{lt('add_row')}}</button> <button>{{lt('man_save')}}</button></p></form>
-<details style="margin-top:8px"><summary><small>{{lt('man_paste')}}</small></summary><textarea id=paste rows=5 dir=auto style="margin-top:6px"></textarea><p><button type=button class=grey onclick="mPaste()">{{lt('man_paste_go')}}</button></p></details>
-</details>
-<script>function mAdd(f,en,ar){const t=document.getElementById('mt');const r=t.insertRow();r.innerHTML='<td><input type=text name=field dir=auto></td><td><input type=text name=en dir=ltr></td><td><input type=text name=ar dir=rtl></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest(\'tr\').remove()">&#215;</button></td>';if(f!==undefined&&f!==null){const i=r.querySelectorAll('input');i[0].value=f;i[1].value=en||'';i[2].value=ar||'';}return r;}
-function mPaste(){const b=document.getElementById('paste');(b.value||'').split('\n').forEach(l=>{l=l.trim();if(!l)return;let p;if(l.indexOf('|')>-1){p=l.split('|').map(s=>s.trim());}else if(l.indexOf(':')>-1){const i=l.indexOf(':');p=[l.slice(0,i).trim(),l.slice(i+1).trim(),''];}else{p=[l,'',''];}const f=p[0]||'',en=p[1]||'',ar=p[2]||'';if(!f||!(en||ar))return;mAdd(f,en,ar);});b.value='';}</script>
+<details style="margin-top:12px" open><summary><b>{{lt('man_t')}}</b></summary>
+<p><small>{{lt('man_sub')}}</small><br><small>{{lt('man_fmt')}}</small>{% if spec %}<br><small>{{lt('man_repl')}}</small>{% endif %}</p>
+<form method=post action="/p/{{p.id}}/spec/manual"><textarea name=box rows=12 dir=auto style="width:100%;font-size:16px;line-height:1.7" placeholder="{{lt('man_ph')}}">{{box}}</textarea>
+<p style="margin:10px 0 0"><button style="width:100%;font-size:17px;padding:13px">{{lt('man_save')}}</button></p></form></details>
+
 <form class=shr method=post action="/p/{{p.id}}/spec" enctype=multipart/form-data style="margin-top:12px"><label>{{lt('spec_up')}} <small>{{lt('spec_up_h')}}</small></label><div class=upbox><input type=file name=spec required></div>
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
 
@@ -371,7 +430,7 @@ function mPaste(){const b=document.getElementById('paste');(b.value||'').split('
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
 
 <div class=card><form method=post action="/p/{{p.id}}/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})"><button class="danger">{{lt('delete')}} {{p.name}}</button></form></div>""",
-            p=p, depts=_depts(idx), cur=p.get("dept", ""), spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec and spec.get("rows") else "", srhh=T("sr_h")[:3], smsg=smsg, chips=chips, mrows=mrows)
+            p=p, depts=_depts(idx), cur=p.get("dept", ""), spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec and spec.get("rows") else "", srhh=T("sr_h")[:3], smsg=smsg, chips=chips, mrows=mrows, box=box_from_rows((spec or {}).get("rows") if spec else None))
         return page(body, active=pid)
 
     @app.route("/p/<pid>/edit", methods=["POST"])
@@ -406,8 +465,10 @@ function mPaste(){const b=document.getElementById('paste');(b.value||'').split('
 
     @app.route("/p/<pid>/spec/manual", methods=["POST"])
     def spec_manual(pid):
-        """The reference typed by hand: saved on the product, and every later check compares against it."""
-        idx, p = mut(pid); rows = rows_from_form()
+        """The reference typed by hand in one box: saved on the product, and every later check compares against it."""
+        idx, p = mut(pid); text = request.form.get("box") or ""
+        rows, bad = parse_box(text)
+        if bad: return box_error(bad, text, "/p/" + pid + "/spec/manual")
         if not rows: return err(lt("man_need"), "/p/" + pid, pid)
         spec = p.get("spec") or {}
         spec.setdefault("file", None)
