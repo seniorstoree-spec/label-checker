@@ -1,10 +1,10 @@
 import os, io, json, uuid, base64, hmac, html, time, tempfile
 from flask import Flask, request, render_template_string, redirect, make_response, send_file, abort
 from itsdangerous import URLSafeTimedSerializer, BadSignature
-from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
+from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07k")
+BUILD=os.environ.get("APP_BUILD","2026-12-07l")
 @app.after_request
 def _nocache(r):
     try:
@@ -114,6 +114,8 @@ TX={
 "of":("of","من"),
 "warn_rep":("Review aid only. Not an approval and not a legal compliance verdict. A \"Best guess\" is never a confirmed match: check it by eye.","أداة مراجعة فقط. ليست اعتمادًا وليست حكمًا قانونيًا بالمطابقة. \"التخمين\" ليس مطابقة مؤكدة: افحصه بالعين."),
 "attn":("Needs attention","يحتاج انتباه"),
+"rw_h":("The reference for this product looks damaged","المواصفة المرجعية لهذا الصنف تبدو ناقصة أو مشوّهة"),
+"rw_p":("Every difference below is measured against this reference, so it will show noise until the reference is fixed. Re-paste the reference text, or re-read it from the picture, then run the check again.","كل فرق بالأسفل مقيس على هذه المواصفة، فسيظهر تشويش حتى تُصلح المواصفة. أعد لصق نص المواصفة، أو أعد قراءتها من الصورة، ثم افحص مرة أخرى."),
 "all":("All lines","كل السطور"),
 "th":(["Field","","Spec says","Label says","Status","Note / suggestion"],["الحقل","","المواصفة تقول","الملصق يقول","الحالة","ملاحظة / اقتراح"]),
 "unclear":("unclear","غير واضح"),
@@ -547,6 +549,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
+{% if rwarn %}<div class=card style="border-right:6px solid #b26a00;background:#fff4e0;margin:10px 0"><b style="color:#8a4b00">{{T("rw_h")}}</b><br><small>{{T("rw_p")}}</small><ul style="margin:6px 0 0 18px">{% for r in rwarn %}<li><small>{{r}}</small></li>{% endfor %}</ul></div>{% endif %}
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
 <h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
 @app.route("/")
@@ -735,6 +738,16 @@ def _cached_read(path,spec):
         try: storage.put(key,json.dumps(lab,ensure_ascii=False).encode("utf-8"),"application/json")
         except Exception: pass
     return lab
+def _rwtext(code,L):
+    if code=="unclosed_bracket":
+        return "قوس غير مغلق في المواصفة، فجزء منها لم يُقرأ كمكونات منفصلة" if L=="ar" else "an unclosed bracket in the reference, so part of it was not split into separate ingredients"
+    if code.startswith("cut:"):
+        t=code[4:]
+        return ("النص ينتهي في منتصف كلمة عند \u00ab…%s\u00bb"%t) if L=="ar" else ("the text stops mid-word at \u00ab\u2026%s\u00bb"%t)
+    if code.startswith("count:"):
+        _,a,b=code.split(":")
+        return ("المواصفة تسرد %s مكونًا والملصق يسرد %s"%(a,b)) if L=="ar" else ("the reference lists %s ingredients and the label lists %s"%(a,b))
+    return code
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None):
     kind,payload=label_input(label_path)
     if kind=="image":
@@ -764,6 +777,11 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             else: uf.add(x["field"])
         spec["unclear_fields"],spec["unclear_vals"]=uf,uv
     rows=compare(spec,lab)
+    try: _rw=ref_warning(spec,lab)
+    except Exception: _rw=[]
+    try: _rL=lang()
+    except Exception: _rL="ar"
+    rwarn=[_rwtext(x,_rL) for x in _rw]
     lr=""
     if srows and spec_path:
         c,w,h=_ceiling(spec_path)
@@ -777,7 +795,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"] not in ("Match","Reference")]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,rwarn=rwarn,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
 <main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
