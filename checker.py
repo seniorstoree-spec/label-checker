@@ -353,6 +353,25 @@ def _is_note_field(f):
     """His own notes row is not a label field: it is shown as a reference and never flagged."""
     k=_fkey(f)
     return k in ("\u0645\u0644\u0627\u062d\u0638\u0627\u062a","\u0645\u0644\u0627\u062d\u0638\u0647","\u0645\u0644\u0627\u062d\u0638\u0629","\u0645\u0644\u062d\u0648\u0638\u0627\u062a","notes","note")
+_PIECES_FIELD="\u0639\u062f\u062f \u0627\u0644\u0642\u0637\u0639"
+_PIECES_RE=r"(?:\u0639\u062f\u062f\s*\u0627\u0644\u0642\u0637\u0639|\u0639\u062f\u062f\s*\u0627\u0644\u0639\u0628\u0648\u0627\u062a|pieces?\s*per\s*box|pcs\s*per\s*box)"
+def _pieces_num(t):
+    """The pieces-per-box count out of a clause like the Arabic 'number of pieces inside the box 50' or 'Pieces per box: 50'."""
+    if not t: return ""
+    m=re.search(_PIECES_RE+r"[^\d]{0,20}(\d+)",t,re.I)
+    if m: return m.group(1)
+    m=re.search(r"(\d+)\s*(?:\u0642\u0637\u0639\u0647|\u0642\u0637\u0639\u0629|\u062d\u0628\u0647|\u062d\u0628\u0629|pcs|pieces?)",t,re.I)
+    return m.group(1) if m else ""
+def _pieces_clause(t):
+    """The whole pieces-per-box clause as printed, so the row can show what the label really says."""
+    if not t: return ""
+    m=re.search(_PIECES_RE+r"[^\n\u2022|]{0,40}?\d+\s*(?:\u0642\u0637\u0639\u0647|\u0642\u0637\u0639\u0629|\u062d\u0628\u0647|\u062d\u0628\u0629|pcs|pieces?)?",t,re.I)
+    return m.group(0).strip() if m else ""
+def _is_pieces_value(t):
+    """A value that is really the pieces-per-box requirement, wherever he wrote it (often under a notes row)."""
+    if not t: return False
+    if re.search(_PIECES_RE,t,re.I): return True
+    return bool(re.match(r"^\s*\(?\s*\d+\s*(?:\u0642\u0637\u0639\u0647|\u0642\u0637\u0639\u0629|\u062d\u0628\u0647|\u062d\u0628\u0629|pcs|pieces?)\b",t,re.I))
 _CANON=[("name",["الاسم","اسم","product name","name","product","الصنف"]),
  ("ingredients",["المكونات","مكونات","ingredients","ingredient"]),
  ("allergens",["مسببات الحساسية","مسببات الحساسيه","الحساسية","allergens","allergen"]),
@@ -539,6 +558,26 @@ def compare(spec,lab):
         for lang,sv in (("en",en),("ar",ar)):
             sv=strip_pfx(sv)
             if not sv: continue
+            if _ckey(f)=="pieces" or (_is_note_field(f) and _is_pieces_value(sv)):
+                f=_PIECES_FIELD
+                if any(r.get("_pieces") and r.get("lang")==lang for r in rows): continue
+                lf=_lab_field(lab,f); lv=None; conf=1.0
+                for kk in (lang,"en","ar"):
+                    t0=lf.get(kk)
+                    if t0 and t0[0]: lv=t0[0]; conf=t0[1]; break
+                if not lv:
+                    blob=" ".join([(lab.get("ingredients") or {}).get("ar") or "",(lab.get("ingredients") or {}).get("en") or ""]
+                                  +[ (v.get(l) or ("",0))[0] for v in (lab.get("fields") or {}).values() for l in ("ar","en") ])
+                    cl=_pieces_clause(blob)
+                    if cl: lv=cl; conf=1.0
+                sn=_pieces_num(sv); ln=_pieces_num(lv) if lv else ""
+                if not lv: st,note,fix="Missing","Not found on label",f"Add: {sv}"
+                elif sn and ln and sn==ln: st,note,fix="Match","",""
+                elif sn and ln: st,note,fix="Different","",f"Label should read: {sv}"
+                else: st,note,fix=cmp(sv,lv,conf,lab.get('ocr',False))
+                r=dict(field=f,lang=lang,spec=sv,label=lv or "\u2014",status=st,note=note,fix=fix,guess=False,conf=conf,pieces=True)
+                r["_pieces"]=True
+                rows.append(r); continue
             if _is_note_field(f):
                 lf0=_lab_field(lab,f); lv0=None
                 for kk in (lang,"en","ar"):
