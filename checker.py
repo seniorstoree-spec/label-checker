@@ -536,6 +536,8 @@ def compare(spec,lab):
             labl=lab["ingredients"].get(lang,[])
             spec_str="\u060c ".join(s_parts)
             lab_str="\u060c ".join((x or "").strip() for x in labl if (x or "").strip())
+            if lab_str and lnorm(spec_str)==lnorm(lab_str):
+                rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str,status="Match",note="",fix="",guess=False,conf=1.0)); continue
             if lang=="ar" and lab.get("arabic_read") is False:
                 st,note,fix=cmp(spec_str,None,None)
                 rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label="\u2014",status=st,note=note,fix=fix,guess=False,conf=None))
