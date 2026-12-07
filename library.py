@@ -241,6 +241,9 @@ def register(app, d):
     @app.route("/library")
     def library():
         idx = storage.load_index(fresh=True); depts = _depts(idx)
+        chips = [("الاسم", "Product Name"), ("مدة الصلاحية", "Shelf Life"), ("الباركود", "Barcode"), ("الوزن الصافي", "Net Weight"), ("مسببات الحساسية", "Allergens"), ("المواصفة", "Standard"), ("بلد المنشأ", "Origin"), ("مكوّن 1", "Ingredient 1")]
+        if _L() == "en": chips = [("Name", "Product Name"), ("Shelf life", "Shelf Life"), ("Barcode", "Barcode"), ("Net weight", "Net Weight"), ("Allergens", "Allergens"), ("Standard", "Standard"), ("Origin", "Origin"), ("Ingredient 1", "Ingredient 1")]
+        mrows = [{"field": "", "en": "", "ar": "", "conf": 1.0} for _ in range(3)]
         cur = (request.args.get("dept") or "").strip()
         if cur not in depts: cur = ""
         prods = sorted(idx["products"], key=lambda p: p["name"].lower())
@@ -255,9 +258,16 @@ def register(app, d):
 {% if cur %}<div class=card id=addp><h3 style="margin-top:0">{{lt('add_in')}}: {{cur}}</h3>
 <form class=shr method=post action=/library/add enctype=multipart/form-data><input type=hidden name=dept value="{{cur}}"><label>{{lt('name')}}</label><input type=text name=name required maxlength=120>
 <label>{{lt('code')}}</label><input type=text name=code maxlength=60>
+<div style="border-top:1px solid #eee;margin:14px 0 4px;padding-top:10px"><b>{{lt('man_t')}}</b></div>
+<small>{{lt('man_sub')}}</small><br><small>{{lt('man_names')}}</small><br><small>{{lt('rows_hint')}}</small>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">{% for lbl,val in chips %}<button type=button class=btn-sm style="background:#eef1f5;color:#1a3a5c" onclick='mAdd({{val|tojson}},"","")'>{{lbl}}</button>{% endfor %}</div>
+<table id=mt><tr><th>{{srhh[0]}}</th><th>{{srhh[1]}}</th><th>{{srhh[2]}}</th><th></th></tr>{% for x in mrows %}<tr><td><input type=text name=field dir=auto value="{{x.field}}"></td><td><input type=text name=en dir=ltr value="{{x.en}}"></td><td><input type=text name=ar dir=rtl value="{{x.ar}}"></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest('tr').remove()">&#215;</button></td></tr>{% endfor %}</table>
+<p><button type=button class=grey onclick="mAdd()">+ {{lt('add_row')}}</button></p>
+<details style="margin-top:8px"><summary><small>{{lt('man_paste')}}</small></summary><textarea id=paste rows=5 dir=auto style="margin-top:6px"></textarea><p><button type=button class=grey onclick="mPaste()">{{lt('man_paste_go')}}</button></p></details>
 <label>{{lt('add_spec_opt')}}</label><div class=upbox><input type=file name=spec></div>
 <label>{{lt('add_lab_opt')}}</label><div class=upbox><input type=file name=label multiple></div>
-<p><button>{{lt('add')}}</button> <small class=st></small></p></form></div>{% endif %}""", groups=groups, cur=cur)
+<p><button>{{lt('add')}}</button> <small class=st></small></p></form></div>{% endif %}<script>function mAdd(f,en,ar){const t=document.getElementById('mt');const r=t.insertRow();r.innerHTML='<td><input type=text name=field dir=auto></td><td><input type=text name=en dir=ltr></td><td><input type=text name=ar dir=rtl></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest(\'tr\').remove()">&#215;</button></td>';if(f!==undefined&&f!==null){const i=r.querySelectorAll('input');i[0].value=f;i[1].value=en||'';i[2].value=ar||'';}return r;}
+function mPaste(){const b=document.getElementById('paste');(b.value||'').split('\n').forEach(l=>{l=l.trim();if(!l)return;let p;if(l.indexOf('|')>-1){p=l.split('|').map(s=>s.trim());}else if(l.indexOf(':')>-1){const i=l.indexOf(':');p=[l.slice(0,i).trim(),l.slice(i+1).trim(),''];}else{p=[l,'',''];}const f=p[0]||'',en=p[1]||'',ar=p[2]||'';if(!f||!(en||ar))return;mAdd(f,en,ar);});b.value='';}</script>""", groups=groups, cur=cur, chips=chips, mrows=mrows, srhh=T("sr_h")[:3])
         return page(body)
 
     def _depts(idx):
@@ -290,6 +300,7 @@ def register(app, d):
         if not name: return err(lt("name_req"))
         idx = storage.load_index(fresh=True)
         if (request.form.get("dept") or "").strip() not in _depts(idx): return err(lt("dept_req"))
+        typed = rows_from_form()
         p = {"id": storage.new_id(), "name": name[:120], "code": (request.form.get("code") or "").strip()[:60], "notes": "", "created": int(time.time()), "spec": None, "labels": [], "dept": (request.form.get("dept") or "").strip()[:80]}
         idx["products"].append(p); d_ = tempfile.mkdtemp(); problem = None; olds = []
         try:
@@ -299,9 +310,13 @@ def register(app, d):
                 except Exception as e: problem = str(e)[:250]
             try: store_labels(p, p["id"], request.files.getlist("label"), d_)
             except Exception as e: problem = (problem or "") + " " + str(e)[:200]
+            if typed:
+                sp = p.get("spec") or {}
+                sp["rows"] = typed; sp["src"] = "manual"; sp["updated"] = int(time.time()); sp.pop("pending", None)
+                p["spec"] = sp
             storage.save_index(idx)
             if problem: return err(lt("spec_err_saved") + " " + problem, "/p/" + p["id"], p["id"])
-            return redirect("/p/" + p["id"])
+            return redirect("/p/" + p["id"] + ("?saved=%d" % len(typed) if typed else ""))
         finally:
             shutil.rmtree(d_, ignore_errors=True)
 
