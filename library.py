@@ -99,6 +99,8 @@ LT = {
 "man_bad_t": ("Some lines could not be read", "فيه سطور مش مفهومة"),
 "man_bad_sub": ("Nothing was saved. Fix these lines and save again.", "مفيش حاجة اتحفظت. صلّح السطور دي واحفظ تاني."),
 "man_add_save": ("Add the product and save the reference data", "أضف الصنف واحفظ الداتا المرجعية"),
+"man_loose": ("{k} lines are kept as text exactly as you wrote them.", "{k} سطر محفوظ كنص زي ما كتبته."),
+"man_raw": ("The text you pasted, exactly as written", "النص اللي لزقته زي ما هو"),
 }
 def _L():
     l = request.cookies.get("ui", "ar"); return l if l in ("ar", "en") else "ar"
@@ -142,6 +144,7 @@ def register(app, d):
     ctx = lambda: d["ctx"](); T = lambda k: d["T"](k); run_report = lambda *a: d["run_report"](*a)
     read_spec_image = lambda p: d["read_spec_image"](p); parse_spec = lambda p: d["parse_spec"](p)
     to_image = lambda p: d["to_image"](p); sr_html = lambda r: d["sr_html"](r)
+    read_spec_text = lambda x: d["read_spec_text"](x)
     PARSE_SPEC = (".xlsx", ".xlsm", ".csv", ".txt", ".docx", ".pdf")
     LABEL_OK = IMG_EXT + (".pdf", ".docx", ".xlsx", ".xlsm", ".txt", ".csv")
 
@@ -203,44 +206,76 @@ def register(app, d):
         if m: return "Ingredient " + m.group(1)
         if f in AR_FIELDS: return AR_FIELDS[f]
         return EN_FIELDS.get(f.lower(), f)
+    KNOWN = set(AR_FIELDS.values()) | set(EN_FIELDS.values()) | {"Ingredients", "Product Name"}
+    def _strip_bullet(x):
+        x = (x or "").strip()
+        x = re.sub(r"^[\-\*\u2022\u00b7\u25aa\u25cf\u25a0]+\s*", "", x)
+        x = re.sub(r"^\(?\d{1,3}\)?[\.\)\-]\s+", "", x)
+        x = re.sub(r"^[\u0660-\u0669]{1,3}[\.\)\-]\s+", "", x)
+        return x.strip()
+    def _split_line(x):
+        if "\t" in x: return [y.strip() for y in x.split("\t")]
+        if "|" in x: return [y.strip() for y in x.split("|")]
+        if ":" in x or "\uff1a" in x or "=" in x:
+            cut = min([i for i in (x.find(":"), x.find("\uff1a"), x.find("=")) if i >= 0])
+            return [x[:cut].strip(), x[cut + 1:].strip()]
+        if "," in x: return [y.strip() for y in x.split(",")]
+        return []
+    def read_box(text):
+        """What he pastes is read the way an uploaded sheet is read. If the reader is unavailable, the plain parse still saves everything."""
+        try:
+            rows = read_spec_text(text)
+            if rows: return rows
+        except Exception:
+            pass
+        return parse_box(text)[0]
     def parse_box(text):
-        """One box in, rows out. Every line is either a row or reported back; nothing is dropped quietly."""
-        rows, bad = [], []
-        for raw in (text or "").splitlines():
-            line = raw.strip()
+        """One box in, rows out, and whatever is not a field comes back as text. Nothing he types is refused."""
+        rows, loose = [], []
+        lines = (text or "").splitlines()
+        i = 0
+        while i < len(lines):
+            raw = lines[i]; i += 1
+            line = _strip_bullet(raw)
             if not line: continue
             low = line.lower()
-            if (low.startswith("field") or line.startswith("الحقل")) and ("|" in line or "\t" in line or "," in line):
-                continue  # a header row from a copied sheet
-            parts = None
-            if "\t" in line: parts = line.split("\t")
-            elif "|" in line: parts = line.split("|")
-            elif ":" in line or "\uff1a" in line or "=" in line:
-                cut = min([i for i in (line.find(":"), line.find("\uff1a"), line.find("=")) if i >= 0])
-                parts = [line[:cut], line[cut + 1:]]
-            elif "," in line: parts = line.split(",")
-            parts = [(x or "").strip() for x in (parts or [])]
-            if len(parts) < 2 or not parts[0]:
-                bad.append(raw.rstrip()); continue
-            field = _field_name(parts[0])
-            if len(parts) == 2:
-                val = parts[1]
-                if not field or not val: bad.append(raw.rstrip()); continue
-                en, ar = ("", val) if _is_ar(val) else (val, "")
-            else:
-                en, ar = parts[1], parts[2]
-                if not field or not (en or ar): bad.append(raw.rstrip()); continue
-            rows.append({"field": field[:80], "en": en[:300], "ar": ar[:300], "conf": 1.0})
-        return rows, bad
+            if (low.startswith("field") or line.startswith("\u0627\u0644\u062d\u0642\u0644")) and ("|" in line or "\t" in line or "," in line):
+                continue
+            parts = _split_line(line)
+            if len(parts) >= 2 and parts[0] and (parts[1] or (len(parts) > 2 and parts[2])):
+                field = _field_name(parts[0])
+                if len(parts) == 2:
+                    val = parts[1]
+                    en, ar = ("", val) if _is_ar(val) else (val, "")
+                else:
+                    en, ar = parts[1], parts[2]
+                rows.append({"field": field[:80], "en": en[:600], "ar": ar[:600], "conf": 1.0})
+                continue
+            if len(parts) == 2 and parts[0] and not parts[1]:
+                field = _field_name(parts[0]); block = []
+                while i < len(lines):
+                    nxt = _strip_bullet(lines[i])
+                    if not nxt: i += 1; continue
+                    np = _split_line(nxt)
+                    if len(np) >= 2 and np[0] and np[1] and _field_name(np[0]) in KNOWN: break
+                    block.append(nxt); i += 1
+                if block:
+                    val = " ".join(block)
+                    en, ar = ("", val) if _is_ar(val) else (val, "")
+                    rows.append({"field": field[:80], "en": en[:600], "ar": ar[:600], "conf": 1.0})
+                    continue
+            if re.fullmatch(r"\d{8,14}", line):
+                rows.append({"field": "Barcode", "en": line, "ar": "", "conf": 1.0}); continue
+            m = re.fullmatch(r"(\d{1,3})\s*(\u0634\u0647\u0648\u0631|\u0623\u0634\u0647\u0631|\u0634\u0647\u0631|months?|month)", line, re.I)
+            if m:
+                rows.append({"field": "Shelf Life", "en": "" if _is_ar(line) else line, "ar": line if _is_ar(line) else "", "conf": 1.0}); continue
+            m = re.fullmatch(r"(\u0635\u0646\u0639 \u0641\u064a|\u0635\u0646\u0639 \u0641\u0649|Made in)\s+[\w\u0600-\u06ff ]{2,40}", line, re.I)
+            if m:
+                rows.append({"field": "Origin", "en": "" if _is_ar(line) else line, "ar": line if _is_ar(line) else "", "conf": 1.0}); continue
+            loose.append(raw.rstrip())
+        return rows, loose
     def box_from_rows(rows):
         return "\n".join(" | ".join([r.get("field", "") or "", r.get("en", "") or "", r.get("ar", "") or ""]).rstrip() for r in (rows or []))
-    def box_error(bad, text, action, hidden="", extra=""):
-        body = R("""<div class=card><h3 style="margin-top:0">{{lt('man_bad_t')}}</h3>
-<p>{{lt('man_bad_sub')}}</p><ul>{% for b in bad %}<li><code dir=auto>{{b}}</code></li>{% endfor %}</ul>
-<form method=post action="{{action}}" enctype=multipart/form-data>{{hidden|safe}}
-<textarea name=box rows=10 dir=auto style="width:100%">{{text}}</textarea>
-{{extra|safe}}<p style="margin:10px 0 0"><button style="width:100%;font-size:17px;padding:13px">{{lt('man_save')}}</button></p></form></div>""", bad=bad[:20], text=text, action=action, hidden=hidden, extra=extra)
-        return page(body)
     def rows_from_form():
         rows = []
         for f, en, ar in zip(request.form.getlist("field"), request.form.getlist("en"), request.form.getlist("ar")):
@@ -358,12 +393,7 @@ def register(app, d):
         idx = storage.load_index(fresh=True)
         if (request.form.get("dept") or "").strip() not in _depts(idx): return err(lt("dept_req"))
         text = request.form.get("box") or ""
-        typed, bad = parse_box(text)
-        if bad:
-            hidden = R('{% for k,v in h %}<input type=hidden name="{{k}}" value="{{v}}">{% endfor %}',
-                       h=[("dept", (request.form.get("dept") or "").strip()), ("name", (request.form.get("name") or "").strip()), ("code", (request.form.get("code") or "").strip())])
-            extra = R('<label>{{lt("add_spec_opt")}}</label><div class=upbox><input type=file name=spec></div><label>{{lt("add_lab_opt")}}</label><div class=upbox><input type=file name=label multiple></div>')
-            return box_error(bad, text, "/library/add", hidden=hidden, extra=extra)
+        typed = read_box(text)
         p = {"id": storage.new_id(), "name": name[:120], "code": (request.form.get("code") or "").strip()[:60], "notes": "", "created": int(time.time()), "spec": None, "labels": [], "dept": (request.form.get("dept") or "").strip()[:80]}
         idx["products"].append(p); d_ = tempfile.mkdtemp(); problem = None; olds = []
         try:
@@ -373,13 +403,13 @@ def register(app, d):
                 except Exception as e: problem = str(e)[:250]
             try: store_labels(p, p["id"], request.files.getlist("label"), d_)
             except Exception as e: problem = (problem or "") + " " + str(e)[:200]
-            if typed:
+            if text.strip():
                 sp = p.get("spec") or {}
-                sp["rows"] = typed; sp["src"] = "manual"; sp["updated"] = int(time.time()); sp.pop("pending", None)
+                sp["rows"] = typed; sp["text"] = text.strip()[:20000]; sp["src"] = "manual"; sp["updated"] = int(time.time()); sp.pop("pending", None)
                 p["spec"] = sp
             storage.save_index(idx)
             if problem: return err(lt("spec_err_saved") + " " + problem, "/p/" + p["id"], p["id"])
-            return redirect("/p/" + p["id"] + ("?saved=%d" % len(typed) if typed else ""))
+            return redirect("/p/" + p["id"] + ("?saved=%d" % len(typed) if text.strip() else ""))
         finally:
             shutil.rmtree(d_, ignore_errors=True)
 
@@ -389,7 +419,10 @@ def register(app, d):
         mrows = (spec.get("rows") if spec and spec.get("rows") else [{"field": "", "en": "", "ar": "", "conf": 1.0} for _ in range(3)])
         smsg = ""
         _sv = (request.args.get("saved") or "").strip()
-        if _sv.isdigit(): smsg = lt("man_ok").replace("{n}", _sv)
+        if _sv.isdigit():
+            smsg = lt("man_ok").replace("{n}", _sv)
+            _lo = (request.args.get("loose") or "").strip()
+            if _lo.isdigit() and int(_lo): smsg += " " + lt("man_loose").replace("{k}", _lo)
         chips = [("الاسم", "Product Name"), ("مدة الصلاحية", "Shelf Life"), ("الباركود", "Barcode"), ("الوزن الصافي", "Net Weight"), ("مسببات الحساسية", "Allergens"), ("المواصفة", "Standard"), ("بلد المنشأ", "Origin"), ("مكوّن 1", "Ingredient 1")]
         if _L() == "en": chips = [("Name", "Product Name"), ("Shelf life", "Shelf Life"), ("Barcode", "Barcode"), ("Net weight", "Net Weight"), ("Allergens", "Allergens"), ("Standard", "Standard"), ("Origin", "Origin"), ("Ingredient 1", "Ingredient 1")]
         body = R("""<div class=card><h2 style="margin-top:0">{{p.name}}{% if p.code %} <small>({{p.code}})</small>{% endif %}</h2>
@@ -410,7 +443,7 @@ def register(app, d):
 <script>(async()=>{const st=document.getElementById('pst');try{const b=await (await fetch('{{furl(spec.file)}}')).blob();const rows=await specPre(b,st);const fd=new FormData();rows.forEach(x=>{fd.append('field',x.field);fd.append('en',x.en||'');fd.append('ar',x.ar||'');});const r=await fetch('/p/{{p.id}}/spec/rows',{method:'POST',body:fd});if(!r.ok)throw new Error('save failed');location.reload();}catch(e){st.textContent=(e.message||e)+' ';const a=document.createElement('a');a.href='';a.textContent='retry / إعادة المحاولة';st.appendChild(a);}})();</script>
 {% elif spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><a href="{{furl(spec.file)}}" target=_blank><img src="{{furl(spec.file)}}"></a></div><div style="flex:1;min-width:300px">{{srh|safe}}</div></div>
 {% elif spec.src=='stored' %}<div class=warn>{{lt('unread')}}</div><p><a href="{{furl(spec.file)}}">{{lt('open_file')}}: {{spec.fname}}</a></p>
-{% elif spec.src=='manual' %}<p><span class=dn>{{lt('man_src')}}</span> <small>{{spec.rows|length}} {{lt('rows')}}</small>{% if spec.file %} &nbsp;<small><a href="{{furl(spec.file)}}">{{lt('open_file')}}</a></small>{% endif %}</p>{{srh|safe}}
+{% elif spec.src=='manual' %}<p><span class=dn>{{lt('man_src')}}</span> <small>{{spec.rows|length}} {{lt('rows')}}</small>{% if spec.file %} &nbsp;<small><a href="{{furl(spec.file)}}">{{lt('open_file')}}</a></small>{% endif %}</p>{{srh|safe}}{% if spec.text %}<details open style="margin-top:8px"><summary><small>{{lt('man_raw')}}</small></summary><pre dir=auto style="white-space:pre-wrap;font-size:14px;margin:6px 0;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:8px">{{spec.text}}</pre></details>{% endif %}
 {% else %}<small><a href="{{furl(spec.file)}}">{{spec.fname}}</a></small>{{srh|safe}}{% endif %}
 
 <form method=post action="/p/{{p.id}}/spec/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})" style="margin-top:8px"><button class="grey">{{lt('spec_del')}}</button></form>{% endif %}
@@ -467,12 +500,11 @@ def register(app, d):
     def spec_manual(pid):
         """The reference typed by hand in one box: saved on the product, and every later check compares against it."""
         idx, p = mut(pid); text = request.form.get("box") or ""
-        rows, bad = parse_box(text)
-        if bad: return box_error(bad, text, "/p/" + pid + "/spec/manual")
-        if not rows: return err(lt("man_need"), "/p/" + pid, pid)
+        if not text.strip(): return err(lt("man_need"), "/p/" + pid, pid)
+        rows = read_box(text)
         spec = p.get("spec") or {}
         spec.setdefault("file", None)
-        spec["rows"] = rows; spec["src"] = "manual"; spec["updated"] = int(time.time()); spec.pop("pending", None)
+        spec["rows"] = rows; spec["text"] = text.strip()[:20000]; spec["src"] = "manual"; spec["updated"] = int(time.time()); spec.pop("pending", None)
         p["spec"] = spec; storage.save_index(idx)
         return redirect("/p/" + pid + "?saved=%d" % len(rows))
 
@@ -524,12 +556,15 @@ def register(app, d):
                     sdata = "data:" + mime_of(sp) + ";base64," + __import__("base64").b64encode(open(sp, "rb").read()).decode()
                 elif ext in PARSE_SPEC: spec = parse_spec(sp)
                 else: return err(lt("unread"), "/p/" + pid, pid)
-            elif p.get("spec") and p["spec"].get("rows"):
-                s = p["spec"]; spec = rows_to_spec(s["rows"])
+            mtext = ""; srt = None
+            if p.get("spec") and (p["spec"].get("rows") or p["spec"].get("text")):
+                s = p["spec"]; spec = rows_to_spec(s["rows"] or [])
                 if s["src"] == "image": srows = s["rows"]; sdata = furl(s["file"])
+                elif s["src"] == "manual":
+                    srows = s["rows"] or None; sdata = ""; mtext = s.get("text") or ""; srt = lt("man_raw")
             elif p.get("spec"): return err(lt("unread"), "/p/" + pid, pid)
             else: return err(lt("no_spec_err"), "/p/" + pid, pid)
-            extra = {"refs": [furl(l["path"]) for l in p["labels"] if l.get("kind", "image") == "image"], "pname": p["name"]}
+            extra = {"refs": [furl(l["path"]) for l in p["labels"] if l.get("kind", "image") == "image"], "pname": p["name"], "mtext": mtext, "srt": srt}
             return run_report(lab, spec, srows, sdata, extra)
         except Exception as e:
             return err(e, "/p/" + pid, pid)
