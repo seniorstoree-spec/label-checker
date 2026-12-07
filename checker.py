@@ -635,16 +635,21 @@ def compare(spec,lab):
             lf=_lab_field(lab,f)
             lv,conf=lf.get(lang,(None,0.0))
             if not lv and recl:
-                _c=[_as_text((lab.get("ingredients") or {}).get("ar")),_as_text((lab.get("ingredients") or {}).get("en"))]
-                for _v in (lab.get("fields") or {}).values():
-                    if not isinstance(_v,dict): continue
-                    for _l in ("ar","en"):
-                        _t=_v.get(_l)
-                        _c.append(_as_text(_t[0]) if isinstance(_t,(list,tuple)) and _t else _as_text(_t))
-                for _can in _c:
-                    if not _can: continue
-                    if _loose(sv) and (_loose(sv) in _loose(_can) or _loose(_can) in _loose(sv)): lv=_can; conf=1.0; break
-                    if len(re.findall(r"\d+",sv))>=2 and _num_eq(sv,_can): lv=_can; conf=1.0; break
+                _blob=_lab_blob(lab); _lb=_loose(_blob); _ls=_loose(sv)
+                if _ls and _ls in _lb: lv=sv; conf=1.0
+                if not lv:
+                    _nums=re.findall(r"\d+",sv)
+                    if len(_nums)>=2:
+                        _m=re.search(r"\D{0,8}".join(re.escape(_n) for _n in _nums),_blob)
+                        if _m: lv=_m.group(0).strip(" :|\u2022-"); conf=1.0
+                if not lv:
+                    for _v in (lab.get("fields") or {}).values():
+                        if not isinstance(_v,dict): continue
+                        for _l in ("ar","en"):
+                            _t=_v.get(_l)
+                            _can=_as_text(_t[0]) if isinstance(_t,(list,tuple)) and _t else _as_text(_t)
+                            if _can and _loose(_can) and _loose(_can) in _ls: lv=_can; conf=1.0; break
+                        if lv: break
             if not lv:
                 other="ar" if lang=="en" else "en"
                 ov,oc=lf.get(other,(None,0.0))
