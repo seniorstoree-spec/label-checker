@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07f")
+BUILD=os.environ.get("APP_BUILD","2026-12-07g")
 @app.after_request
 def _nocache(r):
     try:
@@ -194,6 +194,9 @@ _NP=[
 (r"^same ingredient, written differently on the label$",lambda m,L=None:"نفس المكوّن، مكتوب بشكل مختلف على الملصق"),
 (r"^same ingredient, spelled slightly differently on the label$",lambda m,L=None:"نفس المكوّن، مكتوب بحروف مختلفة قليلًا على الملصق"),
 (r"^same value, the label adds words$",lambda m,L=None:"نفس القيمة، والملصق فيه كلمات زائدة"),
+(r"^same value, the unit is only written on one side$",lambda m,L=None:"نفس القيمة، والوحدة مكتوبة على ناحية واحدة فقط"),
+(r"^missing from the label: (.*)$",lambda m,L=None:"غير موجود على الملصق: "+m.group(1)),
+(r"^different on the label: (.*)$",lambda m,L=None:"مختلف على الملصق: "+m.group(1)),
 (r"^same words in a different order$",lambda m,L=None:"نفس الكلمات بترتيب مختلف"),
 (r"^same ingredient, but (.*)$",lambda m,L=None:"نفس المكوّن، لكن "+_tn(m.group(1),L)),
 
@@ -367,6 +370,19 @@ def _cover_paste(rows,text):
         else:
             rows.append({"field":f or "\u0645\u0644\u0627\u062d\u0638\u0627\u062a","en":body if col=="en" else "","ar":body if col=="ar" else "","conf":0.6})
     return rows
+_ORIGIN_RX=_re.compile(r"(?:\u0628\u0644\u062f\s*\u0627\u0644\u0645\u0646\u0634\u0623|\u0628\u0644\u062f\s*\u0627\u0644\u0645\u0646\u0634\u0627|\u0635\u0646\u0639\s*\u0641\u064a|\u0645\u0646\u062a\u062c\s*\u0641\u064a|\u0627\u0646\u062a\u0627\u062c\s*\u0641\u064a|\u0625\u0646\u062a\u0627\u062c\s*\u0641\u064a|made\s+in|country\s+of\s+origin)\s*[:\-]?\s*([^\n\u060c,;]{2,40})",_re.I)
+def _fill_origin(rows,text):
+    """The origin is easy for the reader to fold into a note. When it did, his own words go in as the origin instead of leaving the field empty."""
+    for r in rows:
+        if "origin" in _fnkey(r["field"]) or "\u0645\u0646\u0634" in r["field"]: return rows
+    m=_ORIGIN_RX.search(text or "")
+    if not m: return rows
+    v=m.group(1).strip(" .-\u060c\u061b")
+    v=_re.sub(r"\s*(?:\u0645\.?\s*\u0645\.?\s*\u0645\.?|\u0645\u0645\u0645)\s*$","",v).strip()
+    if len(v)<2: return rows
+    col="en" if _latin(v) else "ar"
+    rows.append({"field":"Origin" if col=="en" else "\u0628\u0644\u062f \u0627\u0644\u0645\u0646\u0634\u0623","en":v if col=="en" else "","ar":v if col=="ar" else "","conf":0.9})
+    return rows
 def read_spec_text(text):
     """The pasted sheet goes through the same reader a spec photo goes through, so a paste is read, not pattern-matched."""
     ps=hosted.providers()
@@ -388,7 +404,7 @@ def read_spec_text(text):
     m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
     if not m: raise ValueError("no json")
     d=json.loads(m.group(0))
-    return _cover_paste(_merge_read_rows(d.get("rows",[])),text)
+    return _fill_origin(_cover_paste(_merge_read_rows(d.get("rows",[])),text),text)
 def read_spec_image(path):
     sr=request.form.get("spec_rows") if request else None
     if sr:
