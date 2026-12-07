@@ -82,6 +82,18 @@ LT = {
 "add_row": ("Add row", "إضافة سطر"),
 "rows_req": ("Enter at least one row with a field name and a value.", "أدخل سطرًا واحدًا على الأقل فيه اسم الحقل وقيمة."),
 "rows_hint": ("Fix any misread value, remove a row with \u00d7, or add a missing row. For a new ingredient name the field Ingredient then its number, e.g. Ingredient 5.", "صحّح أي قيمة مقروءة خطأ، احذف سطرًا بعلامة ×، أو أضف سطرًا ناقصًا. لإضافة مكوّن جديد سمِّ الحقل Ingredient ثم رقمه، مثل Ingredient 5."),
+"man_t": ("Enter the reference data by hand", "أدخل الداتا المرجعية بإيدك"),
+"man_sub": ("Type the field and its value. This is the data the label is compared against.", "اكتب اسم الحقل وقيمته. دي البيانات اللي الملصق بيتقارن بيها."),
+"man_names": ("Field names are the same ones in your spec sheet; they show in Arabic in the result.", "أسماء الحقول زي ما هي في ورقة المواصفات، وبتظهر بالعربي في النتيجة."),
+"man_save": ("Save as the product's reference", "احفظ كمرجع للصنف"),
+"man_repl": ("Saving replaces the reference data saved for this product.", "الحفظ يستبدل الداتا المرجعية المحفوظة للصنف."),
+"man_paste": ("Or paste the rows, one per line: Field | English | Arabic, or Field: value", "أو الصق الأسطر، سطر لكل حقل: الحقل | الإنجليزي | العربي، أو الحقل: القيمة"),
+"man_paste_go": ("Add the pasted rows", "أضف الأسطر الملصقة"),
+"man_none": ("No reference data yet. Type it below, or upload a spec file.", "لا توجد داتا مرجعية بعد. اكتبها تحت، أو ارفع ملف مواصفات."),
+"man_ok": ("Reference data saved: {n} rows. Labels are compared against it.", "تم حفظ الداتا المرجعية: {n} سطر. الملصقات بتتقارن بيها."),
+"man_src": ("Typed by hand", "مكتوبة بالإيد"),
+"man_need": ("Enter at least one row with a field name and a value.", "أدخل سطرًا واحدًا على الأقل فيه اسم الحقل وقيمة."),
+"man_open": ("Manual entry", "إدخال يدوي"),
 }
 def _L():
     l = request.cookies.get("ui", "ar"); return l if l in ("ar", "en") else "ar"
@@ -169,6 +181,13 @@ def register(app, d):
     def err(e, back="/library", active=""):
         return page(R("<div class=card><h3>{{lt('err')}}</h3><p>{{e}}</p><a class=btn href='{{back}}'>{{T('back')}}</a></div>", e=str(e)[:300], back=back), code=400, active=active)
 
+    def rows_from_form():
+        rows = []
+        for f, en, ar in zip(request.form.getlist("field"), request.form.getlist("en"), request.form.getlist("ar")):
+            f = (f or "").strip()[:80]; en = (en or "").strip()[:300]; ar = (ar or "").strip()[:300]
+            if not f or not (en or ar): continue
+            rows.append({"field": f, "en": en, "ar": ar, "conf": 1.0})
+        return rows
     def store_spec(p, pid, f, d_):
         """Parse and store a spec file of any type. Unparseable types are stored and flagged, never dropped silently."""
         path = save_upload(f, d_); ext = os.path.splitext(path)[1].lower()
@@ -289,6 +308,12 @@ def register(app, d):
     @app.route("/p/<pid>")
     def product(pid):
         idx, p = get_product(pid); spec = p.get("spec")
+        mrows = (spec.get("rows") if spec and spec.get("rows") else [{"field": "", "en": "", "ar": "", "conf": 1.0} for _ in range(3)])
+        smsg = ""
+        _sv = (request.args.get("saved") or "").strip()
+        if _sv.isdigit(): smsg = lt("man_ok").replace("{n}", _sv)
+        chips = [("الاسم", "Product Name"), ("مدة الصلاحية", "Shelf Life"), ("الباركود", "Barcode"), ("الوزن الصافي", "Net Weight"), ("مسببات الحساسية", "Allergens"), ("المواصفة", "Standard"), ("بلد المنشأ", "Origin"), ("مكوّن 1", "Ingredient 1")]
+        if _L() == "en": chips = [("Name", "Product Name"), ("Shelf life", "Shelf Life"), ("Barcode", "Barcode"), ("Net weight", "Net Weight"), ("Allergens", "Allergens"), ("Standard", "Standard"), ("Origin", "Origin"), ("Ingredient 1", "Ingredient 1")]
         body = R("""<div class=card><h2 style="margin-top:0">{{p.name}}{% if p.code %} <small>({{p.code}})</small>{% endif %}</h2>
 <details><summary>{{lt('edit')}}</summary><form method=post action="/p/{{p.id}}/edit"><label>{{lt('name')}}</label><input type=text name=name value="{{p.name}}" required maxlength=120>
 <label>{{lt('code')}}</label><input type=text name=code value="{{p.code}}" maxlength=60><label>{{lt('dept')}}</label><select name=dept class=dsel><option value="">{{lt('dept_none')}}</option>{% for d in depts %}<option value="{{d}}"{{ ' selected' if d==cur else '' }}>{{d}}</option>{% endfor %}</select><label>{{lt('notes')}}</label><textarea name=notes rows=2 maxlength=500>{{p.notes}}</textarea>
@@ -301,17 +326,25 @@ def register(app, d):
 <p><button>{{lt('chk_go')}}</button> <small class=st></small></p></form></div>
 
 <div class=card><h3 style="margin-top:0">{{lt('s1')}}</h3>
-{% if not spec %}<p>{{lt('spec_none')}}</p>{% else %}
+{% if smsg %}<div class=saved>{{smsg}}</div>{% endif %}
+{% if not spec %}<p>{{lt('man_none')}}</p>{% else %}
 {% if spec.pending %}<div class=warn><span id=pst>الصورة اتحفظت. جاري قراءة الجدول... ممكن تخرج وترجع، القراءة هتكمل لما ترجع. / Image saved. Reading the table; if you leave, it resumes when you come back.</span></div><div><a href="{{furl(spec.file)}}" target=_blank><img src="{{furl(spec.file)}}"></a></div>
 <script>(async()=>{const st=document.getElementById('pst');try{const b=await (await fetch('{{furl(spec.file)}}')).blob();const rows=await specPre(b,st);const fd=new FormData();rows.forEach(x=>{fd.append('field',x.field);fd.append('en',x.en||'');fd.append('ar',x.ar||'');});const r=await fetch('/p/{{p.id}}/spec/rows',{method:'POST',body:fd});if(!r.ok)throw new Error('save failed');location.reload();}catch(e){st.textContent=(e.message||e)+' ';const a=document.createElement('a');a.href='';a.textContent='retry / إعادة المحاولة';st.appendChild(a);}})();</script>
 {% elif spec.src=='image' %}<div class=warn>{{lt('spec_img_w')}}</div><div class=top><div><small>{{lt('saved_spec_img')}}</small><br><a href="{{furl(spec.file)}}" target=_blank><img src="{{furl(spec.file)}}"></a></div><div style="flex:1;min-width:300px">{{srh|safe}}</div></div>
 {% elif spec.src=='stored' %}<div class=warn>{{lt('unread')}}</div><p><a href="{{furl(spec.file)}}">{{lt('open_file')}}: {{spec.fname}}</a></p>
+{% elif spec.src=='manual' %}<p><span class=dn>{{lt('man_src')}}</span> <small>{{spec.rows|length}} {{lt('rows')}}</small>{% if spec.file %} &nbsp;<small><a href="{{furl(spec.file)}}">{{lt('open_file')}}</a></small>{% endif %}</p>{{srh|safe}}
 {% else %}<small><a href="{{furl(spec.file)}}">{{spec.fname}}</a></small>{{srh|safe}}{% endif %}
-<details style="margin-top:10px"><summary>{{lt('edit_rows')}}</summary><p><small>{{lt('rows_hint')}}</small></p>
-<form method=post action="/p/{{p.id}}/spec/rows"><table id=ert><tr><th>{{srhh[0]}}</th><th>{{srhh[1]}}</th><th>{{srhh[2]}}</th><th></th></tr>{% for x in spec.rows or [] %}<tr><td><input type=text name=field value="{{x.field}}"></td><td><input type=text name=en dir=ltr value="{{x.en}}"></td><td><input type=text name=ar dir=rtl value="{{x.ar}}"></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest('tr').remove()">&#215;</button></td></tr>{% endfor %}</table>
-<p><button type=button class=grey onclick="erAdd()">{{lt('add_row')}}</button> <button>{{lt('save')}}</button></p></form></details>
-<script>function erAdd(){const r=document.getElementById('ert').insertRow();r.innerHTML='<td><input type=text name=field placeholder="Ingredient 1"></td><td><input type=text name=en dir=ltr></td><td><input type=text name=ar dir=rtl></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest(\'tr\').remove()">&#215;</button></td>';}</script>
+
 <form method=post action="/p/{{p.id}}/spec/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})" style="margin-top:8px"><button class="grey">{{lt('spec_del')}}</button></form>{% endif %}
+<details style="margin-top:12px" {{ 'open' if not spec else '' }}><summary><b>{{lt('man_t')}}</b></summary>
+<p><small>{{lt('man_sub')}}</small><br><small>{{lt('man_names')}}</small><br><small>{{lt('rows_hint')}}</small>{% if spec %}<br><small>{{lt('man_repl')}}</small>{% endif %}</p>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">{% for lbl,val in chips %}<button type=button class=btn-sm style="background:#eef1f5;color:#1a3a5c" onclick='mAdd({{val|tojson}},"","")'>{{lbl}}</button>{% endfor %}</div>
+<form method=post action="/p/{{p.id}}/spec/manual"><table id=mt><tr><th>{{srhh[0]}}</th><th>{{srhh[1]}}</th><th>{{srhh[2]}}</th><th></th></tr>{% for x in mrows %}<tr><td><input type=text name=field dir=auto value="{{x.field}}"></td><td><input type=text name=en dir=ltr value="{{x.en}}"></td><td><input type=text name=ar dir=rtl value="{{x.ar}}"></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest('tr').remove()">&#215;</button></td></tr>{% endfor %}</table>
+<p><button type=button class=grey onclick="mAdd()">+ {{lt('add_row')}}</button> <button>{{lt('man_save')}}</button></p></form>
+<details style="margin-top:8px"><summary><small>{{lt('man_paste')}}</small></summary><textarea id=paste rows=5 dir=auto style="margin-top:6px"></textarea><p><button type=button class=grey onclick="mPaste()">{{lt('man_paste_go')}}</button></p></details>
+</details>
+<script>function mAdd(f,en,ar){const t=document.getElementById('mt');const r=t.insertRow();r.innerHTML='<td><input type=text name=field dir=auto></td><td><input type=text name=en dir=ltr></td><td><input type=text name=ar dir=rtl></td><td><button type=button class="danger" style="padding:2px 10px" onclick="this.closest(\'tr\').remove()">&#215;</button></td>';if(f!==undefined&&f!==null){const i=r.querySelectorAll('input');i[0].value=f;i[1].value=en||'';i[2].value=ar||'';}return r;}
+function mPaste(){const b=document.getElementById('paste');(b.value||'').split('\n').forEach(l=>{l=l.trim();if(!l)return;let p;if(l.indexOf('|')>-1){p=l.split('|').map(s=>s.trim());}else if(l.indexOf(':')>-1){const i=l.indexOf(':');p=[l.slice(0,i).trim(),l.slice(i+1).trim(),''];}else{p=[l,'',''];}const f=p[0]||'',en=p[1]||'',ar=p[2]||'';if(!f||!(en||ar))return;mAdd(f,en,ar);});b.value='';}</script>
 <form class=shr method=post action="/p/{{p.id}}/spec" enctype=multipart/form-data style="margin-top:12px"><label>{{lt('spec_up')}} <small>{{lt('spec_up_h')}}</small></label><div class=upbox><input type=file name=spec required></div>
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
 
@@ -323,7 +356,7 @@ def register(app, d):
 <p><button>{{lt('save')}}</button> <small class=st></small></p></form></div>
 
 <div class=card><form method=post action="/p/{{p.id}}/delete" onsubmit="return confirm({{lt('del_conf')|tojson}})"><button class="danger">{{lt('delete')}} {{p.name}}</button></form></div>""",
-            p=p, depts=_depts(idx), cur=p.get("dept", ""), spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec and spec.get("rows") else "", srhh=T("sr_h")[:3])
+            p=p, depts=_depts(idx), cur=p.get("dept", ""), spec=spec, furl=furl, srh=sr_html(spec["rows"]) if spec and spec.get("rows") else "", srhh=T("sr_h")[:3], smsg=smsg, chips=chips, mrows=mrows)
         return page(body, active=pid)
 
     @app.route("/p/<pid>/edit", methods=["POST"])
@@ -356,15 +389,22 @@ def register(app, d):
         idx, p = mut(pid); old = (p.get("spec") or {}).get("file"); p["spec"] = None
         storage.save_index(idx); storage.delete([old]); return redirect("/p/" + pid)
 
+    @app.route("/p/<pid>/spec/manual", methods=["POST"])
+    def spec_manual(pid):
+        """The reference typed by hand: saved on the product, and every later check compares against it."""
+        idx, p = mut(pid); rows = rows_from_form()
+        if not rows: return err(lt("man_need"), "/p/" + pid, pid)
+        spec = p.get("spec") or {}
+        spec.setdefault("file", None)
+        spec["rows"] = rows; spec["src"] = "manual"; spec["updated"] = int(time.time()); spec.pop("pending", None)
+        p["spec"] = spec; storage.save_index(idx)
+        return redirect("/p/" + pid + "?saved=%d" % len(rows))
+
     @app.route("/p/<pid>/spec/rows", methods=["POST"])
     def edit_rows(pid):
         idx, p = mut(pid); spec = p.get("spec")
         if not spec: return err(lt("spec_none"), "/p/" + pid, pid)
-        rows = []
-        for f, en, ar in zip(request.form.getlist("field"), request.form.getlist("en"), request.form.getlist("ar")):
-            f = f.strip()[:80]; en = en.strip()[:300]; ar = ar.strip()[:300]
-            if not f or not (en or ar): continue
-            rows.append({"field": f, "en": en, "ar": ar, "conf": 1.0})
+        rows = rows_from_form()
         if not rows: return err(lt("rows_req"), "/p/" + pid, pid)
         spec["rows"] = rows; spec["updated"] = int(time.time()); spec.pop("pending", None)
         if spec.get("src") == "stored": spec["src"] = "manual"
