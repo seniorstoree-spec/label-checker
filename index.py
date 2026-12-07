@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07n")
+BUILD=os.environ.get("APP_BUILD","2026-12-07o")
 @app.after_request
 def _nocache(r):
     try:
@@ -282,7 +282,7 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     ch=None; mx=0.0
     for i,p in enumerate(ps):
         url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
-        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
+        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(hosted.MAX_OUT,4000),
               "messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
         if p=="groq": body["reasoning_effort"]="none"
         try:
@@ -402,7 +402,7 @@ def read_spec_text(text):
     ch=None; mx=0.0
     for i,p in enumerate(ps):
         url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
-        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":hosted.MAX_OUT,
+        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(hosted.MAX_OUT,4000),
               "messages":[{"role":"user","content":[{"type":"text","text":SPEC_TEXT_PROMPT+"\n\nThe sheet, pasted by the user:\n\n"+text[:20000]}]}]}
         if p=="groq": body["reasoning_effort"]="none"
         try:
