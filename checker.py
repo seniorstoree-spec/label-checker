@@ -359,6 +359,36 @@ def _as_text(v):
     """Ingredients arrive as a list from the picture reader and as a string from the direct file read: both become one text."""
     if isinstance(v,(list,tuple)): return " ".join(str(x) for x in v if x)
     return v or ""
+_CANON_NAME={"name":"\u0627\u0644\u0627\u0633\u0645","net":"\u0627\u0644\u0648\u0632\u0646 \u0627\u0644\u0635\u0627\u0641\u064a","mfg":"\u062a\u0627\u0631\u064a\u062e \u0627\u0644\u0627\u0646\u062a\u0627\u062c","exp":"\u062a\u0627\u0631\u064a\u062e \u0627\u0644\u0627\u0646\u062a\u0647\u0627\u0621","shelf":"\u0645\u062f\u0629 \u0627\u0644\u0635\u0644\u0627\u062d\u064a\u0629","barcode":"\u0627\u0644\u0628\u0627\u0631\u0643\u0648\u062f","pieces":"\u0639\u062f\u062f \u0627\u0644\u0642\u0637\u0639","standard":"\u0627\u0644\u0645\u0648\u0627\u0635\u0641\u0629","origin":"\u0628\u0644\u062f \u0627\u0644\u0645\u0646\u0634\u0623","allergens":"\u0645\u0633\u0628\u0628\u0627\u062a \u0627\u0644\u062d\u0633\u0627\u0633\u064a\u0629"}
+_MONTH_W=r"(?:\u0634\u0647\u0648\u0631|\u0634\u0647\u0631|\u0623\u0634\u0647\u0631|\u0627\u0634\u0647\u0631|months?|month)"
+def _field_from_value(t):
+    """A value that is really a requirement, whatever row he typed it under: a barcode, a standard number, an origin
+    phrase, a shelf life, a net weight, a manufacturing or expiry date, a pieces-per-box count. A free note matches
+    none of these and stays a note."""
+    s=(t or "").strip()
+    if not s or len(s)>90: return ""
+    d=re.sub(r"[\s-]","",s)
+    if re.fullmatch(r"\d{8,14}",d): return "barcode"
+    if re.search(r"\u0645\s*\.?\s*\u0642\s*\.?\s*\u0645|EOS|\bstandard\b|\u0645\u0648\u0627\u0635\u0641\u0629|\u0642\u064a\u0627\u0633\u064a",s,re.I): return "standard"
+    if re.search(r"^\s*\(?\s*\d{3,4}\s*/\s*\d{3,4}",s): return "standard"
+    if re.search(r"\u0635\u0646\u0639\s*(\u0641\u064a|\u0641\u0649)|\u0645\u0646\u062a\u062c\s*(\u0641\u064a|\u0641\u0649)|made\s+in|product\s+of",s,re.I): return "origin"
+    if re.search(r"(\u062a\u0627\u0631\u064a\u062e\s*(?:\u0627\u0644)?\u0627\u0646\u062a\u0627\u062c|\u062a\u0627\u0631\u064a\u062e\s*(?:\u0627\u0644)?\u0625\u0646\u062a\u0627\u062c|\u062a\u0627\u0631\u064a\u062e\s*\u0627\u0644\u062a\u0635\u0646\u064a\u0639|manufactur|production\s*date|\bmfg\b)",s,re.I): return "mfg"
+    if re.search(r"(\u062a\u0627\u0631\u064a\u062e\s*(?:\u0627\u0644)?\u0627\u0646\u062a\u0647\u0627\u0621|\u0627\u0646\u062a\u0647\u0627\u0621\s*\u0627\u0644\u0635\u0644\u0627\u062d\u064a\u0629|expiry|expiration|best\s*before|exp\s*date)",s,re.I): return "exp"
+    if re.fullmatch(r"[\(\s]*(?:\u0645\u062f\u0629\s*\u0627\u0644\u0635\u0644\u0627\u062d\u064a\u0629[:\s]*)?\d{1,3}\s*"+_MONTH_W+r"\s*[\)]*",s,re.I): return "shelf"
+    if re.fullmatch(r"[\(\s]*(?:\u0627\u0644\u0648\u0632\u0646\s*\u0627\u0644\u0635\u0627\u0641\u064a[:\s]*)?\d+(?:[.,]\d+)?\s*(?:\u0643\u062c\u0645|\u0643\u062c|\u062c\u0645|\u062c\u0631\u0627\u0645|\u0643\u064a\u0644\u0648|\u0643\u064a\u0644\u0648\u062c\u0631\u0627\u0645|kg|g|gram|grams|\u0645\u0644|\u0644\u062a\u0631|ml|l|liter|litre)\s*[\)]*",s,re.I): return "net"
+    if _is_pieces_value(s): return "pieces"
+    return ""
+def _lab_blob(lab):
+    """All the label text as one string: its ingredient list plus every field value, so a requirement printed inside
+    a paragraph can still be found."""
+    gi=lab.get("ingredients") or {}
+    vals=[]
+    for v in (lab.get("fields") or {}).values():
+        if not isinstance(v,dict): continue
+        for l in ("ar","en"):
+            t=v.get(l)
+            vals.append(_as_text(t[0]) if isinstance(t,(list,tuple)) and t else _as_text(t))
+    return " ".join([_as_text(gi.get("ar")),_as_text(gi.get("en"))]+vals)
 def _pieces_num(t):
     """The pieces-per-box count out of a clause like the Arabic 'number of pieces inside the box 50' or 'Pieces per box: 50'."""
     if not t: return ""
@@ -570,7 +600,13 @@ def compare(spec,lab):
         for lang,sv in (("en",en),("ar",ar)):
             sv=strip_pfx(sv)
             if not sv: continue
-            if _ckey(f)=="pieces" or (_is_note_field(f) and _is_pieces_value(sv)):
+            recl=False
+            if _is_note_field(f):
+                cf=_field_from_value(sv)
+                if cf:
+                    f=_CANON_NAME.get(cf) or f; recl=True
+                    if any(_ckey(r.get("field",""))==cf and r.get("lang")==lang for r in rows): continue
+            if _ckey(f)=="pieces":
                 f=_PIECES_FIELD
                 if any(r.get("_pieces") and r.get("lang")==lang for r in rows): continue
                 lf=_lab_field(lab,f); lv=None; conf=1.0
@@ -578,15 +614,7 @@ def compare(spec,lab):
                     t0=lf.get(kk)
                     if t0 and t0[0]: lv=t0[0]; conf=t0[1]; break
                 if not lv:
-                    _gi=lab.get("ingredients") or {}
-                    _vals=[]
-                    for _v in (lab.get("fields") or {}).values():
-                        if not isinstance(_v,dict): continue
-                        for _l in ("ar","en"):
-                            _t=_v.get(_l)
-                            _vals.append(_as_text(_t[0]) if isinstance(_t,(list,tuple)) and _t else _as_text(_t))
-                    blob=" ".join([_as_text(_gi.get("ar")),_as_text(_gi.get("en"))]+_vals)
-                    cl=_pieces_clause(blob)
+                    cl=_pieces_clause(_lab_blob(lab))
                     if cl: lv=cl; conf=1.0
                 sn=_pieces_num(sv); ln=_pieces_num(lv) if lv else ""
                 if not lv: st,note,fix="Missing","Not found on label",f"Add: {sv}"
@@ -606,6 +634,7 @@ def compare(spec,lab):
                 rows.append(dict(field=f,lang=lang,spec=sv,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
             lf=_lab_field(lab,f)
             lv,conf=lf.get(lang,(None,0.0))
+            if not lv and recl and _loose(sv) and _loose(sv) in _loose(_lab_blob(lab)): lv=sv; conf=1.0
             if not lv:
                 other="ar" if lang=="en" else "en"
                 ov,oc=lf.get(other,(None,0.0))
