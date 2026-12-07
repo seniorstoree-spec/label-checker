@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07g")
+BUILD=os.environ.get("APP_BUILD","2026-12-07h")
 @app.after_request
 def _nocache(r):
     try:
@@ -16,7 +16,7 @@ def _nocache(r):
     return r
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
 ser=URLSafeTimedSerializer(SECRET or "unset")
-COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a"}
+COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Reference":"#546e7a"}
 CSS="""body{font-family:'Noto Sans','Noto Sans Arabic',Arial,sans-serif;margin:0;background:#f4f5f7;color:#222}header{background:#1a3a5c;color:#fff;padding:16px 28px}
 main{padding:22px 28px;max-width:1250px;margin:auto}.card{background:#fff;border-radius:10px;padding:18px;box-shadow:0 1px 4px #0002;margin-bottom:16px}
 label{display:block;font-weight:600;margin:12px 0 4px}input[type=file],input[type=password]{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;background:#fafafa;box-sizing:border-box}
@@ -139,8 +139,8 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح"}
-ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط"}
+ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Reference":"Reference only"}
 def st_disp(k,L=None):
     L=L or lang()
     return ST_AR.get(k,k) if L=="ar" else ST_EN.get(k,k)
@@ -197,6 +197,7 @@ _NP=[
 (r"^same value, the unit is only written on one side$",lambda m,L=None:"نفس القيمة، والوحدة مكتوبة على ناحية واحدة فقط"),
 (r"^missing from the label: (.*)$",lambda m,L=None:"غير موجود على الملصق: "+m.group(1)),
 (r"^different on the label: (.*)$",lambda m,L=None:"مختلف على الملصق: "+m.group(1)),
+(r"^his own note: shown for reference, not compared$",lambda m,L=None:"ملاحظتك أنت: معروضة للمراجعة فقط، ولا تدخل في المقارنة"),
 (r"^same words in a different order$",lambda m,L=None:"نفس الكلمات بترتيب مختلف"),
 (r"^same ingredient, but (.*)$",lambda m,L=None:"نفس المكوّن، لكن "+_tn(m.group(1),L)),
 
@@ -772,8 +773,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     us=(T("unc_spec",L0).replace("{n}",str(nu_spec)).replace("{f}",nm.get("spec") or ("the spec" if L0=="en" else "المواصفات"))) if nu_spec else ""
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
-    issues=[r for r in rows if r["status"]!="Match"]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    issues=[r for r in rows if r["status"] not in ("Match","Reference")]
+    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
 <main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
