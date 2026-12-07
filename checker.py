@@ -463,6 +463,24 @@ def parse_label_file(path):
             if not cur["ar"][0] and ar: cur["ar"]=(ar,1.0)
     if not fields and not ing["en"] and not ing["ar"]: raise EmptyExtract("label")
     return {"fields":fields,"ingredients":ing,"reader":"قراءة مباشرة من الملف / direct file read (nothing guessed)"}
+_UNIT_WORDS={"\u0634\u0647\u0648\u0631":"month","\u0634\u0647\u0631":"month","\u0627\u0634\u0647\u0631":"month","\u0623\u0634\u0647\u0631":"month","month":"month","months":"month",
+"\u064a\u0648\u0645":"day","\u0627\u064a\u0627\u0645":"day","\u0623\u064a\u0627\u0645":"day","day":"day","days":"day",
+"\u0633\u0646\u0647":"year","\u0633\u0646\u0629":"year","\u0633\u0646\u0648\u0627\u062a":"year","year":"year","years":"year",
+"\u062c\u0645":"mass","\u062c\u0631\u0627\u0645":"mass","\u062c\u0631\u0627\u0645\u0627\u062a":"mass","g":"mass","gram":"mass","grams":"mass","\u0643\u062c\u0645":"mass","\u0643\u064a\u0644\u0648":"mass","\u0643\u064a\u0644\u0648\u062c\u0631\u0627\u0645":"mass","kg":"mass","kgs":"mass",
+"\u0645\u0644":"vol","\u0645\u0644\u0644":"vol","ml":"vol","\u0644\u062a\u0631":"vol","l":"vol","liter":"vol","litre":"vol",
+"\u0633\u0645":"len","cm":"len","\u0645\u0645":"len","mm":"len",
+"\u0642\u0637\u0639\u0647":"pc","\u0642\u0637\u0639\u0629":"pc","\u0642\u0637\u0639":"pc","pcs":"pc","pc":"pc","piece":"pc","pieces":"pc","\u062d\u0628\u0647":"pc","\u062d\u0628\u0629":"pc"}
+def _unit_of(t):
+    for w in re.findall(r"[A-Za-z\u0600-\u06FF]+",t or ""):
+        u=_UNIT_WORDS.get(w.strip().lower())
+        if u: return u
+    return ""
+def _num_eq(a,b):
+    """'4' and '4 شهور' are the same value: the number carries it and the unit is written on one side only. 500 g and 500 ml are not the same."""
+    na=re.findall(r"\d+(?:[.,]\d+)?",a or ""); nb=re.findall(r"\d+(?:[.,]\d+)?",b or "")
+    if not na or na!=nb: return False
+    ua,ub=_unit_of(a),_unit_of(b)
+    return not (ua and ub and ua!=ub)
 def compare(spec,lab):
     rows=[]
     spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
@@ -477,7 +495,7 @@ def compare(spec,lab):
             if not lv:
                 other="ar" if lang=="en" else "en"
                 ov,oc=lf.get(other,(None,0.0))
-                if ov and (bool(_AR.search(sv))==bool(_AR.search(ov))): lv,conf=ov,oc
+                if ov and (bool(_AR.search(sv))==bool(_AR.search(ov)) or _num_eq(sv,ov)): lv,conf=ov,oc
             lvd=lv
             lv=strip_pfx(lv) if lv else lv      # the same prefix strip on both sides, so 'Allergens: x' meets 'x'
             st,note,fix=cmp(sv,lv,conf,lab.get('ocr',False))
@@ -487,6 +505,8 @@ def compare(spec,lab):
                 _k,_why=_value_cmp(sv,lv)
                 if _k=="same": st,note,fix="Match",(_why or "same value, the label adds words"),""
                 elif _k=="material": note=_why
+            if st=="Different" and lv and _num_eq(sv,lv):
+                st,note,fix="Match","same value, the unit is only written on one side",""
             if st=="Different":
                 a=re.findall(r"[\d.]+|[^\d.\s]+",norm(sv)); b=re.findall(r"[\d.]+|[^\d.\s]+",norm(lv))
                 if a and b and re.match(r'[\d.]+$',a[0]) and a[0]==b[0] and a[-1]!=b[-1]: note=f"Same number, different unit: spec {a[-1]}, label {b[-1]}"
@@ -498,29 +518,39 @@ def compare(spec,lab):
         if e!=a:
             for r in rows:
                 if "origin" in r["field"].lower(): r["note"]=f"English and Arabic origin lines disagree (EN: {o['en'][0]}, AR: {o['ar'][0]})"
-    for lang in ("en","ar"):
-        labl=lab["ingredients"].get(lang,[])
-        for i,ing in enumerate(spec["ingredients"]):
-            s=ing[lang]
-            if not s: continue
-            if _loose(s) in (spec.get("unclear_vals") or ()):
-                rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
+    pairs=spec["ingredients"]
+    if pairs:
+        for lang in ("en","ar"):
+            s_parts=[(p.get(lang) or "").strip() for p in pairs if (p.get(lang) or "").strip()]
+            if not s_parts: continue
+            labl=lab["ingredients"].get(lang,[])
+            spec_str="\u060c ".join(s_parts)
+            lab_str="\u060c ".join((x or "").strip() for x in labl if (x or "").strip())
             if lang=="ar" and lab.get("arabic_read") is False:
-                st,note,fix=cmp(s,None,None)
-                rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label="—",status=st,note=note,fix=fix)); continue
-            hit,wording,mat=_ing_match(s,labl)
-            if hit is None:
-                hit=next((x for x in labl if lang=='ar' and lnorm(x)==lnorm(s)),None)
-            if wording:
-                st,note,fix="Match",wording,""
-            elif mat:
-                st,note,fix="Different","same ingredient, but "+mat,""
+                st,note,fix=cmp(spec_str,None,None)
+                rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label="\u2014",status=st,note=note,fix=fix,guess=False,conf=None))
+                continue
+            miss=[];diff=[];seen=set()
+            for part in s_parts:
+                for one in split_ing(part):
+                    one=one.strip(" .\u060c")
+                    if len(one)<2: continue
+                    k=lnorm(one)
+                    if k in seen: continue
+                    seen.add(k)
+                    hit,wording,mat=_ing_match(one,labl)
+                    if hit is None: hit=next((x for x in labl if lnorm(x)==lnorm(one)),None)
+                    if wording: continue
+                    if mat: diff.append("%s (%s)"%(one,mat)); continue
+                    if hit is None: miss.append(one)
+            if not miss and not diff:
+                st,note,fix="Match","",""
             else:
-                st,note,fix=cmp(s,hit,1.0)
-            if st=="Missing":
-                ot="ar" if lang=="en" else "en"
-                if ing[ot] and any(norm(x)==norm(ing[ot]) for x in lab["ingredients"].get(ot,[])): note=f"Present in {'Arabic' if ot=='ar' else 'English'} list, missing in {'English' if lang=='en' else 'Arabic'} list"
-            rows.append(dict(field=f"Ingredient {i+1}",lang=lang,spec=s,label=hit or "—",status=st,note=note,fix=fix))
+                st="Different"; bits=[]
+                if miss: bits.append("missing from the label: "+"\u060c ".join(miss))
+                if diff: bits.append("different on the label: "+"\u061b ".join(diff))
+                note=" | ".join(bits); fix=""
+            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0))
     return rows
 
 # ---------- local free reader: EasyOCR (Arabic + English, no key, no internet at run time after first model download) ----------
