@@ -1,0 +1,641 @@
+"""Core: parse spec, read label, compare. Statuses: Match / Different / Missing / Unreadable."""
+import re, csv, io, json, base64, os, subprocess, tempfile
+AD = str.maketrans("٠١٢٣٤٥٦٧٨٩","0123456789")
+def _clean_fmt(s): return re.sub(u"[\u200b\u200e\u200f\u061c\u202a-\u202e]","",s or "")
+def norm(s): return re.sub(r"\s+"," ",(s or "").translate(AD)).strip().lower().replace("٪","%")
+_AR=re.compile(r"[\u0600-\u06FF]")
+def _loose(s):
+    """Comparison form: Arabic letter shapes and digits unified, every space and punctuation mark dropped."""
+    import unicodedata
+    s=unicodedata.normalize("NFKC",(s or "").translate(AD)).lower()
+    s=re.sub(r"[\u064B-\u0652\u0640]","",s)
+    s=s.replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ة","ه").replace("ؤ","و").replace("ئ","ي")
+    return re.sub(r"[^0-9a-z\u0600-\u06FF]","",s)
+def _fkey(s):
+    """Field-name key: same words with the Arabic article dropped, so 'الوزن الصافي' meets 'وزن صافي'."""
+    t=(s or "").lower()
+    t=re.sub(r"[^\w\u0600-\u06FF]+"," ",t)
+    words=[]
+    for w in t.split():
+        if w.startswith("ال") and len(w)>3: w=w[2:]
+        words.append(w)
+    return _loose("".join(words))
+def _is_ing(f):
+    k=_loose(f)
+    return k.startswith("ingredient") or k in ("المكونات","مكونات","المكون","مكون","قائمةالمكونات")
+def _script_value(en,ar):
+    """A two-column file has no language columns: decide from the text itself."""
+    if not ar and en and _AR.search(en): return "", en
+    return en, ar
+
+# ---------- spec ----------
+def parse_spec(path):
+    """Spec file (.xlsx or .csv) with columns: Field | English | Arabic. Rows named 'Ingredient' are the ingredient list."""
+    rows=[]
+    if path.lower().endswith(".docx"):
+        rows=[r[:3] for r in _docx_blocks(path)]
+    elif path.lower().endswith(".pdf"):
+        import pdfplumber
+        with pdfplumber.open(path) as pdf:
+            for p in pdf.pages:
+                for t in p.extract_tables():
+                    rows+=[[("" if c is None else c.replace("\n"," ")).strip() for c in r[:3]] for r in t]
+        if not rows: raise ValueError("No table found in the PDF spec. Use a table with columns Field | English | Arabic.")
+    elif path.lower().endswith((".xlsx",".xlsm")):
+        import openpyxl
+        best=[]
+        for ws in openpyxl.load_workbook(path,data_only=True).worksheets:   # the spec is not always on the first sheet
+            cand=[["" if c is None else str(c).strip() for c in r[:3]] for r in ws.iter_rows(values_only=True)]
+            cand=[r for r in cand if any(r)]
+            if len(cand)>len(best): best=cand
+        rows=best
+    else:
+        rows=[[c.strip() for c in r[:3]] for r in csv.reader(io.StringIO(open(path,encoding="utf-8-sig").read()))]
+    rows=_field_rows(rows,free=path.lower().endswith((".docx",".txt")))
+    rows=[r+[""]*(3-len(r)) for r in rows if any(r)]
+    if rows and rows[0][0].lower() in ("field","الحقل"): rows=rows[1:]
+    scal,ing=[],[]
+    for f,en,ar in rows:
+        f=(f or "").strip().rstrip(":").strip()
+        if not f: continue
+        en,ar=_script_value(en,ar)
+        if _is_ing(f): ing.append({"en":en,"ar":ar})
+        else: scal.append((f,en,ar))
+    if (not scal and not ing) or sum(len(str(c or "")) for r in rows for c in r)<4: raise EmptyExtract("spec")
+    return {"fields":scal,"ingredients":ing}
+
+# ---------- readers ----------
+def _key():
+    k=os.environ.get("GEMINI_API_KEY")
+    if not k and os.path.exists(os.path.expanduser("~/.gemini_key")): k=open(os.path.expanduser("~/.gemini_key")).read().strip()
+    return k
+PROMPT="""You read a food product label photo. Transcribe EXACTLY what is printed, separately for English and Arabic. Never guess or correct: if a character or digit is blurred, cut off or unclear, write it as ? and give low confidence (<0.5). Keep Arabic-Indic digits as printed. 
+Return JSON only: {"fields": {<field>: {"en": {"text": str|null, "conf": 0-1}, "ar": {"text": str|null, "conf": 0-1}}}, "ingredients": {"en": [str], "ar": [str]}}
+text is null if the label has no such line. Fields to find (name: what to look for): %s"""
+def read_gemini(img_path, spec, model="gemini-2.5-flash"):
+    import requests, mimetypes
+    key=_key(); assert key
+    fl="; ".join(f"{f} (spec says: {en} / {ar})" for f,en,ar in spec["fields"])
+    body={"contents":[{"parts":[{"text":PROMPT%fl},{"inline_data":{"mime_type":mimetypes.guess_type(img_path)[0] or "image/png","data":base64.b64encode(open(img_path,"rb").read()).decode()}}]}],
+          "generationConfig":{"responseMimeType":"application/json","temperature":0}}
+    r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",headers={"x-goog-api-key":key},json=body,timeout=120)
+    r.raise_for_status()
+    return parse_gemini(r.json())
+def parse_gemini(resp):
+    txt=resp["candidates"][0]["content"]["parts"][0]["text"]
+    d=json.loads(txt)
+    return {"fields":{f:{l:(v.get("text"),float(v.get("conf",0))) for l,v in langs.items()} for f,langs in d["fields"].items()},
+            "ingredients":d.get("ingredients",{"en":[],"ar":[]}),"reader":"Gemini vision model"}
+
+KW={"product":None,"net":r"net","shelf":r"shelf","tax":r"tax","origin":r"made in|product of","maker":None}
+def read_tesseract(img_path, spec):
+    """Fallback. English only. Arabic is NOT read (tested: unreliable on mixed labels)."""
+    env=dict(os.environ); 
+    out=subprocess.run(["tesseract",img_path,"-","-l","eng","--psm","11"],capture_output=True,text=True,env=env).stdout
+    lines=[l.strip() for l in out.splitlines() if len(l.strip())>3 and sum(c.isascii() for c in l)/len(l.strip())>.9 and sum(c.isalnum() for c in l)>3]
+    fields={}
+    for f,en,ar in spec["fields"]:
+        key=next((k for k in KW if k in f.lower().replace(" content","").split()[0:1] or k in f.lower()),None)
+        val=None
+        pat=KW.get(key) if key else None
+        if pat:
+            for l in lines:
+                m=re.search(pat,l,re.I)
+                if m:
+                    seg=re.split(r"\s[—–-]\s|\s{3,}",l)[0] if ":" in l else l
+                    val=re.split(r"[:]\s*",seg,1)[1] if ":" in seg and key!="origin" else seg
+                    break
+        else:  # best fuzzy line for plain values (name, manufacturer)
+            import difflib
+            best=max(lines,key=lambda l:difflib.SequenceMatcher(None,norm(l),norm(en)).ratio(),default="")
+            if difflib.SequenceMatcher(None,norm(best),norm(en)).ratio()>.6: val=re.split(r"\s[—–]\s",best)[0].strip()
+        if val and re.search(r"\d",val) and key=="tax": pass
+        conf=0.8 if val else 0.0
+        if val and re.search(r"\d\s+\d|\d\s*-\s+|\s+-\s*\d|\?",val.strip()): conf=0.3   # gap inside a number = unreadable digit
+        fields[f]={"en":(val.strip() if val else None,conf),"ar":(None,None)}
+    ing=[]
+    for l in lines:
+        if l.lower().startswith("ingredients"):
+            ing=[x.strip().rstrip(".") for x in re.split(r",\s*(?![^()]*\))",l.split(":",1)[1])]
+    return {"fields":fields,"ingredients":{"en":ing,"ar":[]},"reader":"Tesseract (English only, Arabic not read)","arabic_read":False}
+def to_image(path):
+    """Label can be a photo (png/jpg/webp/bmp/tiff) or a PDF (first page rendered)."""
+    if path.lower().endswith(".pdf"):
+        import fitz
+        out=path+".png"; fitz.open(path)[0].get_pixmap(dpi=200).save(out); return out
+    from PIL import Image
+    if path.lower().endswith((".png",".jpg",".jpeg")): return path
+    out=path+".png"; Image.open(path).convert("RGB").save(out); return out
+DOC_EXT=(".docx",".xlsx",".xlsm",".txt",".csv")
+class EmptyExtract(Exception):
+    """The file carries no readable text. Nothing can be compared, so the upload is refused instead of matched."""
+    def __init__(self,slot="file"): self.slot=slot; Exception.__init__(self,"no text in the %s file"%slot)
+LABEL_IMG_EXT=(".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")
+LABEL_ANY=LABEL_IMG_EXT+(".pdf",)+DOC_EXT
+def read_label_text(path):
+    """Extract plain text from a Word/Excel/CSV/TXT label file."""
+    p=path.lower()
+    if p.endswith(".docx"):
+        import docx, zipfile, re as _x, html as _h
+        doc=docx.Document(path); parts=[x.text for x in doc.paragraphs if x.text.strip()]
+        for t in doc.tables:
+            for r in t.rows: parts.append(" | ".join(c.text.strip() for c in r.cells))
+        # headers, footers and text boxes are not in doc.paragraphs: pull their text runs straight from the XML parts
+        def runs(xml): return _x.sub(r"\s+"," "," ".join(_h.unescape(t) for t in _x.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml))).strip()
+        with zipfile.ZipFile(path) as z:
+            names=set(z.namelist())
+            for n in sorted(names):
+                if _x.fullmatch(r"word/(header|footer|footnotes|endnotes)\d*\.xml", n):
+                    line=runs(z.read(n).decode("utf-8","ignore"))
+                    if line: parts.append(line)
+            if "word/document.xml" in names:
+                x=z.read("word/document.xml").decode("utf-8","ignore")
+                for b in _x.findall(r"<w:txbxContent>(.*?)</w:txbxContent>", x, _x.S):
+                    line=runs(b)
+                    if line: parts.append(line)
+        return "\n".join(parts)
+    if p.endswith((".xlsx",".xlsm")):
+        import openpyxl
+        wb=openpyxl.load_workbook(path,data_only=True)
+        return "\n".join(" | ".join("" if c is None else str(c) for c in row) for ws in wb.worksheets for row in ws.iter_rows(values_only=True))
+    return open(path,encoding="utf-8-sig",errors="replace").read()
+def label_input(path):
+    """Label as reader input: ('image', image_path) for photos and PDF, ('text', extracted_text) for office/text files."""
+    if path.lower().endswith(DOC_EXT):
+        t=read_label_text(path).strip()
+        if not t: raise EmptyExtract("label")
+        return "text",t[:20000]
+    return "image",to_image(path)
+def read_label(img_path, spec, prefer="auto"):
+    img_path=to_image(img_path)
+    if prefer=="easyocr": import reader2; return reader2.read_easyocr2(img_path,spec)
+    if prefer in ("auto","gemini") and _key():
+        try: return read_gemini(img_path,spec)
+        except Exception as e:
+            import reader2; r=reader2.read_easyocr2(img_path,spec); r["warning"]=f"Vision model call failed ({type(e).__name__}); used the free local reader instead."; return r
+    import reader2; return reader2.read_easyocr2(img_path,spec)
+
+# ---------- compare ----------
+def cmp(spec,lab,conf,ocr=False):
+    if conf is None: return "Unreadable","the Arabic line was not read on the label, so it was not compared","Upload the label again, or a sharper photo of this line"
+    if lab is None or lab=="": return "Missing","Not found on label",f"Add: {spec}"
+    if conf<.6 or "?" in lab: return "Unreadable","the label line could not be read, so it was not compared","Upload the label again, or a sharper photo of this line"
+    if ocr and re.search(r"\d",norm(spec)):
+        if re.sub(r"\s","",norm(spec))==re.sub(r"\s","",norm(lab)) and not re.search(r"\d\s+\d.*-|-\s+\d",lab) : return "Match","",""
+        if re.search(r"\d\s+\d",lab) and re.sub(r"\s","",norm(spec))!=re.sub(r"\s","",norm(lab)): return "Unreadable","gap or missing digit in the reading, so it was not compared","Upload the label again, or a sharper photo of this line"
+    if norm(spec)==norm(lab) or (lnorm(spec)==lnorm(lab) and re.search(r'[\u0600-\u06FF]',spec)): return "Match","",""
+    if _loose(spec) and _loose(spec)==_loose(lab): return "Match","",""
+    return "Different","",f"Label should read: {spec}"
+def _zip_ing(i):
+    e,a=split_ing(i.get("en")),split_ing(i.get("ar"))
+    n=max(len(e),len(a),1)
+    return [(e[k] if k<len(e) else "",a[k] if k<len(a) else "") for k in range(n)]
+def strip_pfx(t):
+    """Same label-prefix strip the label reader applies, used on BOTH sides so the same text compares equal."""
+    return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if t and ":" in t else t
+def split_ing(t):
+    """Split a printed ingredient list on commas, never inside brackets, so 'E330' style groups stay whole."""
+    t=re.sub(r"^[^:,]{1,20}:\s*","",t).strip() if t and ":" in t else (t or "")
+    out=[]; buf=""; depth=0
+    for ch in t:
+        if ch in "([{": depth+=1
+        elif ch in ")]}": depth=max(0,depth-1)
+        if ch in ",،;؛" and depth==0:
+            out.append(buf); buf=""
+        else:
+            buf+=ch
+    out.append(buf)
+    return [x.strip(" .-") for x in out if x.strip(" .-")]
+
+
+# ---------- what may be treated as "the same thing written differently" ----------
+# A pure spelling or spacing difference may match (فانيليا / فانليا).
+# Anything that adds or removes a qualifier, an allergen, a number or an E-number changes what the
+# ingredient IS, so it is never green and never a hard miss: it goes to "Different" for a human look.
+_QUAL=set("""نباتي نباتيه حيواني حيوانيه بدون غير خالي خاليه منزوع قليل منخفض مضاف طبيعي طبيعيه صناعي معدل مكرر
+كامل نصف دسم دسمه مملح محلاه محلى عالي مركز مجفف سائل خام مبستر
+vegetable plant animal non free without no low reduced light lite added natural artificial refined whole skim skimmed
+unsalted salted sweetened unsweetened organic hydrogenated partially fortified enriched vegan pure""".split())
+_STOP=set("""و and من في of the with مع its products منتجاته منتجاتها""".split())
+_BENIGN=set("""صنع انتاج بلد منشا المنشا made produced origin country net صافي وزن weight محتوي حجم size""".split())
+_PFX=("contains","containing","allergens","ingredients","يحتوي علي","يحتوي على","يحتوى على","يشمل","يتضمن","المكونات","مكونات","مسببات الحساسية")
+# A qualifier narrows the same ingredient instead of naming a different one: لبن = لبن بقري, زبدة = زبدة بقري.
+# The same rule works in both directions, so the spec may carry the qualifier or the label may.
+_QSPEC=set("""بقري بقريه جاموسي جاموسيه ضاني ضانيه غنمي غنميه ماعز ماعزيه ابل جملي جمل دجاج دجاجي سمك سمكي بحري
+حيواني حيوانيه نباتي نباتيه vegan plant plantbased بلدي بلديه فاخر فاخره ممتاز ممتازه اولي درجه
+كامل دسم دسمه خالي خاليه منزوع قليل منخفض نصف عالي طبيعي طبيعيه صناعي صناعيه مبستر خام نقي صافي
+مملح مالح
+pure whole skim skimmed low light natural artificial refined raw""".split())
+# qualifiers that cannot both be true of one ingredient
+_QGROUPS=[{"بقري","جاموسي","ضاني","غنمي","ماعز","ابل","جمل","دجاج","سمك","بحري"},
+          {"طبيعي","نباتي","صناعي"},
+          {"كامل","خالي","منزوع","قليل","منخفض","نصف","عالي"},
+          {"مملح","مالح"},
+          {"مبستر","خام"}]
+# a plant qualifier on a dairy or meat ingredient is a different product, not another way of writing the same one
+_SUBST=set("""صويا سوداني فول لوز جوز هند بندق كاجو فستق شوفان ارز شعير ذره حمص عدس
+بودره مجفف مجففه سائل مركز سريع
+soy soya peanut groundnut almond coconut oat rice barley corn maize chickpea cashew hazelnut pistachio
+powder powdered dried liquid concentrate instant""".split())
+_ANIMAL_BASE=set("""لبن زبده سمن جبن حليب لحم بيض دهن شحم مخيض قشطه yogurt milk butter ghee cheese meat egg cream""".split())
+_PLANT_Q=set("نباتي نباتيه vegan plant plantbased".split())
+def _strip_pfx2(t):
+    s=(t or "").strip(); low=s.lower()
+    for q in _PFX:
+        if low.startswith(q): return s[len(q):].lstrip(" :،-")
+    return s
+def _toks(s):
+    s=_clean_fmt(s)
+    s=unicodedata.normalize("NFKC",(s or "")).translate(AD)
+    s=re.sub(r"[\u064B-\u0652\u0640]","",s)
+    s=s.replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ة","ه").replace("ؤ","و").replace("ئ","ي")
+    out=[]
+    for w in re.split(r"[^\w\u0600-\u06FF]+", s.lower()):
+        if not w: continue
+        if w.startswith("ال") and len(w)>3: w=w[2:]
+        if w in _STOP: continue
+        out.append(w)
+    return out
+def _codes(s): return set(re.findall(r"e\s?(\d{3,4})",_clean_fmt(s).lower()))
+def _nums(s): return set(re.findall(r"\d+(?:\.\d+)?",(s or "").translate(AD)))
+def _qual_equiv(a,b):
+    """A generic name and its specified form are the same ingredient, in either direction, whatever the food is:
+    لبن == لبن بقري, زبدة == زبدة بقري, عصير == عصير برتقال, دقيق == دقيق القمح.
+    The rule is structural, not a list of ingredients: if one side's words are the other side's plus extra words,
+    the extra words only specify it. It is a real difference when a word names another substance or physical form
+    (لبن صويا, زبدة فول سوداني, لبن بودرة), when it carries a number or an E-number, or when the two sides
+    contradict each other (بقري/جاموسي, طبيعي/نباتي, كامل/خالي) - and two contradictions are never a subset,
+    so they fall through to the ordinary comparison and are reported as a difference."""
+    ta,tb=_toks(a),_toks(b)
+    if not ta or not tb: return False,""
+    sa,sb=set(ta),set(tb)
+    if sa==sb: return False,""
+    if not (sa<=sb or sb<=sa): return False,""
+    base,extra=(sa,sb-sa) if sa<=sb else (sb,sa-sb)
+    if not base or not extra: return False,""
+    if extra&_SUBST: return False,""
+    if any(ch.isdigit() for w in extra for ch in w): return False,""
+    for g in _QGROUPS:
+        if len(extra&g)>1: return False,""
+    if (base&_ANIMAL_BASE) and (extra&_PLANT_Q): return False,""
+    return True,"same ingredient: the word %s only specifies it"%(" ".join(sorted(extra)))
+def _value_cmp(a,b):
+    """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
+    a2,b2=_strip_pfx2(a),_strip_pfx2(b)
+    if norm(a2)==norm(b2) or (_loose(a2) and _loose(a2)==_loose(b2)): return "same",""
+    ta,tb=_toks(a2),_toks(b2)
+    if ta and ta==tb: return "same","same words in a different order"
+    if ta and tb and len(ta)==len(tb):
+        if all(x==y or difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x,y in zip(ta,tb)):
+            return "same","same ingredient, spelled slightly differently on the label"
+    # nothing in common: two different things, not a wording difference (checked before codes and numbers,
+    # so an unrelated line is never described as an E-number or number difference)
+    if not (set(ta) & set(tb)) and not any(difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x in ta for y in tb):
+        return "no",None
+    la,lb=_loose(a2),_loose(b2)
+    if la and lb.startswith(la) and len(b2)<=240:   # the label prints the same line plus more: say exactly what it adds
+        for cut in range(len(b2)-1,0,-1):
+            if _loose(b2[:cut])==la:
+                rest=b2[cut:].strip()
+                if rest: return "material","the label adds: "+rest
+                break
+    ca,cb=_codes(a),_codes(b)
+    if ca!=cb:
+        add=sorted(cb-ca); miss=sorted(ca-cb); bits=[]
+        if add: bits.append("the label has %s, the reference does not"%", ".join("E"+x for x in add))
+        if miss: bits.append("the reference has %s, the label does not"%", ".join("E"+x for x in miss))
+        note="the E-number differs: "+"; ".join(bits)
+        def _w(t,o): return [w for w in t if w not in o and w not in _BENIGN and not re.match(r"^e?\d+$",w)]
+        aw,mw=_w(tb,ta),_w(ta,tb)
+        if add and aw: note+=" (the label adds: %s)"%", ".join(aw[:4])
+        elif miss and mw: note+=" (the label is missing: %s)"%", ".join(mw[:4])
+        return "material",note
+    na,nb=_nums(a),_nums(b)
+    if na!=nb: return "material","the number differs (%s vs %s)"%(" ".join(sorted(na)) or "—"," ".join(sorted(nb)))
+    extra=[w for w in tb if w not in ta]+[w for w in ta if w not in tb]
+    extra=[w for w in extra if w not in _BENIGN]
+    if not extra: return "same","same value, the label adds words"
+    q=[w for w in extra if w in _QUAL or w in _QSPEC]
+    if q: return "material","a qualifier differs: %s"%(" ".join(q))
+    return "material","a word is added or missing: %s"%(" ".join(extra[:6]))
+
+def _ing_match(s, labl):
+    """Find this spec ingredient in the label list.
+    Returns (hit, note, material): note set when it is the same thing written differently (green);
+    material set when a qualifier/number/E-number/extra word makes it a human call (not green, not missing)."""
+    L=_loose(s)
+    if not L: return None,None,None
+    for x in labl:
+        if norm(x)==norm(s) or _loose(x)==L: return x,None,None
+    for x in labl:                       # generic name and its specified form are the same ingredient
+        if not _loose(x): continue
+        ok,note=_qual_equiv(s,x)
+        if ok: return x,note,None
+    ta=set(_toks(s)); best=None; bs=0.0
+    for x in labl:                        # the closest label line, so a difference is reported against the right one
+        if not _loose(x): continue
+        tx=set(_toks(x)); sc=len(ta&tx)/float(max(1,len(ta|tx)))
+        if sc>bs: bs=sc; best=x
+    if best is not None and bs>=0.3:
+        k,why=_value_cmp(s,best)
+        if k=="same": return best,(why or "same ingredient, written differently on the label"),None
+        if k=="material": return best,None,why
+    return None,None,None
+def _is_note_field(f):
+    """His own notes row is not a label field: it is shown as a reference and never flagged."""
+    k=_fkey(f)
+    return k in ("\u0645\u0644\u0627\u062d\u0638\u0627\u062a","\u0645\u0644\u0627\u062d\u0638\u0647","\u0645\u0644\u0627\u062d\u0638\u0629","\u0645\u0644\u062d\u0648\u0638\u0627\u062a","notes","note")
+def _lab_field(lab,f):
+    """Find this spec field in the label: exact name, then same name after normalising, then one containing the other."""
+    d=(lab or {}).get("fields") or {}
+    if f in d: return d[f]
+    k=_fkey(f)
+    for name,v in d.items():
+        if _fkey(name)==k: return v
+    for name,v in d.items():
+        nk=_fkey(name)
+        if nk and k and (nk in k or k in nk): return v
+    return {}
+def has_field(lab,f):
+    return bool(_lab_field(lab,f))
+_W="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+def _docx_blocks(path):
+    """Every text block of a Word file in reading order: headers, body, then footers.
+    Word keeps label text in a header surprisingly often and a text box is not in the body's paragraph list,
+    so reading the body alone can lose the whole label - and an empty read is not a match."""
+    import zipfile
+    from xml.etree import ElementTree as ET
+    out=[]
+    try: z=zipfile.ZipFile(path)
+    except Exception: return out
+    names=z.namelist(); order=[]
+    for pat in (r"^word/header\d*\.xml$", r"^word/document\.xml$", r"^word/footer\d*\.xml$"):
+        order+=[n for n in sorted(names) if re.match(pat,n)]
+    for n in order:
+        try: root=ET.fromstring(z.read(n))
+        except Exception: continue
+        host=root.find(_W+"body")
+        if host is None: host=root
+        for ch in list(host):
+            if ch.tag==_W+"p":
+                t="".join(x.text or "" for x in ch.iter(_W+"t")).strip()
+                if t: out.append([t])
+            elif ch.tag==_W+"tbl":
+                for tr in ch.findall(_W+"tr"):
+                    cells=[]
+                    for tc in tr.findall(_W+"tc"):
+                        cells.append(" ".join("".join(x.text or "" for x in q.iter(_W+"t")).strip() for q in tc.findall(_W+"p")).strip())
+                    if any(cells): out.append(cells)
+    seen=set(); uniq=[]
+    for b in out:
+        k=" ".join(" ".join(x.split()) for x in b).strip()
+        if k and k in seen: continue
+        seen.add(k); uniq.append(b)
+    return uniq
+def _field_rows(rows,free=False):
+    """Turn raw blocks into (field, value) rows. 'Name: value' splits on the colon. A free-form line with no field
+    name is named by what it says (Product name, Ingredient, Allergens, Standard, Origin) and otherwise by its
+    position, so the same line on both sides meets itself instead of disappearing."""
+    out=[]; n=0; section=""
+    for r in rows:
+        if not any((c or "").strip() for c in r): continue
+        if len(r)>=2 and any((c or "").strip() for c in r[1:]):
+            out.append([(c or "").strip() for c in r]); continue
+        line=(r[0] or "").strip()
+        if not line: continue
+        if not free:
+            out.append([line]+[""]*(max(len(r),1)-1)); continue
+        head=line.split(":",1)[0]
+        if ":" in line and len(head)<=45 and "(" not in head:
+            out.append([head.strip(),line.split(":",1)[1].strip()]); continue
+        if len(line)<=24 and _is_ing(line): section="Ingredient"; out.append(["Ingredient",""]); continue
+        if len(line)<=24 and re.search(r"يحتوي|يحتوى|allergen",line): section="Allergens"; out.append(["Allergens",""]); continue
+        n+=1; nm="Line %d"%n
+        if re.search(r"يحتوي|يحتوى|allergen",line): nm="Allergens"
+        elif re.search(r"م\s*\.?\s*ق\s*\.?\s*م|EOS|\bstandard\b|مواصفة|قياسي",line,re.I) or re.match(r"^\s*\d{3,4}\s*/",line): nm="Standard"
+        elif re.search(r"صنع\s*(في|فى)|منتج\s*(في|فى)|made in|product of|origin",line,re.I): nm="Origin"
+        elif section: nm=section
+        elif n==1: nm="Product name"
+        out.append([nm,line])
+    fin=[]
+    for row in out:                       # one ingredient list, however many lines carried it
+        nm=row[0]; val=row[1] if len(row)>1 else ""
+        if len(row)<=2 and _is_ing(nm):
+            for x in fin:
+                if len(x)<=2 and _is_ing(x[0]):
+                    if val: x[1]=((x[1]+" ، "+val) if x[1] else val)
+                    break
+            else: fin.append([nm,val])
+        else: fin.append(row)
+    return fin
+def _file_rows(path):
+    """Rows of a Word/Excel/CSV/TXT label file, exactly as printed."""
+    p=path.lower(); rows=[]
+    if p.endswith(".docx"):
+        rows=[list(r) for r in _docx_blocks(path)]
+    elif p.endswith((".xlsx",".xlsm")):
+        import openpyxl
+        wb=openpyxl.load_workbook(path,data_only=True)
+        for ws in wb.worksheets:
+            for r in ws.iter_rows(values_only=True):
+                rows.append(["" if c is None else str(c).strip() for c in r])
+    else:
+        txt=open(path,encoding="utf-8-sig",errors="replace").read()
+        for r in csv.reader(io.StringIO(txt)): rows.append([c.strip() for c in r])
+    return [r for r in rows if any(c for c in r)]
+def parse_label_file(path):
+    """Read a label given as a table/text file. The same text the spec was read from compares equal: nothing is guessed."""
+    rows=_field_rows(_file_rows(path),free=path.lower().endswith((".docx",".txt")))
+    if not rows: raise EmptyExtract("label")
+    h=rows[0]
+    if _loose(h[0]) in ("field","الحقل") or (len(h)>=3 and _loose(h[1]) in ("english","en","الانجليزي","العربي","arabic","ar")):
+        rows=rows[1:]
+    fields={}; ing={"en":[],"ar":[]}
+    for r in rows:
+        if len(r)>=3: f,en,ar=r[0],r[1],r[2]
+        elif len(r)==2: f,en,ar=r[0],r[1],""
+        else:
+            line=r[0]
+            if ":" in line: f,val=line.split(":",1); f=f.strip(); en,ar=val.strip(),""
+            else: continue
+        f=(f or "").strip().rstrip(":").strip(); en=(en or "").strip(); ar=(ar or "").strip()
+        if not f or not (en or ar): continue
+        en,ar=_script_value(en,ar)
+        if _is_ing(f):
+            if en: ing["en"]+=split_ing(en)
+            if ar: ing["ar"]+=split_ing(ar)
+            continue
+        cur=fields.get(f)
+        if cur is None: fields[f]={"en":(en,1.0),"ar":(ar,1.0)}
+        else:
+            if not cur["en"][0] and en: cur["en"]=(en,1.0)
+            if not cur["ar"][0] and ar: cur["ar"]=(ar,1.0)
+    if not fields and not ing["en"] and not ing["ar"]: raise EmptyExtract("label")
+    return {"fields":fields,"ingredients":ing,"reader":"قراءة مباشرة من الملف / direct file read (nothing guessed)"}
+_UNIT_WORDS={"\u0634\u0647\u0648\u0631":"month","\u0634\u0647\u0631":"month","\u0627\u0634\u0647\u0631":"month","\u0623\u0634\u0647\u0631":"month","month":"month","months":"month",
+"\u064a\u0648\u0645":"day","\u0627\u064a\u0627\u0645":"day","\u0623\u064a\u0627\u0645":"day","day":"day","days":"day",
+"\u0633\u0646\u0647":"year","\u0633\u0646\u0629":"year","\u0633\u0646\u0648\u0627\u062a":"year","year":"year","years":"year",
+"\u062c\u0645":"mass","\u062c\u0631\u0627\u0645":"mass","\u062c\u0631\u0627\u0645\u0627\u062a":"mass","g":"mass","gram":"mass","grams":"mass","\u0643\u062c\u0645":"mass","\u0643\u064a\u0644\u0648":"mass","\u0643\u064a\u0644\u0648\u062c\u0631\u0627\u0645":"mass","kg":"mass","kgs":"mass",
+"\u0645\u0644":"vol","\u0645\u0644\u0644":"vol","ml":"vol","\u0644\u062a\u0631":"vol","l":"vol","liter":"vol","litre":"vol",
+"\u0633\u0645":"len","cm":"len","\u0645\u0645":"len","mm":"len",
+"\u0642\u0637\u0639\u0647":"pc","\u0642\u0637\u0639\u0629":"pc","\u0642\u0637\u0639":"pc","pcs":"pc","pc":"pc","piece":"pc","pieces":"pc","\u062d\u0628\u0647":"pc","\u062d\u0628\u0629":"pc"}
+def _unit_of(t):
+    for w in re.findall(r"[A-Za-z\u0600-\u06FF]+",t or ""):
+        u=_UNIT_WORDS.get(w.strip().lower())
+        if u: return u
+    return ""
+def _num_eq(a,b):
+    """'4' and '4 شهور' are the same value: the number carries it and the unit is written on one side only. 500 g and 500 ml are not the same."""
+    na=re.findall(r"\d+(?:[.,]\d+)?",a or ""); nb=re.findall(r"\d+(?:[.,]\d+)?",b or "")
+    if not na or na!=nb: return False
+    ua,ub=_unit_of(a),_unit_of(b)
+    return not (ua and ub and ua!=ub)
+def _name_of(s):
+    """The ingredient name without its bracketed sub-list: '\u0645\u0631\u0628\u0649 \u0645\u0634\u0645\u0634 (\u0645\u0634\u0645\u0634\u060c \u0633\u0643\u0631)' -> '\u0645\u0631\u0628\u0649 \u0645\u0634\u0645\u0634'."""
+    t=(s or "").strip()
+    m=re.match(r"^([^\(\[]+?)\s*[\(\[]",t)
+    return (m.group(1).strip(" \u060c,.-") if m else "")
+def compare(spec,lab):
+    rows=[]
+    spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
+    for f,en,ar in spec["fields"]:
+        for lang,sv in (("en",en),("ar",ar)):
+            sv=strip_pfx(sv)
+            if not sv: continue
+            if _is_note_field(f):
+                lf0=_lab_field(lab,f); lv0=None
+                for kk in (lang,"en","ar"):
+                    t0=lf0.get(kk)
+                    if t0 and t0[0]: lv0=t0[0]; break
+                rows.append(dict(field=f,lang=lang,spec=sv,label=lv0 or "\u2014",status="Reference",note="his own note: shown for reference, not compared",fix="",guess=False,conf=None,refonly=True)); continue
+            if f in (spec.get("unclear_fields") or ()):
+                rows.append(dict(field=f,lang=lang,spec=sv,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
+            lf=_lab_field(lab,f)
+            lv,conf=lf.get(lang,(None,0.0))
+            if not lv:
+                other="ar" if lang=="en" else "en"
+                ov,oc=lf.get(other,(None,0.0))
+                if ov and (bool(_AR.search(sv))==bool(_AR.search(ov)) or _num_eq(sv,ov)): lv,conf=ov,oc
+            lvd=lv
+            lv=strip_pfx(lv) if lv else lv      # the same prefix strip on both sides, so 'Allergens: x' meets 'x'
+            st,note,fix=cmp(sv,lv,conf,lab.get('ocr',False))
+            guess=False
+            if st=="Unreadable": lv=""   # a line that was not read is never shown as a reading
+            if st=="Different" and lv:
+                _k,_why=_value_cmp(sv,lv)
+                if _k=="same": st,note,fix="Match",(_why or "same value, the label adds words"),""
+                elif _k=="material": note=_why
+            if st=="Different" and lv and _num_eq(sv,lv):
+                st,note,fix="Match","same value, the unit is only written on one side",""
+            if st=="Different":
+                a=re.findall(r"[\d.]+|[^\d.\s]+",norm(sv)); b=re.findall(r"[\d.]+|[^\d.\s]+",norm(lv))
+                if a and b and re.match(r'[\d.]+$',a[0]) and a[0]==b[0] and a[-1]!=b[-1]: note=f"Same number, different unit: spec {a[-1]}, label {b[-1]}"
+            rows.append(dict(field=f,lang=lang,spec=sv,label=lvd or "—",status=st,note=note,fix=fix,guess=guess,conf=conf))
+    # origin cross-language
+    o=_lab_field(lab,next((f for f,_,_ in spec["fields"] if "origin" in f.lower() or "منشأ" in f),""))
+    if o.get("en") and o.get("ar") and o["ar"][1] is not None and o["ar"][1]>=.6 and o["en"][1]>=.6 and o["en"][0] and o["ar"][0]:
+        e="egypt" in o["en"][0].lower(); a="مصر" in o["ar"][0]
+        if e!=a:
+            for r in rows:
+                if "origin" in r["field"].lower(): r["note"]=f"English and Arabic origin lines disagree (EN: {o['en'][0]}, AR: {o['ar'][0]})"
+    pairs=spec["ingredients"]
+    if pairs:
+        for lang in ("en","ar"):
+            s_parts=[(p.get(lang) or "").strip() for p in pairs if (p.get(lang) or "").strip()]
+            if not s_parts: continue
+            labl=lab["ingredients"].get(lang,[])
+            spec_str="\u060c ".join(s_parts)
+            lab_str="\u060c ".join((x or "").strip() for x in labl if (x or "").strip())
+            if lab_str and lnorm(spec_str)==lnorm(lab_str):
+                rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str,status="Match",note="",fix="",guess=False,conf=1.0)); continue
+            if lang=="ar" and lab.get("arabic_read") is False:
+                st,note,fix=cmp(spec_str,None,None)
+                rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label="\u2014",status=st,note=note,fix=fix,guess=False,conf=None))
+                continue
+            miss=[];diff=[];seen=set()
+            for part in s_parts:
+                for one in split_ing(part):
+                    one=one.strip(" .\u060c")
+                    if len(one)<2: continue
+                    k=lnorm(one)
+                    if k in seen: continue
+                    seen.add(k)
+                    hit,wording,mat=_ing_match(one,labl)
+                    if hit is None: hit=next((x for x in labl if lnorm(x)==lnorm(one)),None)
+                    if wording: continue
+                    if mat: diff.append("%s (%s)"%(one,mat)); continue
+                    if hit is None:
+                        nm=_name_of(one)
+                        nm=nm or one
+                        other=next((x for x in labl if lnorm(_name_of(x))==lnorm(nm)),None)
+                        if other is not None or (lnorm(nm) and lnorm(nm) in lnorm(" ".join(labl))):
+                            diff.append("%s (different sub-list)"%nm); continue
+                        miss.append(one)
+            if not miss and not diff:
+                st,note,fix="Match","",""
+            else:
+                st="Different"; bits=[]
+                if miss: bits.append("missing from the label: "+"\u060c ".join(miss))
+                if diff: bits.append("different on the label: "+"\u061b ".join(diff))
+                note=" | ".join(bits); fix=""
+            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0))
+    return rows
+
+# ---------- local free reader: EasyOCR (Arabic + English, no key, no internet at run time after first model download) ----------
+import difflib, unicodedata
+def lnorm(s):
+    s=unicodedata.normalize("NFKD",(s or "").translate(AD))
+    s="".join(c for c in s if not unicodedata.combining(c))
+    s=re.sub(r"[ـ\s\.\,،:;()\[\]%٪\-]","",s).lower()
+    s=s.replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ة","ه")
+    return re.sub(r"(.)\1+",r"\1",s)
+_EO=None
+def _eo():
+    global _EO
+    import easyocr
+    if _EO is None: _EO=easyocr.Reader(["ar","en"],gpu=False,verbose=False)
+    return _EO
+def _segs_v1(img_path):
+    res=_eo().readtext(img_path)
+    items=sorted([(sum(p[1] for p in b)/4,sum(p[0] for p in b)/4,t,c) for b,t,c in res])
+    rows=[]
+    for y,x,t,c in items:
+        if rows and abs(rows[-1][0]-y)<18: rows[-1][1].append((x,t,c))
+        else: rows.append([y,[(x,t,c)]])
+    AR=re.compile(r"[\u0600-\u06FF]")
+    segs=[]   # (lang, text, conf)
+    for y,its in rows:
+        en=[i for i in sorted(its) if not AR.search(i[1]) or re.search(r"[A-Za-z]{3}",i[1])]
+        ar=[i for i in sorted(its,reverse=True) if AR.search(i[1]) and not re.search(r"[A-Za-z]{3}",i[1])]
+        if en: segs.append(("en"," ".join(i[1] for i in en),min(i[2] for i in en)))
+        if ar: segs.append(("ar"," ".join(i[1] for i in ar),min(i[2] for i in ar)))
+    return segs
+def _build(segs,spec,reader):
+    AR=re.compile(r"[\u0600-\u06FF]")
+    def strip(t): return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if ":" in t else t
+    fields={}
+    for f,en,ar in spec["fields"]:
+        fields[f]={}
+        for lang,sv in (("en",en),("ar",ar)):
+            cands=[(difflib.SequenceMatcher(None,lnorm(strip(t)),lnorm(sv)).ratio(),strip(t),c) for l,t,c in segs if l==lang]
+            best=max(cands,default=(0,None,0))
+            fields[f][lang]=(best[1],best[2]) if best[0]>=.5 else (None,1.0)
+            if best[0]>=.5 and best[0]<.999 and lnorm(best[1])==lnorm(sv): fields[f][lang]=(sv,best[2])
+    ing={"en":[],"ar":[]}
+    for l,t,c in segs:
+        if l=="en" and t.lower().startswith("ingredients"): ing["en"]=[x.strip() for x in re.split(r",\s*(?![^()]*\))",t.split(":",1)[-1].strip())]
+        if l=="ar" and "المكونات" in t: ing["ar"]=[x.strip() for x in re.split(r"[،,.]\s*(?![^()]*\))",strip(t)) if x.strip()]
+    def present(sv,line):
+        a=lnorm(sv); b=lnorm(line)
+        if a in b: return True
+        L=len(a); return any(difflib.SequenceMatcher(None,a,b[i:i+L+2]).ratio()>=.85 for i in range(0,max(1,len(b)-L+3)))
+    for lang in ("en","ar"):
+        line=next((t for l,t,c in segs if l==lang and (t.lower().startswith("ingredients") or "المكونات" in t)),"")
+        if line: ing[lang]=[i[lang] for i in spec["ingredients"] if i[lang] and present(i[lang],strip(line))]
+    return {"fields":fields,"ingredients":ing,"ocr":True,"reader":reader,"segs":segs}
+
+def read_easyocr(img_path, spec):
+    return _build(_segs_v1(img_path),spec,"EasyOCR local (single pass)")
+
+
+
