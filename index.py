@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07e")
+BUILD=os.environ.get("APP_BUILD","2026-12-07f")
 @app.after_request
 def _nocache(r):
     try:
@@ -154,7 +154,7 @@ def T(k,L=None):
 _FN_AR={"productname":"الاسم","product":"الاسم","ingredients":"المكونات","ingredient":"المكونات",
 "allergens":"مسببات الحساسية","allergen":"مسببات الحساسية","standard":"المواصفة","standardno":"المواصفة","specification":"المواصفة",
 "origin":"بلد المنشأ","countryoforigin":"بلد المنشأ","madein":"بلد المنشأ",
-"shelflife":"مدة الصلاحية","barcode":"الباركود","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
+"shelflife":"مدة الصلاحية","piecesperbox":"عدد القطع","pieces":"عدد القطع","barcode":"الباركود","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
 "productiondate":"تاريخ الإنتاج","expirydate":"تاريخ الانتهاء","expiry":"تاريخ الانتهاء","expirationdate":"تاريخ الانتهاء"}
 def _fnkey(f): return _re.sub(r"[^0-9a-z\u0600-\u06FF]+","",(f or "").lower())
 def tfield(f,L):
@@ -303,6 +303,9 @@ def _norm_cell(s):
     for a,b in (("\u0623","\u0627"),("\u0625","\u0627"),("\u0622","\u0627"),("\u0649","\u064a"),("\u0629","\u0647")):
         t=t.replace(a,b)
     return "".join(ch for ch in t if ch.isalnum() and not ("\u064b"<=ch<="\u0652"))
+def _strip_lead_marks(v):
+    """A bullet or dash in front of a value is the sheet's layout, not part of the value."""
+    return (v or "").strip().lstrip("\u2022\u00b7*-\u2013\u2014").strip()
 def _strip_self_label(f,v):
     """A value that starts by repeating its own field name keeps only the value."""
     m=_re.match(r"^\s*([^:\uff1a]{2,40})[:\uff1a]\s*(.+)$",v or "",_re.S)
@@ -321,7 +324,7 @@ def _merge_read_rows(raw):
         except Exception: c=0.0
         if not f or f.lower() in ("field","\u0627\u0644\u062d\u0642\u0644") or not (en or ar): continue
         if en.lower() in _hdr and ar.lower() in _hdr: continue
-        en=_strip_self_label(f,en); ar=_strip_self_label(f,ar)
+        en=_strip_lead_marks(_strip_self_label(f,en)); ar=_strip_lead_marks(_strip_self_label(f,ar))
         if not (en or ar): continue
         k=_fkey(f)
         if k in pos:
