@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07d")
+BUILD=os.environ.get("APP_BUILD","2026-12-07e")
 @app.after_request
 def _nocache(r):
     try:
@@ -286,8 +286,84 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     try: total=int(d.get("total_rows") or 0)
     except Exception: total=0
     return _clean_rows(d.get("rows",[])), bool(d.get("more")), total
-SPEC_TEXT_PROMPT="""You read a food product specification sheet that the user pasted as free text, for a quality-control review. Turn it into structured rows with the columns Field | English | Arabic. Use the field names a spec sheet uses: Product Name, Ingredients, Allergens, Net Weight, Shelf Life, Barcode, Origin, Standard, Production Date, Expiry Date. Split an ingredient list into Ingredient 1, Ingredient 2, ... in the order printed, one row each. Copy every value exactly as written: never translate, correct, complete or summarise. Put a value in the column of the language it is written in and leave the other empty. A line that is a note rather than a field value keeps its whole wording under the field name "ملاحظات".
+SPEC_TEXT_PROMPT="""You read a food product specification sheet that a quality-control engineer pasted as free text, and you turn the whole paste into structured rows with the columns Field | English | Arabic.
+
+Rules:
+- Every line of the paste must end up inside some row value. Drop nothing, shorten nothing.
+- Copy each value verbatim, exactly as written, in full. Never translate, correct, complete or summarise, and never return only part of a value.
+- An ingredient paragraph stays whole: return the entire paragraph from its first word to its last as the value of Ingredients (or split it into Ingredient 1, Ingredient 2, ... one row each, each copied verbatim in the printed order, the last one ending where the paragraph ends).
+- Field names a spec sheet uses: Product Name, Ingredients, Allergens, Net Weight, Pieces per box, Shelf Life, Barcode, Origin, Standard, Production Date, Expiry Date.
+- Put a value in the column of the language it is written in; leave the other empty.
+- A line that is not a field value (a note, a count, a code) keeps its whole wording under the field name "ملاحظات".
+
 Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}]}"""
+def _norm_cell(s):
+    """Letters and digits only, so a line of the paste can be checked against the values read from it."""
+    t=(s or "").replace("\u0640","")
+    for a,b in (("\u0623","\u0627"),("\u0625","\u0627"),("\u0622","\u0627"),("\u0649","\u064a"),("\u0629","\u0647")):
+        t=t.replace(a,b)
+    return "".join(ch for ch in t if ch.isalnum() and not ("\u064b"<=ch<="\u0652"))
+def _strip_self_label(f,v):
+    """A value that starts by repeating its own field name keeps only the value."""
+    m=_re.match(r"^\s*([^:\uff1a]{2,40})[:\uff1a]\s*(.+)$",v or "",_re.S)
+    if m and _fkey(m.group(1))==_fkey(f): return m.group(2).strip()
+    return v
+def _latin(s):
+    return sum(1 for ch in s if "a"<=ch.lower()<="z")>sum(1 for ch in s if "\u0600"<=ch<="\u06ff")
+def _merge_read_rows(raw):
+    """The same field name twice in one read is one value cut in two, not a duplicate: keep both halves instead of dropping one."""
+    out=[];pos={}
+    _hdr={"en","english","eng","ar","arabic","\u0639","\u0639\u0631\u0628\u064a","\u0627\u0644\u0639\u0631\u0628\u064a","\u0627\u0644\u0627\u0646\u062c\u0644\u064a\u0632\u064a","\u0627\u0644\u0625\u0646\u062c\u0644\u064a\u0632\u064a","\u0627\u0644\u0642\u064a\u0645\u0629","value"}
+    for x in raw:
+        if not isinstance(x,dict): continue
+        f=str(x.get("field") or "").strip();en=str(x.get("en") or "").strip();ar=str(x.get("ar") or "").strip()
+        try: c=float(x.get("conf",0) or 0)
+        except Exception: c=0.0
+        if not f or f.lower() in ("field","\u0627\u0644\u062d\u0642\u0644") or not (en or ar): continue
+        if en.lower() in _hdr and ar.lower() in _hdr: continue
+        en=_strip_self_label(f,en); ar=_strip_self_label(f,ar)
+        if not (en or ar): continue
+        k=_fkey(f)
+        if k in pos:
+            r=out[pos[k]]
+            for col,v in (("en",en),("ar",ar)):
+                if v and v not in r[col]: r[col]=(r[col]+" "+v).strip()
+            r["conf"]=max(r["conf"],c)
+            continue
+        pos[k]=len(out);out.append({"field":f,"en":en,"ar":ar,"conf":c})
+    return out
+def _cover_paste(rows,text):
+    """Nothing he pasted may go missing: a value the reader cut short is completed from the line it came from, and a line it did not place is kept as its own row."""
+    lines=[]
+    for raw in (text or "").splitlines():
+        for part in raw.replace("\u2022","\n\u2022").splitlines():
+            L=part.strip().strip("\u2022").strip()
+            if L: lines.append(L)
+    if not lines: return rows
+    for L in lines:
+        m=_re.match(r"^([^:\uff1a]{2,40})[:\uff1a]\s*(.+)$",L)
+        f=(m.group(1).strip() if m else "")
+        body=(m.group(2).strip() if m else L)
+        n=_norm_cell(body)
+        if len(n)<3: continue
+        if any(n in _norm_cell(r["en"]+" "+r["ar"]) for r in rows): continue
+        frag=[r for r in rows if _norm_cell(r["en"]+" "+r["ar"]) and _norm_cell(r["en"]+" "+r["ar"]) in n]
+        if frag and sum(len(_norm_cell(r["en"]+" "+r["ar"])) for r in frag)>=0.75*len(n): continue
+        col="en" if _latin(body) else "ar"
+        if len(frag)==1 and len(_norm_cell(frag[0]["en"]+" "+frag[0]["ar"]))>=6:
+            frag[0][col]=body; continue
+        hit=None
+        if f:
+            for r in rows:
+                if _fkey(r["field"])==_fkey(f): hit=r; break
+        if hit is None:
+            for r in rows:
+                if _fkey(r["field"])==_fkey("\u0645\u0644\u0627\u062d\u0638\u0627\u062a"): hit=r; break
+        if hit is not None:
+            hit[col]=(hit[col]+" \u2022 "+body).strip() if hit[col] else body
+        else:
+            rows.append({"field":f or "\u0645\u0644\u0627\u062d\u0638\u0627\u062a","en":body if col=="en" else "","ar":body if col=="ar" else "","conf":0.6})
+    return rows
 def read_spec_text(text):
     """The pasted sheet goes through the same reader a spec photo goes through, so a paste is read, not pattern-matched."""
     ps=hosted.providers()
@@ -309,7 +385,7 @@ def read_spec_text(text):
     m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
     if not m: raise ValueError("no json")
     d=json.loads(m.group(0))
-    return _clean_rows(d.get("rows",[]))
+    return _cover_paste(_merge_read_rows(d.get("rows",[])),text)
 def read_spec_image(path):
     sr=request.form.get("spec_rows") if request else None
     if sr:
