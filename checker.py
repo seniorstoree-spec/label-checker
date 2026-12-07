@@ -634,7 +634,17 @@ def compare(spec,lab):
                 rows.append(dict(field=f,lang=lang,spec=sv,label="",status="Unreadable",note="the spec line could not be read clearly, so it was not compared",fix="Upload the spec again, or the original Excel/CSV/PDF",guess=False,conf=None,specside=True)); continue
             lf=_lab_field(lab,f)
             lv,conf=lf.get(lang,(None,0.0))
-            if not lv and recl and _loose(sv) and _loose(sv) in _loose(_lab_blob(lab)): lv=sv; conf=1.0
+            if not lv and recl:
+                _c=[_as_text((lab.get("ingredients") or {}).get("ar")),_as_text((lab.get("ingredients") or {}).get("en"))]
+                for _v in (lab.get("fields") or {}).values():
+                    if not isinstance(_v,dict): continue
+                    for _l in ("ar","en"):
+                        _t=_v.get(_l)
+                        _c.append(_as_text(_t[0]) if isinstance(_t,(list,tuple)) and _t else _as_text(_t))
+                for _can in _c:
+                    if not _can: continue
+                    if _loose(sv) and (_loose(sv) in _loose(_can) or _loose(_can) in _loose(sv)): lv=_can; conf=1.0; break
+                    if len(re.findall(r"\d+",sv))>=2 and _num_eq(sv,_can): lv=_can; conf=1.0; break
             if not lv:
                 other="ar" if lang=="en" else "en"
                 ov,oc=lf.get(other,(None,0.0))
