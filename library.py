@@ -249,7 +249,7 @@ def register(app, d):
                     en, ar = ("", val) if _is_ar(val) else (val, "")
                 else:
                     en, ar = parts[1], parts[2]
-                rows.append({"field": field[:80], "en": en[:600], "ar": ar[:600], "conf": 1.0})
+                rows.append({"field": field[:80], "en": en[:20000], "ar": ar[:20000], "conf": 1.0})
                 continue
             if len(parts) == 2 and parts[0] and not parts[1]:
                 field = _field_name(parts[0]); block = []
@@ -262,7 +262,7 @@ def register(app, d):
                 if block:
                     val = " ".join(block)
                     en, ar = ("", val) if _is_ar(val) else (val, "")
-                    rows.append({"field": field[:80], "en": en[:600], "ar": ar[:600], "conf": 1.0})
+                    rows.append({"field": field[:80], "en": en[:20000], "ar": ar[:20000], "conf": 1.0})
                     continue
             if re.fullmatch(r"\d{8,14}", line):
                 rows.append({"field": "Barcode", "en": line, "ar": "", "conf": 1.0}); continue
@@ -279,7 +279,7 @@ def register(app, d):
     def rows_from_form():
         rows = []
         for f, en, ar in zip(request.form.getlist("field"), request.form.getlist("en"), request.form.getlist("ar")):
-            f = (f or "").strip()[:80]; en = (en or "").strip()[:300]; ar = (ar or "").strip()[:300]
+            f = (f or "").strip()[:80]; en = (en or "").strip()[:20000]; ar = (ar or "").strip()[:20000]
             if not f or not (en or ar): continue
             rows.append({"field": f, "en": en, "ar": ar, "conf": 1.0})
         return rows
@@ -575,6 +575,7 @@ def register(app, d):
             shutil.rmtree(d_, ignore_errors=True)
     d["check_product"] = check_product
     d["depts_of"] = _depts
+
 
 
 
