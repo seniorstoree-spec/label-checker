@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08r")
+BUILD=os.environ.get("APP_BUILD","2026-12-08s")
 @app.after_request
 def _nocache(r):
     try:
@@ -1251,6 +1251,19 @@ def check():
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
+        extra_paths=[]
+        for _i,_f in enumerate([x for x in (request.files.getlist("label_extra") or []) if x and x.filename][:4]):
+            _e=os.path.splitext(_f.filename)[1].lower() or ".jpg"
+            if _e not in LABEL_ANY: continue
+            _p="%s/label_extra%d%s"%(d,_i,_e); _f.save(_p); extra_paths.append(_p)
+        _lw=0
+        if paths["label"].lower().endswith(_IMG_EXT):
+            try:
+                from PIL import Image as _Im
+                _lw=_Im.open(paths["label"]).size[0]
+            except Exception: _lw=0
+        if _lw and _lw<1000 and not extra_paths:
+            return _err_page(T("sm_h",),T("sm_p",).replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
         for _k in ("spec",):
             if paths[_k].lower().endswith(_IMG_EXT):
                 _why,_w,_h=_clarity(paths[_k])
@@ -1271,19 +1284,6 @@ def check():
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
         same=_same_file(sa,la) or _same_picture(sa,la)
-        extra_paths=[]
-        for _i,_f in enumerate([x for x in (request.files.getlist("label_extra") or []) if x and x.filename][:4]):
-            _e=os.path.splitext(_f.filename)[1].lower() or ".jpg"
-            if _e not in LABEL_ANY: continue
-            _p="%s/label_extra%d%s"%(d,_i,_e); _f.save(_p); extra_paths.append(_p)
-        _lw=0
-        if paths["label"].lower().endswith(_IMG_EXT):
-            try:
-                from PIL import Image as _Im
-                _lw=_Im.open(paths["label"]).size[0]
-            except Exception: _lw=0
-        if _lw and _lw<1000 and not extra_paths:
-            return _err_page(T("sm_h",),T("sm_p",).replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
         pre=None
         if extra_paths:
             lab0=_cached_read(paths["label"],spec)
@@ -1316,7 +1316,7 @@ def check():
         return out
     except Exception as e:
         _m=str(e)
-        if any(c in _m for c in ("returned 4","returned 5","UNAVAILABLE","high demand","API key","quota","exceeded","No reader key","No reader available")):
+        if any(c in _m for c in ("returned 4","returned 5","UNAVAILABLE","high demand","API key","quota","exceeded","No reader key","No reader available","timed out","Timeout","timed-out","Connection","generativelanguage","HTTPSConnectionPool","ConnectionError","ReadTimeout")):
             return _reader_busy_page(0),400
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
