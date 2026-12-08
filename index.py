@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08i")
+BUILD=os.environ.get("APP_BUILD","2026-12-08j")
 @app.after_request
 def _nocache(r):
     try:
@@ -730,6 +730,7 @@ def _read_once(path,spec):
 BAND_GAP=float(os.environ.get("BAND_GAP","6") or "6")
 BAND_CAP=float(os.environ.get("BAND_CAP","95") or "95")
 TAIL_SPANS=[(0.44,0.72),(0.54,0.84)]
+BAND_TRIGGER_WORDS=int(os.environ.get("BAND_TRIGGER_WORDS","40") or "40")
 
 def _ings_of(lab,lang):
     v=((lab or {}).get("ingredients") or {}).get(lang) or []
@@ -807,7 +808,9 @@ def _read_best(path,spec):
     lab=_read_once(path,spec)
     try: miss=_missing_from_spec(lab,spec)
     except Exception: miss=0
-    if miss>0 and time.time()-t0<BAND_CAP-20:
+    try: nw=sum(len((x or "").split()) for x in _ings_of(lab,"ar"))
+    except Exception: nw=0
+    if (miss>0 or nw<BAND_TRIGGER_WORDS) and time.time()-t0<BAND_CAP-20:
         for a,b in TAIL_SPANS:
             if time.time()-t0>BAND_CAP: break
             bp=_band(path,a,b)
