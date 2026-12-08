@@ -630,6 +630,31 @@ def _name_of(s):
     t=(s or "").strip()
     m=re.match(r"^([^\(\[]+?)\s*[\(\[]",t)
     return (m.group(1).strip(" \u060c,.-") if m else "")
+def _fuzzy_collapse(a,b):
+    """Drop the pairs that are the same word with a small spelling drift, so only real differences remain.
+    Never for a token carrying a digit: numbers, E-numbers, weights, quantities and dates stay exact."""
+    a=list(a); b=list(b)
+    for w in list(a):
+        m=_fuzzy_pair(w,b)
+        if m: a.remove(w); b.remove(m)
+    return a,b
+def _gap_run(only_ref,only_lab,sw,lw):
+    """True when one side simply never returned a run of words that the other side did: a read gap, not a
+    finding about the product. Only when the run is at least two words, carries no digit or E-number, and
+    what is left over on both sides is at most two words (spelling-level noise)."""
+    for ones,other,long_side in ((only_ref,only_lab,sw),(only_lab,only_ref,lw)):
+        if len(ones)<2 or any(re.search(r"\d",w) for w in ones): continue
+        best=(0,0)
+        for i,w in enumerate(long_side):
+            if w not in set(ones): continue
+            j=i
+            while j+1<len(long_side) and long_side[j+1] in set(ones) and long_side[j+1]!=long_side[j]: j+=1
+            if j-i+1>best[1]-best[0]: best=(i,j+1)
+        run=long_side[best[0]:best[1]]
+        if len(run)<2: continue
+        rest=[w for w in ones if w not in set(run)]
+        if len(rest)<=2 and len(other)<=2: return True
+    return False
 def compare(spec,lab):
     rows=[]
     spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
@@ -737,8 +762,12 @@ def compare(spec,lab):
                 if w not in sset and w not in only_lab: only_lab.append(w)
             for w in sw:
                 if w not in lset and w not in only_ref: only_ref.append(w)
+            if only_lab or only_ref:
+                only_ref,only_lab=_fuzzy_collapse(only_ref,only_lab)
             if not only_lab and not only_ref:
                 st,note,fix="Match","",""
+            elif _gap_run(only_ref,only_lab,sw,lw):
+                st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
             else:
                 st="Different"; bits=[]
                 def _lst(v):
