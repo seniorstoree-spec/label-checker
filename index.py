@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08g")
+BUILD=os.environ.get("APP_BUILD","2026-12-08h")
 @app.after_request
 def _nocache(r):
     try:
@@ -727,41 +727,9 @@ def _read_once(path,spec):
     best["reader"]=(best.get("reader") or "")+" · "+(T("route_used")%best_name if "%s" in T("route_used") else best_name)
     best["route"]=best_name
     return best
-BAND_GAP=float(os.environ.get("BAND_GAP","20") or "20")
-BAND_CAP=float(os.environ.get("BAND_CAP","110") or "110")
-BAND_MIN=int(os.environ.get("BAND_MIN","12") or "12")
-BAND_SPANS=[(0.08,0.34),(0.30,0.56),(0.50,0.80)]
-
-def _bands(path):
-    """Three overlapping slices of the photo, each enlarged so the print is big: the tail of the
-    ingredients line sits in the lowest slice, and the overlap means no line falls between two slices."""
-    from PIL import Image, ImageOps, ImageFilter
-    up=_upright(path); base=os.path.splitext(path)[0]; out=[]
-    try:
-        im=Image.open(up).convert("L"); w,h=im.size
-        for i,(a,b) in enumerate(BAND_SPANS):
-            c=im.crop((0,int(h*a),w,int(h*b)))
-            if c.width<20 or c.height<20: continue
-            k=max(1.0,2400.0/c.width)
-            c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
-            c=ImageOps.autocontrast(c,cutoff=2).filter(ImageFilter.UnsharpMask(radius=2,percent=150,threshold=3))
-            p="%s_b%d.jpg"%(base,i+1); c.save(p,quality=90); out.append(("band%d"%(i+1),p,i))
-    except Exception: pass
-    return out
-
-def _tight(path,a,b):
-    """A narrower slice of the same region, for a band whose first read came back mangled."""
-    from PIL import Image, ImageOps, ImageFilter
-    up=_upright(path); base=os.path.splitext(path)[0]; mid=(a+b)/2.0; pad=max(0.05,(b-a)*0.30)
-    try:
-        im=Image.open(up).convert("L"); w,h=im.size
-        c=im.crop((int(w*0.02),int(h*max(0.0,mid-pad)),int(w*0.98),int(h*min(1.0,mid+pad))))
-        if c.width<20 or c.height<20: return None
-        k=max(1.0,2600.0/c.width)
-        c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
-        c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.UnsharpMask(radius=2,percent=180,threshold=2))
-        p=base+"_t.jpg"; c.save(p,quality=90); return p
-    except Exception: return None
+BAND_GAP=float(os.environ.get("BAND_GAP","6") or "6")
+BAND_CAP=float(os.environ.get("BAND_CAP","95") or "95")
+TAIL_SPANS=[(0.44,0.72),(0.54,0.84)]
 
 def _ings_of(lab,lang):
     v=((lab or {}).get("ingredients") or {}).get(lang) or []
@@ -769,7 +737,7 @@ def _ings_of(lab,lang):
     return [str(x).strip() for x in v if str(x).strip()]
 
 def _seam(base,extra):
-    """Add only what the next band brings: find where its text starts inside the text already read,
+    """Add only what the second read brings: find where its text starts inside the text already read,
     so the overlap is not counted twice, and never repeat a word back to back."""
     if not extra: return base
     kb=[_fkey(x) for x in base]; ke=[_fkey(x) for x in extra]; cut=0
@@ -784,59 +752,83 @@ def _seam(base,extra):
         out.append(x)
     return out
 
-def _read_best(path,spec):
-    """Read the label slice by slice instead of in one pass: three overlapping bands, each enlarged and
-    read on its own, then merged in printed order. A band that comes back mangled is re-read once from a
-    tighter crop and never accepted as it is. Past the time cap the remaining bands are left unread."""
-    t0=time.time(); bands=_bands(path)
-    want=request.args.get("route") or request.form.get("route")
-    if want not in (None,"") and str(want).isdigit() and 0<=int(want)<len(bands):
-        bands=[bands[int(want)]]
-    if not bands:
-        pre=_prep(path)
-        bands=[("whole",pre[0][1] if pre else path,0)]
-    labs=[]; names=[]; calls=0; last=None; unread=[]
-    for name,bp,si in bands:
-        if calls and time.time()-t0>BAND_CAP: unread.append(name); continue
-        if calls: time.sleep(BAND_GAP)
-        try:
-            lab=_cached_read(bp,spec); calls+=1
-            if _read_score(lab)<BAND_MIN and time.time()-t0<BAND_CAP-30:
-                time.sleep(BAND_GAP)
-                a,b=BAND_SPANS[si] if si<len(BAND_SPANS) else (0.3,0.7)
-                tp=_tight(path,a,b)
-                if tp:
-                    try:
-                        lab2=_cached_read(tp,spec); calls+=1
-                        if _read_score(lab2)>_read_score(lab): lab=lab2
-                    except Exception: pass
-            if _read_score(lab)<=0: unread.append(name); continue
-            labs.append(lab); names.append(name)
-        except Exception as e:
-            last=e; unread.append(name)
-    if not labs:
-        lab=_read_once(path,spec)
-        lab["reader"]=(lab.get("reader") or "")+" · bands unread, single read"
-        lab["bands_unread"]="all"
-        return lab
-    out={"fields":{},"ingredients":{"en":[],"ar":[]},"reader":""}
-    for lab in labs:
-        for lang in ("en","ar"):
-            out["ingredients"][lang]=_seam(out["ingredients"][lang],_ings_of(lab,lang))
+def _missing_from_spec(lab,spec):
+    """How many of the spec's own ingredient words this reading did not find. Zero means the label was
+    read through, so there is nothing to re-read; a number means the reading came back short."""
+    try:
+        from checker import split_ing
+    except Exception:
+        return 0
+    want=[]
+    for x in (spec.get("ingredients") or []):
+        for lang in ("ar","en"):
+            if x.get(lang): want+=split_ing(x[lang])
+    if not want: return 0
+    have=set(_fkey(w) for w in _ings_of(lab,"ar")+_ings_of(lab,"en"))
+    return sum(1 for w in want if _fkey(w) and _fkey(w) not in have)
+
+def _band(path,a,b):
+    """One horizontal slice of the photo, enlarged so the print is big: the pass that reads a tail the
+    full-frame read dropped."""
+    from PIL import Image, ImageOps, ImageFilter
+    up=_upright(path); base=os.path.splitext(path)[0]
+    try:
+        im=Image.open(up).convert("L"); w,h=im.size
+        c=im.crop((0,int(h*a),w,int(h*b)))
+        if c.width<20 or c.height<20: return None
+        k=max(1.0,2400.0/c.width)
+        c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
+        c=ImageOps.autocontrast(c,cutoff=2).filter(ImageFilter.UnsharpMask(radius=2,percent=150,threshold=3))
+        p="%s_tail%d.jpg"%(base,int(a*100)); c.save(p,quality=90); return p
+    except Exception: return None
+
+def _merge_lab(lab,lab2,spec):
+    """Fold a second reading into the first: its extra ingredient words go after the first read's, and a
+    field only changes when the first read had nothing there."""
+    out={"fields":dict((lab or {}).get("fields") or {}),
+         "ingredients":{},
+         "reader":(lab.get("reader") or "")}
+    for lang in ("ar","en"):
+        out["ingredients"][lang]=_seam(_ings_of(lab,lang),_ings_of(lab2,lang))
     for f,en,ar in spec["fields"]:
-        bestv=None; bestk=(-1,0)
-        for lab in labs:
-            v=(lab.get("fields") or {}).get(f) or {}
-            ta,ca=(v.get("ar") or (None,0)); te,ce=(v.get("en") or (None,0))
-            if not (ta or te): continue
-            k=(max(ca or 0,ce or 0),len(ta or "")+len(te or ""))
-            if k>bestk: bestv,bestk=v,k
-        out["fields"][f]=bestv or {"en":(None,0),"ar":(None,0)}
-    base=max(labs,key=_read_score)
-    out["reader"]=(base.get("reader") or "")+" · banded: %d bands, %d reads"%(len(names),calls)
-    out["route"]="bands("+",".join(names)+")"
-    if unread: out["unread"]=",".join(unread)
+        cur=(out["fields"].get(f) or {})
+        got=((lab2 or {}).get("fields") or {}).get(f) or {}
+        if not any((cur.get(l) or (None,0))[0] for l in ("en","ar")):
+            if any((got.get(l) or (None,0))[0] for l in ("en","ar")):
+                out["fields"][f]=got
     return out
+
+def _read_best(path,spec):
+    """Read the label once. Only if that reading comes back short against the spec does it read again,
+    and then it reads just the tail of the ingredients block as one enlarged band and folds it in.
+    One read on a good photo, two on a bad one. A provider hiccup never ends the check: the first read
+    is retried inside hosted, and if the second pass fails the first reading is still returned."""
+    t0=time.time(); reads=1
+    lab=_read_once(path,spec)
+    try: miss=_missing_from_spec(lab,spec)
+    except Exception: miss=0
+    if miss>0 and time.time()-t0<BAND_CAP-20:
+        for a,b in TAIL_SPANS:
+            if time.time()-t0>BAND_CAP: break
+            bp=_band(path,a,b)
+            if not bp: break
+            time.sleep(BAND_GAP)
+            try:
+                lab2=_cached_read(bp,spec); reads+=1
+            except Exception:
+                break
+            if _read_score(lab2)<=0: continue
+            before=miss
+            try: lab3=_merge_lab(lab,lab2,spec)
+            except Exception: break
+            try: miss=_missing_from_spec(lab3,spec)
+            except Exception: miss=before
+            lab=lab3
+            if miss<before: break
+    lab["reader"]=(lab.get("reader") or "")+" · reads: %d"%reads
+    lab["reads"]=reads
+    lab["spec_missing"]=miss
+    return lab
 
 def _photo_panel(rows,lab,L):
     """What the reader did get, what it did not, and what to change in the photo. Shown only when the picture was the problem."""
