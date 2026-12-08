@@ -83,7 +83,7 @@ def _post(url, key, body, p, nowait=False):
     raise RateWait(LAST_RESET or 60.0)
 def providers():
     """Providers with a key, in the order they should be tried."""
-    first=(os.environ.get("READER_PROVIDER") or "groq").lower()
+    first=(os.environ.get("READER_PROVIDER") or "gemini").lower()
     order=[first]+[p for p in ("groq","gemini","openrouter") if p!=first]
     return [p for p in order if p in PROVIDERS and os.environ.get(PROVIDERS[p][1])]
 def provider():
