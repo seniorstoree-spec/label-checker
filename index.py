@@ -1299,6 +1299,9 @@ def check():
             except Exception: pass
             lab0["reads"]=_got
             try:
+                if "reads:" not in (lab0.get("reader") or ""): lab0["reader"]=(lab0.get("reader") or "")+" · reads: %d"%_got
+            except Exception: pass
+            try:
                 _shown=_upright(paths["label"]); _data=base64.b64encode(open(_shown,"rb").read()).decode()
                 _mime="image/png" if _shown.endswith(".png") else "image/jpeg"
                 _limg='<img src="data:%s;base64,%s">'%(_mime,_data)
