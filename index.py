@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08d")
+BUILD=os.environ.get("APP_BUILD","2026-12-08e")
 @app.after_request
 def _nocache(r):
     try:
@@ -683,17 +683,17 @@ def _prep(path):
     try:
         im=Image.open(up).convert("L")
         w,h=im.size; m=max(w,h) or 1
-        k=max(1.0,2200.0/m)
+        k=max(1.0,1600.0/m)
         if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
         im=ImageOps.autocontrast(im,cutoff=2)
         g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
-        p1=base+"_r1.png"; g.save(p1); out.append(("gray+upscale+denoise",p1))
+        p1=base+"_r1.jpg"; g.save(p1,quality=90); out.append(("gray+upscale+denoise",p1))
         h2=im.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=3,percent=200,threshold=1))
-        p2=base+"_r2.png"; h2.save(p2); out.append(("moire-kill",p2))
+        p2=base+"_r2.jpg"; h2.save(p2,quality=90); out.append(("moire-kill",p2))
         hist=im.histogram(); tot=sum(hist) or 1
         mean=sum(i*c for i,c in enumerate(hist))/tot
         b=h2.point(lambda v: 255 if v>mean*0.92 else 0)
-        p3=base+"_r3.png"; b.save(p3); out.append(("ink-only",p3))
+        p3=base+"_r3.jpg"; b.save(p3,quality=90); out.append(("ink-only",p3))
     except Exception: pass
     return out
 def _read_score(lab):
@@ -710,8 +710,11 @@ def _read_best(path,spec):
     if want not in (None,""):
         try: routes=[routes[int(want)]]
         except Exception: pass
+    if want in (None,""): routes=routes[:2]
+    t0=time.time()
     best=None; best_score=-1; best_name=""; last=None
     for name,rp in routes:
+        if best is not None and time.time()-t0>35: break
         try: lab=_cached_read(rp,spec)
         except Exception as e:
             last=e; continue
