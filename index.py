@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08b")
+BUILD=os.environ.get("APP_BUILD","2026-12-08c")
 @app.after_request
 def _nocache(r):
     try:
@@ -82,6 +82,7 @@ TX={
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
 "toobig":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
 "badtype_spec":("This spec file type cannot be read. Use Excel, CSV, Word, PDF, TXT or an image.","نوع ملف المواصفات هذا لا يمكن قراءته. استخدم Excel أو CSV أو Word أو PDF أو TXT أو صورة."),
+"route_used":("cleaned copy: %s","نسخة منظّفة: %s"),
 "lab_empty":("The reader came back with nothing for the label (busy or empty reply). Nothing was compared: check again in a minute.","القارئ رجع من غير أي نص من الملصق (مشغول أو رد فاضي). لم تتم المقارنة: أعد المحاولة بعد دقيقة."),
 "badtype_lab":("This label file type cannot be read. Use an image, PDF, Word, Excel or a text file.","نوع ملف الملصق هذا لا يمكن قراءته. استخدم صورة أو PDF أو Word أو Excel أو ملف نصي."),
 "lib_nav":("Product library","مكتبة الأصناف"),
@@ -643,6 +644,7 @@ REJ_MIN_EDGE=float(os.environ.get("REJ_MIN_EDGE","400") or "400")  # edge-streng
 def _clarity(path):
     """Is this picture clear enough to read at all? Called on upload, before anything is compared.
     Returns (reason key, width, height); an empty key means it passes."""
+    path=_upright(path)
     w,h=_img_size(path)
     if not w: return "",0,0
     m=max(w,h)
@@ -659,6 +661,96 @@ def _rej(key,slot,w):
     """The one short line shown when an upload is refused, naming the picture and what is wrong with it."""
     L=lang()
     return T("rej_h",L),T(key,L).replace("{slot}",T("slot_"+slot,L)).replace("{w}",str(w))
+def _upright(path):
+    """A phone photo carries the camera rotation in EXIF. Turn the pixels the right way up before anything reads them."""
+    try:
+        from PIL import Image, ImageOps
+        im=Image.open(path)
+        try: o=int((im.getexif() or {}).get(274) or 1)
+        except Exception: o=1
+        if o in (1,): return path
+        out=os.path.splitext(path)[0]+"_up.png"
+        ImageOps.exif_transpose(im).convert("RGB").save(out)
+        return out
+    except Exception:
+        return path
+def _prep(path):
+    """The label as the reader should see it: upright first, then cleaned copies that fight what a phone does to print.
+    Returns [(name, path)] in the order they are tried."""
+    from PIL import Image, ImageOps, ImageFilter
+    up=_upright(path); base=os.path.splitext(path)[0]
+    out=[("as-is",up)]
+    try:
+        im=Image.open(up).convert("L")
+        w,h=im.size; m=max(w,h) or 1
+        k=max(1.0,2200.0/m)
+        if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
+        im=ImageOps.autocontrast(im,cutoff=2)
+        g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
+        p1=base+"_r1.png"; g.save(p1); out.append(("gray+upscale+denoise",p1))
+        h2=im.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=3,percent=200,threshold=1))
+        p2=base+"_r2.png"; h2.save(p2); out.append(("moire-kill",p2))
+        hist=im.histogram(); tot=sum(hist) or 1
+        mean=sum(i*c for i,c in enumerate(hist))/tot
+        b=h2.point(lambda v: 255 if v>mean*0.92 else 0)
+        p3=base+"_r3.png"; b.save(p3); out.append(("ink-only",p3))
+    except Exception: pass
+    return out
+def _read_score(lab):
+    f=(lab or {}).get("fields") or {}
+    nf=sum(1 for k in f if any((f[k].get(l) or (None,0))[0] for l in ("en","ar")))
+    ing=((lab or {}).get("ingredients") or {}).get("ar") or []
+    nw=sum(len((x or "").split()) for x in ing)
+    return nf*20+nw
+READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
+def _read_best(path,spec):
+    """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
+    routes=_prep(path)
+    want=request.args.get("route")
+    if want not in (None,""):
+        try: routes=[routes[int(want)]]
+        except Exception: pass
+    best=None; best_score=-1; best_name=""; last=None
+    for name,rp in routes:
+        try: lab=_cached_read(rp,spec)
+        except Exception as e:
+            last=e; continue
+        sc=_read_score(lab)
+        if sc>best_score: best,best_score,best_name=lab,sc,name
+        if sc>=READ_GOOD: break
+    if best is None:
+        if last: raise last
+        raise RuntimeError(T("lab_empty"))
+    best["reader"]=(best.get("reader") or "")+" · "+(T("route_used")%best_name if "%s" in T("route_used") else best_name)
+    best["route"]=best_name
+    return best
+def _photo_panel(rows,lab,L):
+    """What the reader did get, what it did not, and what to change in the photo. Shown only when the picture was the problem."""
+    miss=[r for r in rows if r["status"]=="Unreadable"]
+    empty=[]
+    f=(lab or {}).get("fields") or {}
+    for r in rows:
+        k=r["field"]
+        v=f.get(k) or {}
+        if not any((v.get(l) or (None,0))[0] for l in ("en","ar")) and r["status"] not in ("Match","Reference"):
+            empty.append(tfield(k,L))
+    if not miss and not empty: return ""
+    got=((lab or {}).get("ingredients") or {}).get("ar") or []
+    gotxt=" ".join(x for x in got if x)[:900] or (lab.get("text") or "")[:900]
+    ar=L=="ar"
+    h='<div class=card style="margin-top:16px;border:2px solid #b71c1c"><h3 style="color:#b71c1c">'+("ما قرأته من الصورة وما لم أقرأه" if ar else "What the photo gave and what it did not")+'</h3>'
+    h+='<p><b>'+("قرأت:" if ar else "Read:")+'</b> '+(html.escape(gotxt) if gotxt else ("لا شيء" if ar else "nothing"))+'</p>'
+    if empty: h+='<p><b>'+("لم أقرأ:" if ar else "Not read:")+'</b> '+html.escape("، ".join(empty) if ar else ", ".join(empty))+'</p>'
+    tips=(["املأ الكادر بالملصق: قرّب الكاميرا حتى يشغل الملصق الصورة كلها",
+           "صوّر عموديًا على الملصق، لا بزاوية: خلّي الكاميرا موازية للسطح",
+           "ابعد الفلاش وتجنّب اللمعان: غيّر زاوية التصوير لو ظهر بريق على السطح",
+           "استخدم إضاءة جانبية هادئة بدل ضوء السقف المباشر"] if ar else
+          ["Fill the frame with the label: move closer until it covers the picture",
+           "Shoot straight on, not at an angle: keep the camera parallel to the surface",
+           "No flash and no glare: change the angle if the surface throws a highlight",
+           "Use soft side light instead of direct ceiling light"])
+    h+='<p style="margin-bottom:4px"><b>'+("غيّر الصورة هكذا:" if ar else "Change the photo like this:")+'</b></p><ul style="line-height:1.9;padding-inline-start:20px;margin:0">'+''.join('<li>'+t+'</li>' for t in tips)+'</ul></div>'
+    return h
 def _cap_rows(rows,path):
     """Hold every read confidence at or below what the pixels can support. Stored rows stay raw; the cap is applied on the way out."""
     c,w,h=_ceiling(path)
@@ -802,10 +894,11 @@ def _rwtext(code,L):
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None):
     kind,payload=label_input(label_path)
     if kind=="image":
-        lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _cached_read(payload,spec)
+        lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
-        data=base64.b64encode(open(payload,"rb").read()).decode()
-        mime="image/png" if payload.endswith(".png") else "image/jpeg"
+        shown=_upright(payload)
+        data=base64.b64encode(open(shown,"rb").read()).decode()
+        mime="image/png" if shown.endswith(".png") else "image/jpeg"
         limg=f'<img src="data:{mime};base64,{data}">'
     else:
         if same_file:
@@ -841,7 +934,12 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"] not in ("Match","Reference")]
-    return render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    pp=_photo_panel(rows,lab,L0) if kind=="image" else ""
+    out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    if pp:
+        hd="<h3>"+T("all",L0)+"</h3>"
+        out=out.replace(hd,pp+hd,1)
+    return out
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
 <main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
@@ -882,7 +980,7 @@ def check():
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
-        for _k in ("spec","label"):
+        for _k in ("spec",):
             if paths[_k].lower().endswith(_IMG_EXT):
                 _why,_w,_h=_clarity(paths[_k])
                 if _why: return _err_page(*_rej(_why,_k,_w)),400
