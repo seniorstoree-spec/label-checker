@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08m")
+BUILD=os.environ.get("APP_BUILD","2026-12-08n")
 @app.after_request
 def _nocache(r):
     try:
@@ -293,7 +293,7 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
             if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
             if i+1<len(ps): continue
             if mx: raise hosted.RateWait(mx)
-            raise
+            raise hosted.Busy(hosted.busy_msg())
     if ch is None: raise RuntimeError("No reader available")
     if (ch.get("finish_reason") or "")=="length": raise ValueError("SHRINK")
     m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
@@ -412,7 +412,7 @@ def read_spec_text(text):
             if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
             if i+1<len(ps): continue
             if mx: raise hosted.RateWait(mx)
-            raise
+            raise hosted.Busy(hosted.busy_msg())
     if ch is None: raise RuntimeError("No reader available")
     m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
     if not m: raise ValueError("no json")
@@ -1225,8 +1225,10 @@ def check():
                 _why,_w,_h=_clarity(paths[_k])
                 if _why: return _err_page(*_rej(_why,_k,_w)),400
         if paths["spec"].lower().endswith(_IMG_EXT):
-            try: spec,srows=read_spec_image(paths["spec"])
-            except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
+            try:
+                spec=read_spec_any(paths["spec"]); srows=None
+                if len(spec.get("fields") or [])<2 and not (spec.get("ingredients") or []): raise SpecEmpty("thin")
+            except SpecEmpty: spec,srows=read_spec_image(paths["spec"])
         elif paths["spec"].lower().endswith(".pdf"):
             try: spec=parse_spec(paths["spec"])
             except ValueError as pe:
@@ -1249,6 +1251,9 @@ def check():
             out=out.replace("<main>","<main>"+b,1)
         return out
     except Exception as e:
+        _m=str(e)
+        if any(c in _m for c in ("returned 4","returned 5","UNAVAILABLE","high demand","API key","quota","exceeded","No reader key","No reader available")):
+            return _reader_busy_page(0),400
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
