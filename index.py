@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08f")
+BUILD=os.environ.get("APP_BUILD","2026-12-08j")
 @app.after_request
 def _nocache(r):
     try:
@@ -703,7 +703,7 @@ def _read_score(lab):
     nw=sum(len((x or "").split()) for x in ing)
     return nf*20+nw
 READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
-def _read_best(path,spec):
+def _read_once(path,spec):
     """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
     routes=_prep(path)
     want=request.args.get("route") or request.form.get("route")
@@ -727,6 +727,112 @@ def _read_best(path,spec):
     best["reader"]=(best.get("reader") or "")+" · "+(T("route_used")%best_name if "%s" in T("route_used") else best_name)
     best["route"]=best_name
     return best
+BAND_GAP=float(os.environ.get("BAND_GAP","6") or "6")
+BAND_CAP=float(os.environ.get("BAND_CAP","95") or "95")
+TAIL_SPANS=[(0.44,0.72),(0.54,0.84)]
+BAND_TRIGGER_WORDS=int(os.environ.get("BAND_TRIGGER_WORDS","40") or "40")
+
+def _ings_of(lab,lang):
+    v=((lab or {}).get("ingredients") or {}).get(lang) or []
+    if isinstance(v,str): v=[v]
+    return [str(x).strip() for x in v if str(x).strip()]
+
+def _seam(base,extra):
+    """Add only what the second read brings: find where its text starts inside the text already read,
+    so the overlap is not counted twice, and never repeat a word back to back."""
+    if not extra: return base
+    kb=[_fkey(x) for x in base]; ke=[_fkey(x) for x in extra]; cut=0
+    for n in range(min(6,len(ke)),1,-1):
+        for i in range(len(kb)-n,-1,-1):
+            if kb[i:i+n]==ke[:n]: cut=n; break
+        if cut: break
+    add=extra[cut:] if cut else [x for x in extra if _fkey(x) not in kb]
+    out=list(base)
+    for x in add:
+        if out and _fkey(out[-1])==_fkey(x): continue
+        out.append(x)
+    return out
+
+def _missing_from_spec(lab,spec):
+    """How many of the spec's own ingredient words this reading did not find. Zero means the label was
+    read through, so there is nothing to re-read; a number means the reading came back short."""
+    try:
+        from checker import split_ing
+    except Exception:
+        return 0
+    want=[]
+    for x in (spec.get("ingredients") or []):
+        for lang in ("ar","en"):
+            if x.get(lang): want+=split_ing(x[lang])
+    if not want: return 0
+    have=set(_fkey(w) for w in _ings_of(lab,"ar")+_ings_of(lab,"en"))
+    return sum(1 for w in want if _fkey(w) and _fkey(w) not in have)
+
+def _band(path,a,b):
+    """One horizontal slice of the photo, enlarged so the print is big: the pass that reads a tail the
+    full-frame read dropped."""
+    from PIL import Image, ImageOps, ImageFilter
+    up=_upright(path); base=os.path.splitext(path)[0]
+    try:
+        im=Image.open(up).convert("L"); w,h=im.size
+        c=im.crop((0,int(h*a),w,int(h*b)))
+        if c.width<20 or c.height<20: return None
+        k=max(1.0,2400.0/c.width)
+        c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
+        c=ImageOps.autocontrast(c,cutoff=2).filter(ImageFilter.UnsharpMask(radius=2,percent=150,threshold=3))
+        p="%s_tail%d.jpg"%(base,int(a*100)); c.save(p,quality=90); return p
+    except Exception: return None
+
+def _merge_lab(lab,lab2,spec):
+    """Fold a second reading into the first: its extra ingredient words go after the first read's, and a
+    field only changes when the first read had nothing there."""
+    out={"fields":dict((lab or {}).get("fields") or {}),
+         "ingredients":{},
+         "reader":(lab.get("reader") or "")}
+    for lang in ("ar","en"):
+        out["ingredients"][lang]=_seam(_ings_of(lab,lang),_ings_of(lab2,lang))
+    for f,en,ar in spec["fields"]:
+        cur=(out["fields"].get(f) or {})
+        got=((lab2 or {}).get("fields") or {}).get(f) or {}
+        if not any((cur.get(l) or (None,0))[0] for l in ("en","ar")):
+            if any((got.get(l) or (None,0))[0] for l in ("en","ar")):
+                out["fields"][f]=got
+    return out
+
+def _read_best(path,spec):
+    """Read the label once. Only if that reading comes back short against the spec does it read again,
+    and then it reads just the tail of the ingredients block as one enlarged band and folds it in.
+    One read on a good photo, two on a bad one. A provider hiccup never ends the check: the first read
+    is retried inside hosted, and if the second pass fails the first reading is still returned."""
+    t0=time.time(); reads=1
+    lab=_read_once(path,spec)
+    try: miss=_missing_from_spec(lab,spec)
+    except Exception: miss=0
+    try: nw=sum(len((x or "").split()) for x in _ings_of(lab,"ar"))
+    except Exception: nw=0
+    if (miss>0 or nw<BAND_TRIGGER_WORDS) and time.time()-t0<BAND_CAP-20:
+        for a,b in TAIL_SPANS:
+            if time.time()-t0>BAND_CAP: break
+            bp=_band(path,a,b)
+            if not bp: break
+            time.sleep(BAND_GAP)
+            try:
+                lab2=_cached_read(bp,spec); reads+=1
+            except Exception:
+                break
+            if _read_score(lab2)<=0: continue
+            before=miss
+            try: lab3=_merge_lab(lab,lab2,spec)
+            except Exception: break
+            try: miss=_missing_from_spec(lab3,spec)
+            except Exception: miss=before
+            lab=lab3
+            if miss<before: break
+    lab["reader"]=(lab.get("reader") or "")+" · reads: %d"%reads
+    lab["reads"]=reads
+    lab["spec_missing"]=miss
+    return lab
+
 def _photo_panel(rows,lab,L):
     """What the reader did get, what it did not, and what to change in the photo. Shown only when the picture was the problem."""
     miss=[r for r in rows if r["status"]=="Unreadable"]
