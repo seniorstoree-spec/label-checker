@@ -135,21 +135,26 @@ def _read_one(extra, spec, p, suffix):
         except Exception: pass
     return out
 def _read_full(extra, spec, p=None, suffix=""):
-    """Try each provider that has a key; a cap or an error on one hands the job to the next."""
+    """Try each provider that has a key. A transient failure is retried once on the same provider before the
+    job is handed on, and a provider's own HTTP error never becomes the result of the user's check: if every
+    provider fails we raise Busy, which the page shows as a retry message rather than as a raw error."""
     ps=[p] if p else providers()
     if not ps: raise RuntimeError("No reader key configured")
     last=None
-    for i,pp in enumerate(ps):
-        try:
-            return _read_one(extra,spec,pp,suffix)
-        except TooLarge:
-            raise
-        except (Busy, RateWait, RuntimeError) as e:
-            last=e
-            if i+1<len(ps): continue
-            if isinstance(e,(Busy,RateWait)): raise Busy(busy_msg())
-            raise
-    raise Busy(busy_msg()) if isinstance(last,(Busy,RateWait)) else (last or RuntimeError("reader failed"))
+    for pp in ps:
+        for attempt in (0,1):
+            try:
+                return _read_one(extra,spec,pp,suffix)
+            except TooLarge:
+                raise
+            except (Busy, RateWait, RuntimeError) as e:
+                last=e; msg=str(e)
+                hard=any(c in msg for c in ("403","401","404","No reader key"))
+                if attempt==0 and not hard:
+                    time.sleep(4); continue
+                break
+    raise Busy(busy_msg()) if last is not None else RuntimeError("reader failed")
+
 def read_hosted(img_path, spec):
     mime=mimetypes.guess_type(img_path)[0] or "image/png"
     b64=base64.b64encode(open(img_path,"rb").read()).decode()
