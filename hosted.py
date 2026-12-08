@@ -8,13 +8,16 @@ when the free budget comes back instead of watching a spinner.
 import os, json, base64, re, mimetypes, time, requests
 PROVIDERS={
  "groq":("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","GROQ_MODEL","qwen/qwen3.8-27b"),
- "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-3.5-flash-lite"),
+ "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-3.5-flash"),
  "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
 }
-PROMPT="""You read a food product label photo for a quality-control review. Transcribe what is printed, separately for English and Arabic. Keep Arabic-Indic digits as printed. Keep every ingredient name exactly as printed, qualifier included (بقري، جاموسي، نباتي، طبيعي، بلدي): never add a qualifier the label does not show and never drop one it does. Do not correct anything to match what you expect.
-If text is blurry, cut off, glared or unclear: still give your best reading, put ? for any single character you cannot tell, and give a LOW confidence (below 0.5). If a line does not exist on the label, set text to null.
+PROMPT="""You transcribe a printed food label photo for a quality-control review. Copy what is printed, character for character, in the language it is printed in. Keep Arabic-Indic digits as printed.
+Never invent, complete, correct or guess. If a word, number or line is not clearly readable, do not replace it with a similar-looking word and do not fill it from what such labels usually say: leave that token out, and set the confidence below 0.4. A missing word is useful; a guessed word is worse than a missing one.
+Keep every ingredient name exactly as printed, qualifier included (بقري، جاموسي، نباتي، طبيعي، بلدي): never add a qualifier the label does not show and never drop one it does.
+Split the ingredients line into single ingredient names at the printed separators (comma, dash, bracket) exactly where they are printed.
+If a field does not exist on the label, set text to null.
 Return ONLY JSON: {"fields": {<field name>: {"en": {"text": str|null, "conf": 0-1}, "ar": {"text": str|null, "conf": 0-1}}}, "ingredients": {"en": [str], "ar": [str]}}
-conf is how sure you are of the exact characters (1 = perfectly sharp and certain). Fields to find (name: what the spec says, only to tell you which line to look for, do not copy it): %s"""
+conf is how sure you are of the exact characters (1 = perfectly sharp and certain, below 0.4 = partly guessed). Fields to find (name: what the spec says, only to tell you which line to look for, do not copy it): %s"""
 class TooLarge(Exception): pass
 class Busy(Exception): pass
 class RateWait(Exception):
@@ -80,7 +83,7 @@ def _post(url, key, body, p, nowait=False):
     raise RateWait(LAST_RESET or 60.0)
 def providers():
     """Providers with a key, in the order they should be tried."""
-    first=(os.environ.get("READER_PROVIDER") or "groq").lower()
+    first=(os.environ.get("READER_PROVIDER") or "gemini").lower()
     order=[first]+[p for p in ("groq","gemini","openrouter") if p!=first]
     return [p for p in order if p in PROVIDERS and os.environ.get(PROVIDERS[p][1])]
 def provider():
@@ -258,3 +261,4 @@ async function specPre(blob, st, hdr){
   return rows;
 }
 """
+
