@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-07w")
+BUILD=os.environ.get("APP_BUILD","2026-12-08a")
 @app.after_request
 def _nocache(r):
     try:
@@ -24,7 +24,7 @@ button,.btn{background:#1a3a5c;color:#fff;border:0;padding:10px 22px;border-radi
 .pill{color:#fff;padding:2px 10px;border-radius:12px;font-size:12px;font-weight:700;white-space:nowrap}.sum span{display:inline-block;margin-inline-end:8px;margin-bottom:8px;padding:6px 14px;border-radius:20px;color:#fff;font-weight:600}
 table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{padding:7px 9px;border-bottom:1px solid #e3e3e3;text-align:start;vertical-align:top}th{background:#eef1f5}
 .rtl{direction:rtl;text-align:right}.ltr{direction:ltr;text-align:left}.sw{float:inline-end;color:#fff;text-decoration:underline;font-size:14px}.lang{color:#777;font-size:12px}.warn{background:#fff8e1;border-inline-start:4px solid #f9a825;padding:8px 12px;font-size:13px;margin:12px 0}
-.note{font-size:13px}img{max-width:430px;border-radius:6px}.top{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}small{color:#666}.gtag{font-size:11px;color:#6a1b9a;font-weight:700}.qc-cam{background:#2e7d32;margin-top:8px;font-size:14px;padding:8px 16px}
+.note{font-size:13px}.dref{background:#ffcdd2;color:#b71c1c;font-weight:700;border-radius:3px;padding:0 2px}.dlab{background:#bbdefb;color:#0d47a1;font-weight:700;border-radius:3px;padding:0 2px}.hleg{font-size:12px;color:#555;margin:8px 0 0}img{max-width:430px;border-radius:6px}.top{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}small{color:#666}.gtag{font-size:11px;color:#6a1b9a;font-weight:700}.qc-cam{background:#2e7d32;margin-top:8px;font-size:14px;padding:8px 16px}
 .layout{display:flex;gap:20px;max-width:1500px;margin:auto;padding:22px 28px;align-items:flex-start}.content{flex:1;min-width:0}
 .side{width:300px;flex:none;position:sticky;top:12px;background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 4px #0002;max-height:calc(100vh - 24px);overflow:auto}
 .side-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.btn-sm{background:#1a3a5c;color:#fff;border-radius:6px;padding:5px 10px;font-size:13px;text-decoration:none}
@@ -534,14 +534,35 @@ for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getEleme
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
+_HL_SPLIT=_re.compile(r"[^\s()\[\]{}«»<>\"'.,،;؛:!?؟\-–—_/\\|•*+=~^%$#@&…\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]+")
+def _hl(text,words,cls):
+    """The same cell text, with the words that differ wrapped in a colour. Only the display changes: the matching
+    is the word-by-word comparison the note already reports."""
+    if not text: return ""
+    from checker import _wnorm
+    ws=set(words or ())
+    if not ws: return html.escape(text)
+    out=[]; last=0
+    for m in _HL_SPLIT.finditer(text):
+        if _wnorm(m.group(0)) in ws:
+            out.append(html.escape(text[last:m.start()]))
+            out.append('<span class="%s">%s</span>'%(cls,html.escape(m.group(0))))
+            last=m.end()
+    out.append(html.escape(text[last:]))
+    return "".join(out)
 def tbl(rows,L="ar"):
     th=TX["th"][1 if L=="ar" else 0]
     o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
     for r in rows:
         ar="rtl" if r["lang"]=="ar" else "ltr"
         lab='<i style="color:#6a1b9a">'+html.escape(T("unclear",L))+"</i>" if r["status"]=="Unreadable" else html.escape(r["label"])
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{html.escape(r["spec"])}</td><td class="{ar}">{lab}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
-    return o+"</table>"
+        spc=_hl(r["spec"],r.get("hl_ref"),"dref") if r.get("hl_ref") else html.escape(r["spec"])
+        lbc=lab if (r["status"]=="Unreadable" or not r.get("hl_lab")) else _hl(r["label"],r.get("hl_lab"),"dlab")
+        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
+    o+="</table>"
+    if any(r.get("hl_ref") or r.get("hl_lab") for r in rows):
+        o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة وليست على الملصق &nbsp;·&nbsp; الأزرق: كلمات على الملصق وليست في المواصفة" if L=="ar" else "Red: words in the reference that are not on the label &nbsp;·&nbsp; Blue: words on the label that are not in the reference")+'</div>'
+    return o
 def sr_html(srows):
     L=lang(); th=TX["sr_h"][1 if L=="ar" else 0]
     o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
