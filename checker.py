@@ -287,6 +287,35 @@ def _qual_equiv(a,b):
         if len(extra&g)>1: return False,""
     if (base&_ANIMAL_BASE) and (extra&_PLANT_Q): return False,""
     return True,"same ingredient: the word %s only specifies it"%(" ".join(sorted(extra)))
+def _dist(a,b):
+    """Levenshtein distance, small words only."""
+    if a==b: return 0
+    if len(a)>len(b): a,b=b,a
+    prev=list(range(len(a)+1))
+    for i,y in enumerate(b,1):
+        cur=[i]
+        for j,x in enumerate(a,1):
+            cur.append(min(prev[j]+1,cur[j-1]+1,prev[j-1]+(x!=y)))
+        prev=cur
+    return prev[-1]
+def _fuzzy_pair(w,pool):
+    """The same word with one or two characters of spelling drift, or None.
+    Never for a word that carries a digit: numbers, E-numbers, percentages, weights, quantities and dates
+    must match exactly. The allowance is small and only for words long enough that the distance cannot be
+    a different word: one character from four letters, two characters from six."""
+    if not w or re.search(r"\d",w) or len(w)<4: return None
+    best=None; bd=9
+    for x in pool:
+        if not x or x==w or re.search(r"\d",x): continue
+        if abs(len(x)-len(w))>2: continue
+        d=_dist(w,x)
+        if d<bd: bd=d; best=x
+    if not best: return None
+    lim=2 if max(len(w),len(best))>=6 else 1
+    if bd<=lim: return best
+    # the same allowance the app already gives a short line: four fifths of the letters in the same order
+    if difflib.SequenceMatcher(None,w,best).ratio()>=0.8 and min(len(w),len(best))>=4: return best
+    return None
 def _value_cmp(a,b):
     """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
     a2,b2=_strip_pfx2(a),_strip_pfx2(b)
@@ -299,7 +328,7 @@ def _value_cmp(a,b):
     # nothing in common: two different things, not a wording difference (checked before codes and numbers,
     # so an unrelated line is never described as an E-number or number difference)
     if not (set(ta) & set(tb)) and not any(difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x in ta for y in tb):
-        return "no",None
+        if not any(_fuzzy_pair(x,tb) for x in ta): return "no",None
     la,lb=_loose(a2),_loose(b2)
     if la and lb.startswith(la) and len(b2)<=240:   # the label prints the same line plus more: say exactly what it adds
         for cut in range(len(b2)-1,0,-1):
@@ -320,9 +349,12 @@ def _value_cmp(a,b):
         return "material",note
     na,nb=_nums(a),_nums(b)
     if na!=nb: return "material","the number differs (%s vs %s)"%(" ".join(sorted(na)) or "—"," ".join(sorted(nb)))
-    extra=[w for w in tb if w not in ta]+[w for w in ta if w not in tb]
-    extra=[w for w in extra if w not in _BENIGN]
-    if not extra: return "same","same value, the label adds words"
+    only_a=[w for w in ta if w not in tb]; only_b=[w for w in tb if w not in ta]
+    for w in list(only_a):
+        m=_fuzzy_pair(w,only_b)
+        if m: only_a.remove(w); only_b.remove(m)
+    extra=[w for w in only_b+only_a if w not in _BENIGN]
+    if not extra: return "same","same value, the words are spelled slightly differently"
     q=[w for w in extra if w in _QUAL or w in _QSPEC]
     if q: return "material","a qualifier differs: %s"%(" ".join(q))
     return "material","a word is added or missing: %s"%(" ".join(extra[:6]))
@@ -598,6 +630,31 @@ def _name_of(s):
     t=(s or "").strip()
     m=re.match(r"^([^\(\[]+?)\s*[\(\[]",t)
     return (m.group(1).strip(" \u060c,.-") if m else "")
+def _fuzzy_collapse(a,b):
+    """Drop the pairs that are the same word with a small spelling drift, so only real differences remain.
+    Never for a token carrying a digit: numbers, E-numbers, weights, quantities and dates stay exact."""
+    a=list(a); b=list(b)
+    for w in list(a):
+        m=_fuzzy_pair(w,b)
+        if m: a.remove(w); b.remove(m)
+    return a,b
+def _gap_run(only_ref,only_lab,sw,lw):
+    """True when one side simply never returned a run of words that the other side did: a read gap, not a
+    finding about the product. Only when the run is at least two words, carries no digit or E-number, and
+    what is left over on both sides is at most two words (spelling-level noise)."""
+    for ones,other,long_side in ((only_ref,only_lab,sw),(only_lab,only_ref,lw)):
+        if len(ones)<2 or any(re.search(r"\d",w) for w in ones): continue
+        best=(0,0)
+        for i,w in enumerate(long_side):
+            if w not in set(ones): continue
+            j=i
+            while j+1<len(long_side) and long_side[j+1] in set(ones) and long_side[j+1]!=long_side[j]: j+=1
+            if j-i+1>best[1]-best[0]: best=(i,j+1)
+        run=long_side[best[0]:best[1]]
+        if len(run)<2: continue
+        rest=[w for w in ones if w not in set(run)]
+        if len(rest)<=2 and len(other)<=2: return True
+    return False
 def compare(spec,lab):
     rows=[]
     spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
@@ -705,8 +762,12 @@ def compare(spec,lab):
                 if w not in sset and w not in only_lab: only_lab.append(w)
             for w in sw:
                 if w not in lset and w not in only_ref: only_ref.append(w)
+            if only_lab or only_ref:
+                only_ref,only_lab=_fuzzy_collapse(only_ref,only_lab)
             if not only_lab and not only_ref:
                 st,note,fix="Match","",""
+            elif _gap_run(only_ref,only_lab,sw,lw):
+                st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
             else:
                 st="Different"; bits=[]
                 def _lst(v):
@@ -817,6 +878,3 @@ def _build(segs,spec,reader):
 
 def read_easyocr(img_path, spec):
     return _build(_segs_v1(img_path),spec,"EasyOCR local (single pass)")
-
-
-
