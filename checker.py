@@ -715,7 +715,7 @@ def compare(spec,lab):
                 if only_lab: bits.append("words on the label that are not in the reference: "+_lst(only_lab))
                 if only_ref: bits.append("words in the reference that are not on the label: "+_lst(only_ref))
                 note=" | ".join(bits); fix=""
-            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0))
+            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0,hl_ref=only_ref,hl_lab=only_lab))
     return rows
 
 def ref_warning(spec, lab):
