@@ -1048,7 +1048,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
     else:
         kind,payload=label_input(label_path)
-    if (not pre) and kind=="image":
+    if pre:
+        pass
+    elif kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
         shown=_upright(payload)
