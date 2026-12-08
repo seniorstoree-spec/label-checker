@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08p")
+BUILD=os.environ.get("APP_BUILD","2026-12-08q")
 @app.after_request
 def _nocache(r):
     try:
@@ -80,7 +80,7 @@ TX={
 "lowpic":("This picture is {w} px wide: small for this table, so some lines may come back unclear. Upload the original Excel/CSV/PDF file, or a sharper picture.","الصورة {w} بكسل عرضًا: صغيرة لهذا الجدول، فقد ترجع بعض السطور غير واضحة. ارفع الملف الأصلي Excel أو CSV أو PDF، أو صورة أوضح."),
 "lowrep":("The spec was read from a {w} px wide picture, which is small for this table. The original Excel/CSV/PDF is read exactly.","المواصفات قُرئت من صورة عرضها {w} بكسل، وهي صغيرة لهذا الجدول. الملف الأصلي Excel/CSV/PDF يُقرأ مضبوطًا."),
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
-"toobig":("File is too large (limit about 4.5 MB per upload). Use a smaller file or a photo.","الملف كبير جدًا (الحد حوالي 4.5 ميجا لكل رفع). استخدم ملفًا أصغر أو صورة."),
+"toobig":("The upload is over the 4.5 MB limit for one request. Photos are shrunk in the browser, so this usually means a document (PDF, Excel, CSV, Word) or a picture the browser could not shrink. Send a smaller file, or take the photo again from this page.","الرفع أكبر من الحد: 4.5 ميجا للطلب الواحد. الصور بيتم تصغيرها في المتصفح تلقائيًا، فالرسالة دي غالبًا مع ملف (PDF أو Excel أو CSV أو Word) أو صورة المتصفح مش قادر يصغّرها. ارفع ملفًا أصغر، أو صوّرها تاني من الصفحة دي."),
 "badimg":("This picture is in a format your browser cannot read. Take the photo again from this page, or save it as JPG.","الصورة دي المتصفح مش قادر يقراها. صوّرها تاني بالكاميرا من هنا، أو حوّلها JPG."),
 "badtype_spec":("This spec file type cannot be read. Use Excel, CSV, Word, PDF, TXT or an image.","نوع ملف المواصفات هذا لا يمكن قراءته. استخدم Excel أو CSV أو Word أو PDF أو TXT أو صورة."),
 "route_used":("cleaned copy: %s","نسخة منظّفة: %s"),
@@ -637,7 +637,19 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
 
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
+<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
+f.addEventListener('submit',async e=>{e.preventDefault();const inp=document.getElementById('cuin'),btn=document.getElementById('cub');const file=inp&&inp.files&&inp.files[0];if(!file)return;btn.disabled=true;
+const fd=new FormData(f);let sent=0;
+try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
+if(!src){src=await new Promise(r=>{const u=URL.createObjectURL(file);const im=new Image();im.onload=()=>{URL.revokeObjectURL(u);r(im);};im.onerror=()=>{URL.revokeObjectURL(u);r(null);};im.src=u;});}
+if(src){const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;const k=Math.min(1,2000/Math.max(w0,h0));const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);
+if(blob){fd.set('closeup',blob,'closeup.jpg');sent=blob.size;}}else{sent=file.size;}
+}catch(x){sent=file.size;}
+if(sent>4200000){alert({{T('toobig')|tojson}});btn.disabled=false;return;}
+const r=await fetch('/check',{method:'POST',body:fd});
+if(r.status==413){alert({{T('toobig')|tojson}});btn.disabled=false;return;}
+const t=await r.text();document.open();document.write(t);document.close();});})();</script></main>"""
 @app.route("/")
 def home():
     import storage
@@ -866,11 +878,11 @@ def _cu_card(spec,lab,names,L):
     h+='<h3>'+("\u0622\u062e\u0631 \u062c\u0632\u0621 \u0645\u0646 \u0633\u0637\u0631 \u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a \u0644\u0633\u0647 \u0646\u0627\u0642\u0635" if ar else "The end of the ingredients line is still short")+'</h3>'
     h+='<p>'+("\u0644\u0648 \u062a\u062d\u0628\u060c \u0635\u0648\u0651\u0631 \u0622\u062e\u0631 \u062c\u0632\u0621 \u0645\u0646 \u0633\u0637\u0631 \u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a \u0644\u0648\u062d\u062f\u0647 \u0648\u0639\u0646 \u0642\u0631\u0628: \u0642\u0631\u0651\u0628 \u0627\u0644\u0643\u0627\u0645\u064a\u0631\u0627 \u0639\u0644\u0649 \u0622\u062e\u0631 \u0633\u0637\u0631\u064a\u0646 \u0648\u062e\u0644\u0651\u064a\u0647\u0645 \u064a\u0645\u0644\u0648\u0627 \u0627\u0644\u0635\u0648\u0631\u0629\u060c \u0645\u0646 \u063a\u064a\u0631 \u0641\u0644\u0627\u0634." if ar else
                 "If you like, photograph just the end of the ingredients line up close: fill the frame with the last two lines, no flash.")+'</p>'
-    h+='<form method=post action="/check" enctype="multipart/form-data">'
+    h+='<form method=post action="/check" enctype="multipart/form-data" id=cuf>'
     h+='<input type=hidden name=cu_state value="'+html.escape(tok)+'">'
     h+='<label>'+("\u0635\u0648\u0631\u0629 \u0627\u0644\u0642\u0631\u064a\u0628" if ar else "Close-up photo")+'</label>'
-    h+='<input type=file name=closeup accept="image/*" capture="environment" required>'
-    h+='<div style="margin-top:10px"><button type=submit>'+("\u0627\u0642\u0631\u0623 \u0635\u0648\u0631\u0629 \u0627\u0644\u0642\u0631\u064a\u0628" if ar else "Read the close-up")+'</button></div>'
+    h+='<input type=file name=closeup id=cuin accept="image/*" capture="environment" required>'
+    h+='<div style="margin-top:10px"><button type=submit id=cub>'+("\u0627\u0642\u0631\u0623 \u0635\u0648\u0631\u0629 \u0627\u0644\u0642\u0631\u064a\u0628" if ar else "Read the close-up")+'</button></div>'
     h+='<p class=note style="margin-top:8px">'+("\u062e\u0637\u0648\u0629 \u0627\u062e\u062a\u064a\u0627\u0631\u064a\u0629: \u0627\u0644\u0646\u062a\u064a\u062c\u0629 \u0627\u0644\u0644\u064a \u0641\u0648\u0642 \u0643\u0627\u0645\u0644\u0629 \u0645\u0646 \u063a\u064a\u0631\u0647\u0627." if ar else "Optional: the result above is complete without it.")+'</p>'
     h+='</form></div>'
     return h
