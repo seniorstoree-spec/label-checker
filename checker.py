@@ -638,6 +638,37 @@ def _fuzzy_collapse(a,b):
         m=_fuzzy_pair(w,b)
         if m: a.remove(w); b.remove(m)
     return a,b
+
+_WEAK = "\u0627\u0648\u064a"          # ا و ي
+def _skel(w):
+    """The consonant skeleton of a word: short vowels and the weak letters dropped, hamza forms and
+    ta-marbuta folded, so a spelling variant of the same word lands on one skeleton."""
+    w=(w or "")
+    w=re.sub(r"[\u064b-\u0652\u0670\u0640]","",w)
+    for a,b in (("\u0623","\u0627"),("\u0625","\u0627"),("\u0622","\u0627"),("\u0649","\u064a"),("\u0626","\u064a"),("\u0624","\u0648"),("\u0629","\u0647")):
+        w=w.replace(a,b)
+    return "".join(ch for ch in w if ch not in _WEAK)
+
+def _spell_pair(a,b):
+    """True when the two words are the same word written with a spelling difference: a prefix or suffix
+    relation, or a morphological variant (nakhil/nakhl, raqa'iq/raqaqat, mathun/tahun).
+    Never for a token carrying a digit: numbers, E-numbers, percentages, weights, quantities and dates
+    stay exact."""
+    if not a or not b or a==b: return False
+    if re.search(r"\d",a) or re.search(r"\d",b): return False
+    if _AR.search(a) or _AR.search(b):
+        sa,sb=_skel(a),_skel(b)
+        if len(sa)<3 or len(sb)<3: return False
+        if sa==sb: return True
+        short,long=(sa,sb) if len(sa)<=len(sb) else (sb,sa)
+        if len(long)-len(short)<=1 and (long.startswith(short) or long.endswith(short)): return True
+        if short[0]!=long[0]: return False
+        return _dist(sa,sb)<=1
+    if min(len(a),len(b))<4 or abs(len(a)-len(b))>2: return False
+    short,long=(a,b) if len(a)<=len(b) else (b,a)
+    if long.startswith(short) and len(short)>=4: return True
+    if short[0]!=long[0]: return False
+    return _dist(a,b)<=2
 def _gap_run(only_ref,only_lab,sw,lw):
     """True when one side simply never returned a run of words that the other side did: a read gap, not a
     finding about the product. Only when the run is at least two words, carries no digit or E-number, and
@@ -764,8 +795,21 @@ def compare(spec,lab):
                 if w not in lset and w not in only_ref: only_ref.append(w)
             if only_lab or only_ref:
                 only_ref,only_lab=_fuzzy_collapse(only_ref,only_lab)
-            if not only_lab and not only_ref:
+            spell=[]
+            if only_lab and only_ref:
+                _rest=[]
+                for w in only_ref:
+                    m=next((x for x in only_lab if _spell_pair(w,x)),None)
+                    if m is None: _rest.append(w)
+                    else:
+                        spell.append((w,m)); only_lab.remove(m)
+                only_ref=_rest
+            if not only_lab and not only_ref and not spell:
                 st,note,fix="Match","",""
+            elif not only_lab and not only_ref:
+                st="Spelling"
+                note="spelling only (reference/label): "+", ".join("%s/%s"%(a,b) for a,b in spell[:12])+((" +%d more"%(len(spell)-12)) if len(spell)>12 else "")
+                fix=""
             elif _gap_run(only_ref,only_lab,sw,lw):
                 st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
             else:
@@ -775,8 +819,9 @@ def compare(spec,lab):
                     return ", ".join(v[:12])+(" +%d more"%more if more>0 else "")
                 if only_lab: bits.append("words on the label that are not in the reference: "+_lst(only_lab))
                 if only_ref: bits.append("words in the reference that are not on the label: "+_lst(only_ref))
+                if spell: bits.append("spelling differences: "+", ".join("%s/%s"%(a,b) for a,b in spell[:12])+((" +%d more"%(len(spell)-12)) if len(spell)>12 else ""))
                 note=" | ".join(bits); fix=""
-            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0,hl_ref=only_ref,hl_lab=only_lab))
+            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0,hl_ref=only_ref,hl_lab=only_lab,spell=[list(x) for x in spell]))
     return rows
 
 def ref_warning(spec, lab):
