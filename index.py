@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08j")
+BUILD=os.environ.get("APP_BUILD","2026-12-08n")
 @app.after_request
 def _nocache(r):
     try:
@@ -293,7 +293,7 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
             if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
             if i+1<len(ps): continue
             if mx: raise hosted.RateWait(mx)
-            raise
+            raise hosted.Busy(hosted.busy_msg())
     if ch is None: raise RuntimeError("No reader available")
     if (ch.get("finish_reason") or "")=="length": raise ValueError("SHRINK")
     m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
@@ -412,12 +412,34 @@ def read_spec_text(text):
             if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
             if i+1<len(ps): continue
             if mx: raise hosted.RateWait(mx)
-            raise
+            raise hosted.Busy(hosted.busy_msg())
     if ch is None: raise RuntimeError("No reader available")
     m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
     if not m: raise ValueError("no json")
     d=json.loads(m.group(0))
     return _fill_origin(_cover_paste(_merge_read_rows(d.get("rows",[])),text),text)
+REF_FIELDS=[("Product Name","",""),("Allergens","",""),("Standard","",""),("Origin","",""),
+            ("Shelf Life","",""),("Pieces per box","",""),("Barcode","",""),("Net Weight","",""),
+            ("Production Date","",""),("Expiry Date","","")]
+def read_spec_any(path):
+    """Any written reference, not only a three-column table: a photo, a scan, a printed sheet, a label.
+    The same reader that reads a label pulls the fields out of it, so the spec slot never fails just
+    because the reference is not laid out as Field / English / Arabic."""
+    lab=hosted.read_hosted(path,{"fields":list(REF_FIELDS),"ingredients":[]})
+    rows=[]
+    f=(lab or {}).get("fields") or {}
+    for name,_,_ in REF_FIELDS:
+        v=f.get(name) or {}
+        en=str((v.get("en") or (None,0))[0] or "").strip()
+        ar=str((v.get("ar") or (None,0))[0] or "").strip()
+        if en or ar: rows.append({"field":name,"en":en,"ar":ar,"conf":1.0})
+    ing=(lab or {}).get("ingredients") or {}
+    aar=" ".join([str(x).strip() for x in (ing.get("ar") or []) if str(x).strip()])
+    aen=" ".join([str(x).strip() for x in (ing.get("en") or []) if str(x).strip()])
+    if aar or aen: rows.append({"field":"Ingredients","en":aen,"ar":aar,"conf":1.0})
+    if not rows: raise SpecEmpty("no spec rows")
+    return _spec_from_rows(rows)[0]
+
 def read_spec_image(path):
     sr=request.form.get("spec_rows") if request else None
     if sr:
@@ -799,6 +821,48 @@ def _merge_lab(lab,lab2,spec):
                 out["fields"][f]=got
     return out
 
+CU_SALT="closeup-v1"
+
+def _cu_spec(spec):
+    """The spec as plain JSON, so it can ride in the page and come back unchanged."""
+    return {"fields":[list(x) for x in ((spec or {}).get("fields") or [])],
+            "ingredients":[{"en":(x or {}).get("en") or "","ar":(x or {}).get("ar") or ""} for x in ((spec or {}).get("ingredients") or [])]}
+
+def _cu_token(spec,lab,names):
+    try:
+        return ser.dumps({"s":_cu_spec(spec),"l":lab,"n":names or {}},salt=CU_SALT)
+    except Exception:
+        return ""
+
+def _cu_pre(st):
+    """Turn a close-up page state back into what run_report needs: spec with its tuples, the reading, the names."""
+    spec=dict((st or {}).get("s") or {})
+    spec["fields"]=[tuple(x) for x in (spec.get("fields") or [])]
+    spec.pop("unclear_fields",None); spec.pop("unclear_vals",None)
+    return {"spec":spec,"lab":(st or {}).get("l") or {},"nm":(st or {}).get("n") or {},"img":(st or {}).get("img") or ""}
+
+def _cu_card(spec,lab,names,L):
+    """One optional extra photo of just the tail, offered only when the ingredients line still came back short.
+    The result above it stands whether he takes it or not, so it can never block or fail the check."""
+    try: miss=int(lab.get("spec_missing") or 0)
+    except Exception: miss=0
+    if miss<=0: return ""
+    tok=_cu_token(spec,lab,names)
+    if not tok or len(tok)>200000: return ""
+    ar=(L!="en")
+    h='<div class=card style="margin-top:16px;border:2px solid #1a3a5c">'
+    h+='<h3>'+("\u0622\u062e\u0631 \u062c\u0632\u0621 \u0645\u0646 \u0633\u0637\u0631 \u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a \u0644\u0633\u0647 \u0646\u0627\u0642\u0635" if ar else "The end of the ingredients line is still short")+'</h3>'
+    h+='<p>'+("\u0644\u0648 \u062a\u062d\u0628\u060c \u0635\u0648\u0651\u0631 \u0622\u062e\u0631 \u062c\u0632\u0621 \u0645\u0646 \u0633\u0637\u0631 \u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a \u0644\u0648\u062d\u062f\u0647 \u0648\u0639\u0646 \u0642\u0631\u0628: \u0642\u0631\u0651\u0628 \u0627\u0644\u0643\u0627\u0645\u064a\u0631\u0627 \u0639\u0644\u0649 \u0622\u062e\u0631 \u0633\u0637\u0631\u064a\u0646 \u0648\u062e\u0644\u0651\u064a\u0647\u0645 \u064a\u0645\u0644\u0648\u0627 \u0627\u0644\u0635\u0648\u0631\u0629\u060c \u0645\u0646 \u063a\u064a\u0631 \u0641\u0644\u0627\u0634." if ar else
+                "If you like, photograph just the end of the ingredients line up close: fill the frame with the last two lines, no flash.")+'</p>'
+    h+='<form method=post action="/check" enctype="multipart/form-data">'
+    h+='<input type=hidden name=cu_state value="'+html.escape(tok)+'">'
+    h+='<label>'+("\u0635\u0648\u0631\u0629 \u0627\u0644\u0642\u0631\u064a\u0628" if ar else "Close-up photo")+'</label>'
+    h+='<input type=file name=closeup accept="image/*" capture="environment" required>'
+    h+='<div style="margin-top:10px"><button type=submit>'+("\u0627\u0642\u0631\u0623 \u0635\u0648\u0631\u0629 \u0627\u0644\u0642\u0631\u064a\u0628" if ar else "Read the close-up")+'</button></div>'
+    h+='<p class=note style="margin-top:8px">'+("\u062e\u0637\u0648\u0629 \u0627\u062e\u062a\u064a\u0627\u0631\u064a\u0629: \u0627\u0644\u0646\u062a\u064a\u062c\u0629 \u0627\u0644\u0644\u064a \u0641\u0648\u0642 \u0643\u0627\u0645\u0644\u0629 \u0645\u0646 \u063a\u064a\u0631\u0647\u0627." if ar else "Optional: the result above is complete without it.")+'</p>'
+    h+='</form></div>'
+    return h
+
 def _read_best(path,spec):
     """Read the label once. Only if that reading comes back short against the spec does it read again,
     and then it reads just the tail of the ingredients block as one enlarged band and folds it in.
@@ -1000,9 +1064,15 @@ def _rwtext(code,L):
         _,a,b=code.split(":")
         return ("المواصفة تسرد %s مكونًا والملصق يسرد %s"%(a,b)) if L=="ar" else ("the reference lists %s ingredients and the label lists %s"%(a,b))
     return code
-def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None):
-    kind,payload=label_input(label_path)
-    if kind=="image":
+def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None):
+    if pre:
+        kind,payload="image",""; lab=pre.get("lab") or {}; limg=pre.get("img") or ""
+        if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+    else:
+        kind,payload=label_input(label_path)
+    if pre:
+        pass
+    elif kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
         shown=_upright(payload)
@@ -1044,10 +1114,12 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"] not in ("Match","Reference")]
     pp=_photo_panel(rows,lab,L0) if kind=="image" else ""
+    try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
+    except Exception: cu=""
     out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
-    if pp:
+    if pp or cu:
         hd="<h3>"+T("all",L0)+"</h3>"
-        out=out.replace(hd,pp+hd,1)
+        out=out.replace(hd,pp+cu+hd,1)
     return out
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
@@ -1067,8 +1139,67 @@ def _reader_busy_page(secs=0):
     two=len(hosted.providers())>1
     h=T("rb_h2") if two else T("rb_h"); p=T("rb_p2") if two else T("rb_p")
     return _err_page(h,p,[T("rb_b1"),T("rb_b2")],extra=extra)
+def _cu_page(st,note="",ok=False):
+    """Show the result he already had, unchanged, with one line about the close-up. Never an error page."""
+    try:
+        pre=_cu_pre(st)
+        h=run_report(None,pre["spec"],None,None,names=pre.get("nm") or {},pre=pre)
+        if note:
+            cls="card" if ok else "warn"
+            box='<div class=%s style="margin-top:12px">%s</div>'%(cls,html.escape(note))
+            h=h.replace("<main>","<main>"+box,1)
+        return h
+    except Exception:
+        return _err_page(T("err"),html.escape(note or ""),())
+
+def _closeup_check():
+    """One extra photo of just the tail, read on its own and folded into the reading already shown.
+    Any problem here leaves the previous result standing: this step can never fail a check."""
+    ar=(lang()!="en")
+    try:
+        st=ser.loads(request.form.get("cu_state",""),salt=CU_SALT,max_age=7*24*3600)
+    except Exception:
+        st=None
+    if not st:
+        return _err_page(("\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0627\u0644\u0635\u0641\u062d\u0629" if ar else "This page has expired"),
+                         ("\u0627\u0639\u0645\u0644 \u0627\u0644\u0641\u062d\u0635 \u0645\u0646 \u062c\u062f\u064a\u062f \u0645\u0646 \u0627\u0644\u0635\u0641\u062d\u0629 \u0627\u0644\u0631\u0626\u064a\u0633\u064a\u0629." if ar else "Run the check again from the home page"),()),400
+    d=tempfile.mkdtemp()
+    try:
+        pre=_cu_pre(st); spec=pre["spec"]
+        f=request.files.get("closeup") or request.files.get("closeup_cam")
+        if not (f and f.filename):
+            return _cu_page(st,("\u0645\u0641\u064a\u0634 \u0635\u0648\u0631\u0629 \u0648\u0635\u0644\u062a\u060c \u0627\u0644\u0646\u062a\u064a\u062c\u0629 \u0632\u064a \u0645\u0627 \u0647\u064a." if ar else "No photo arrived, the result is unchanged."))
+        ext=os.path.splitext(f.filename)[1].lower() or ".jpg"
+        if ext not in LABEL_ANY:
+            return _cu_page(st,("\u0627\u0644\u0645\u0644\u0641 \u0645\u0634 \u0635\u0648\u0631\u0629\u060c \u0627\u0644\u0646\u062a\u064a\u062c\u0629 \u0632\u064a \u0645\u0627 \u0647\u064a." if ar else "That file is not a photo, the result is unchanged."))
+        p=os.path.join(d,"closeup"+ext); f.save(p)
+        bad=("\u0645\u0634 \u0642\u0627\u062f\u0631 \u0623\u0642\u0631\u0623 \u0635\u0648\u0631\u0629 \u0627\u0644\u0642\u0631\u064a\u0628 \u062f\u0644\u0648\u0642\u062a\u064a\u060c \u0627\u0644\u0646\u062a\u064a\u062c\u0629 \u0632\u064a \u0645\u0627 \u0647\u064a." if ar else "I could not read the close-up just now, the result is unchanged.")
+        try:
+            lab2=_cached_read(p,spec)
+            if _read_score(lab2)<=0: raise RuntimeError("empty")
+            lab3=_merge_lab(pre["lab"],lab2,spec)
+        except Exception:
+            return _cu_page(st,bad)
+        try: lab3["spec_missing"]=_missing_from_spec(lab3,spec)
+        except Exception: pass
+        try: lab3["reads"]=int((pre["lab"] or {}).get("reads") or 1)+1
+        except Exception: pass
+        lab3["reader"]=((pre["lab"] or {}).get("reader") or "")+(" \u00b7 +1 \u0642\u0631\u0627\u0621\u0629 \u0642\u0631\u064a\u0628\u0629" if ar else " \u00b7 +1 close-up read")
+        try:
+            shown=_upright(p); data=base64.b64encode(open(shown,"rb").read()).decode()
+            mime="image/png" if shown.endswith(".png") else "image/jpeg"
+            limg='<img src="data:%s;base64,%s">'%(mime,data)
+        except Exception:
+            limg=pre.get("img") or ""
+        st2={"s":_cu_spec(spec),"l":lab3,"n":pre.get("nm") or {},"img":limg}
+        return _cu_page(st2,("\u0642\u0631\u0623\u062a \u0635\u0648\u0631\u0629 \u0627\u0644\u0642\u0631\u064a\u0628 \u0648\u0636\u0645\u0651\u062a\u0647\u0627 \u0644\u0644\u0646\u062a\u064a\u062c\u0629." if ar else "I read the close-up and folded it into the result."),ok=True)
+    finally:
+        import shutil; shutil.rmtree(d,ignore_errors=True)
+
 @app.route("/check",methods=["POST"])
 def check():
+    if request.form.get("cu_state"):
+        return _closeup_check()
     if request.form.get("product_id"):
         return check_product_fn(request.form["product_id"])
     d=tempfile.mkdtemp(); paths={}; nm={}
@@ -1093,13 +1224,18 @@ def check():
             if paths[_k].lower().endswith(_IMG_EXT):
                 _why,_w,_h=_clarity(paths[_k])
                 if _why: return _err_page(*_rej(_why,_k,_w)),400
-        if paths["spec"].lower().endswith(_IMG_EXT): spec,srows=read_spec_image(paths["spec"])
+        if paths["spec"].lower().endswith(_IMG_EXT):
+            try:
+                spec=read_spec_any(paths["spec"]); srows=None
+                if len(spec.get("fields") or [])<2 and not (spec.get("ingredients") or []): raise SpecEmpty("thin")
+            except SpecEmpty: spec,srows=read_spec_image(paths["spec"])
         elif paths["spec"].lower().endswith(".pdf"):
             try: spec=parse_spec(paths["spec"])
             except ValueError as pe:
                 if "No table found" not in str(pe): raise
                 paths["spec"]=_pdf_to_img(paths["spec"])
-                spec,srows=read_spec_image(paths["spec"])
+                try: spec,srows=read_spec_image(paths["spec"])
+                except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
         else: spec=parse_spec(paths["spec"])
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
@@ -1115,9 +1251,13 @@ def check():
             out=out.replace("<main>","<main>"+b,1)
         return out
     except Exception as e:
+        _m=str(e)
+        if any(c in _m for c in ("returned 4","returned 5","UNAVAILABLE","high demand","API key","quota","exceeded","No reader key","No reader available")):
+            return _reader_busy_page(0),400
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
+        if isinstance(e,hosted.Busy): return _reader_busy_page(0),400
         return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
     finally:
         import shutil; shutil.rmtree(d,ignore_errors=True)
@@ -1134,5 +1274,3 @@ def export():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
-
-
