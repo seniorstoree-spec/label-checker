@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08f")
+BUILD=os.environ.get("APP_BUILD","2026-12-08g")
 @app.after_request
 def _nocache(r):
     try:
@@ -291,7 +291,7 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
             break
         except (hosted.Busy,hosted.RateWait,RuntimeError) as ex:
             if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
-            if i+1<len(ps): continue
+            if i+1x3Clen(ps): continue
             if mx: raise hosted.RateWait(mx)
             raise
     if ch is None: raise RuntimeError("No reader available")
@@ -318,7 +318,7 @@ def _norm_cell(s):
     t=(s or "").replace("\u0640","")
     for a,b in (("\u0623","\u0627"),("\u0625","\u0627"),("\u0622","\u0627"),("\u0649","\u064a"),("\u0629","\u0647")):
         t=t.replace(a,b)
-    return "".join(ch for ch in t if ch.isalnum() and not ("\u064b"<=ch<="\u0652"))
+    return "".join(ch for ch in t if ch.isalnum() and not ("\u064b"x3C=chx3C="\u0652"))
 def _strip_lead_marks(v):
     """A bullet or dash in front of a value is the sheet's layout, not part of the value."""
     return (v or "").strip().lstrip("\u2022\u00b7*-\u2013\u2014").strip()
@@ -328,7 +328,7 @@ def _strip_self_label(f,v):
     if m and _fkey(m.group(1))==_fkey(f): return m.group(2).strip()
     return v
 def _latin(s):
-    return sum(1 for ch in s if "a"<=ch.lower()<="z")>sum(1 for ch in s if "\u0600"<=ch<="\u06ff")
+    return sum(1 for ch in s if "a"x3C=ch.lower()x3C="z")>sum(1 for ch in s if "\u0600"x3C=chx3C="\u06ff")
 def _merge_read_rows(raw):
     """The same field name twice in one read is one value cut in two, not a duplicate: keep both halves instead of dropping one."""
     out=[];pos={}
@@ -364,7 +364,7 @@ def _cover_paste(rows,text):
         f=(m.group(1).strip() if m else "")
         body=(m.group(2).strip() if m else L)
         n=_norm_cell(body)
-        if len(n)<3: continue
+        if len(n)x3C3: continue
         if any(n in _norm_cell(r["en"]+" "+r["ar"]) for r in rows): continue
         frag=[r for r in rows if _norm_cell(r["en"]+" "+r["ar"]) and _norm_cell(r["en"]+" "+r["ar"]) in n]
         if frag and sum(len(_norm_cell(r["en"]+" "+r["ar"])) for r in frag)>=0.75*len(n): continue
@@ -392,7 +392,7 @@ def _fill_origin(rows,text):
     if not m: return rows
     v=m.group(1).strip(" .-\u060c\u061b")
     v=_re.sub(r"\s*(?:\u0645\.?\s*\u0645\.?\s*\u0645\.?|\u0645\u0645\u0645)\s*$","",v).strip()
-    if len(v)<2: return rows
+    if len(v)x3C2: return rows
     col="en" if _latin(v) else "ar"
     rows.append({"field":"Origin" if col=="en" else "\u0628\u0644\u062f \u0627\u0644\u0645\u0646\u0634\u0623","en":v if col=="en" else "","ar":v if col=="ar" else "","conf":0.9})
     return rows
@@ -410,7 +410,7 @@ def read_spec_text(text):
             ch=hosted._post(url,os.environ[keyenv],body,p)["choices"][0]; break
         except (hosted.Busy,hosted.RateWait,RuntimeError) as ex:
             if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
-            if i+1<len(ps): continue
+            if i+1x3Clen(ps): continue
             if mx: raise hosted.RateWait(mx)
             raise
     if ch is None: raise RuntimeError("No reader available")
@@ -483,8 +483,8 @@ def authed():
 @app.before_request
 def gate():
     return
-LOGIN="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b></header><main><div class=card style="max-width:420px;margin:auto"><form method=post>
-<label>{{T("pw")}}</label><input type=password name=pw autofocus required><p><button>{{T("enter")}}</button></p>{% if bad %}<div class=warn>{{T("badpw")}}</div>{% endif %}</form></div></main>"""
+LOGIN="""x3C!doctype html>x3Chtml lang="{{L}}" dir="{{D}}">x3Cmeta charset=utf-8>x3Cmeta name=viewport content="width=device-width">x3Cstyle>{{css|safe}}x3C/style>x3Cheader>x3Ca class="sw noprint" href="/lang?l={{OL}}">{{OLN}}x3C/a>x3Cb>{{T("title")}}x3C/b>x3C/header>x3Cmain>x3Cdiv class=card style="max-width:420px;margin:auto">x3Cform method=post>
+x3Clabel>{{T("pw")}}x3C/label>x3Cinput type=password name=pw autofocus required>x3Cp>x3Cbutton>{{T("enter")}}x3C/button>x3C/p>{% if bad %}x3Cdiv class=warn>{{T("badpw")}}x3C/div>{% endif %}x3C/form>x3C/div>x3C/main>"""
 def ctx():
     L=lang(); return dict(spj=hosted.SPEC_JS,css=CSS,L=L,D="rtl" if L=="ar" else "ltr",T=T,OL="en" if L=="ar" else "ar",OLN="English" if L=="ar" else "العربية",B=BUILD)
 @app.route("/lang")
@@ -503,19 +503,19 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
-<div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
-<div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec><input type=file id=spc name=spec_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=spc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn1></span>
-{% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
-<div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label><input type=file id=lbc name=label_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=lbc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn2></span></div></div>
-<div class=qc-save id=svw><label class=qs-l><input type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}</label>
-<div id=svf hidden class=qs-f><input type=text id=svn name=save_name maxlength=120 placeholder="{{T('qs_name')}}"><input type=text name=save_code maxlength=60 placeholder="{{T('qs_code')}}"></div></div>
-<div class=qc-go><button id=b>{{T("check")}}</button> <small id=s></small></div>
-<div class=qc-steps>{% for x in qst %}<span>{{x}}</span>{% endfor %}</div></form>
-</div>
-<script>{{spj|safe}}</script><script>
+HOME="""x3C!doctype html>x3Chtml lang="{{L}}" dir="{{D}}">x3Cmeta charset=utf-8>x3Cmeta name=viewport content="width=device-width">x3Cstyle>{{css|safe}}x3C/style>x3Cheader>x3Ca class="sw noprint" href="/lang?l={{OL}}">{{OLN}}x3C/a>x3Cb>{{T("title")}}x3C/b> x3Csmall style="color:#ffd54f;font-weight:700">{{B}}x3C/small> &nbsp; x3Ca href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}x3C/a>x3C/header>x3Cdiv class=layout>x3Caside class=side>{{sb|safe}}x3C/aside>x3Cdiv class=content>
+x3Cdiv class=card>x3Ch2 class=qc-h>&#9889; {{T("qc_h")}}x3C/h2>x3Cp class=qc-s>{{T("qc_s")}}x3C/p>x3Cform id=f method=post action=/check enctype=multipart/form-data>
+x3Cdiv class=qc-grid>x3Cdiv class=qc-box id=bx1>x3Cspan class=qc-n>1x3C/span>x3Clabel for=sp>{{T("qc_1")}}x3C/label>x3Csmall>{{T("qc_any")}}x3C/small>x3Cinput type=file id=sp name=spec>x3Cinput type=file id=spc name=spec_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">x3Cbr>x3Clabel for=spc class="btn qc-cam">{{T("shoot")}}x3C/label>x3Cspan class=qc-fn id=fn1>x3C/span>
+{% if groups %}x3Clabel for=pd style="margin-top:12px">{{T("qp_l")}}x3C/label>x3Cselect id=pd class=dsel>x3Coption value="">{{T("qp_dept")}}x3C/option>{% for g in groups %}x3Coption value="{{loop.index0}}">{{g.name or T("qp_nodept")}}x3C/option>{% endfor %}x3C/select>x3Cselect id=pp name=product_id class=dsel hidden style="margin-top:6px">x3C/select>x3Csmall id=ph hidden>{{T("qp_hint")}}x3C/small>{% endif %}x3C/div>
+x3Cdiv class=qc-box id=bx2>x3Cspan class=qc-n>2x3C/span>x3Clabel for=lab>{{T("qc_2")}}x3C/label>x3Csmall>{{T("qc_any2")}}x3C/small>x3Cinput type=file id=lab name=label>x3Cinput type=file id=lbc name=label_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">x3Cbr>x3Clabel for=lbc class="btn qc-cam">{{T("shoot")}}x3C/label>x3Cspan class=qc-fn id=fn2>x3C/span>x3C/div>x3C/div>
+x3Cdiv class=qc-save id=svw>x3Clabel class=qs-l>x3Cinput type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}x3C/label>
+x3Cdiv id=svf hidden class=qs-f>x3Cinput type=text id=svn name=save_name maxlength=120 placeholder="{{T('qs_name')}}">x3Cinput type=text name=save_code maxlength=60 placeholder="{{T('qs_code')}}">x3C/div>x3C/div>
+x3Cdiv class=qc-go>x3Cbutton id=b>{{T("check")}}x3C/button> x3Csmall id=s>x3C/small>x3C/div>
+x3Cdiv class=qc-steps>{% for x in qst %}x3Cspan>{{x}}x3C/span>{% endfor %}x3C/div>x3C/form>
+x3C/div>
+x3Cscript>{{spj|safe}}x3C/script>x3Cscript>
 const f=document.getElementById('f');const LOWW={{T('lowpic')|tojson}};
-function lowWarn(e,x){const box=document.getElementById(x);let w=box.querySelector('.qc-low');const file=e.files[0];if(!file||!(file.type||'').startsWith('image/')){if(w)w.remove();return;}createImageBitmap(file).then(b=>{if(b.width<1500){if(!w){w=document.createElement('div');w.className='qc-low';w.style.cssText='background:#b71c1c;color:#fff;font-weight:700;padding:8px;border-radius:8px;font-size:13px;line-height:1.5';box.appendChild(w);}w.textContent=LOWW.replace('{w}',b.width);}else if(w)w.remove();}).catch(()=>{});}
+function lowWarn(e,x){const box=document.getElementById(x);let w=box.querySelector('.qc-low');const file=e.files[0];if(!file||!(file.type||'').startsWith('image/')){if(w)w.remove();return;}createImageBitmap(file).then(b=>{if(b.widthx3C1500){if(!w){w=document.createElement('div');w.className='qc-low';w.style.cssText='background:#b71c1c;color:#fff;font-weight:700;padding:8px;border-radius:8px;font-size:13px;line-height:1.5';box.appendChild(w);}w.textContent=LOWW.replace('{w}',b.width);}else if(w)w.remove();}).catch(()=>{});}
 [['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);lowWarn(e,x);});});
 [['spc','fn1','bx1','sp'],['lbc','fn2','bx2','lab']].forEach(([i,n,x,m])=>{const c=document.getElementById(i);if(!c)return;c.addEventListener('change',()=>{if(!c.files[0])return;document.getElementById(n).textContent='\u2713 '+c.files[0].name;document.getElementById(x).classList.add('has');lowWarn(c,x);try{const d=new DataTransfer();d.items.add(c.files[0]);document.getElementById(m).files=d.files;}catch(e){}});});
 const G={{gj|safe}};const pd=document.getElementById('pd'),pp=document.getElementById('pp');
@@ -534,8 +534,8 @@ await shrink(document.getElementById('lab'),'label',2000);await shrink(document.
 for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getElementById(ci);if(c&&c.files&&c.files[0]){try{fd.set(nm+'_orig',c.files[0],c.files[0].name||nm);}catch(x){}await shrink(c,nm,2000);}}
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
-</script></div></div>"""
-_HL_SPLIT=_re.compile(r"[^\s()\[\]{}«»<>\"'.,،;؛:!?؟\-–—_/\\|•*+=~^%$#@&…\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]+")
+x3C/script>x3C/div>x3C/div>"""
+_HL_SPLIT=_re.compile(r"[^\s()\[\]{}«»x3C>\"'.,،;؛:!?؟\-–—_/\\|•*+=~^%$#@&…\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]+")
 _HL_INV=_re.compile(r"[\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]")
 _HL_GAP=_re.compile(r"^[\s\-–—_]*$")
 def _hl(text,words,cls):
@@ -553,7 +553,7 @@ def _hl(text,words,cls):
     clean="".join(clean)
     toks=[(m.start(),m.end()) for m in _HL_SPLIT.finditer(clean)]
     spans=[]; i=0
-    while i<len(toks):
+    while ix3Clen(toks):
         hit=None
         for n in (3,2,1):
             if i+n>len(toks): continue
@@ -569,41 +569,41 @@ def _hl(text,words,cls):
     out=[]; last=0
     for s0,e0 in spans:
         a,b=idx[s0],idx[e0-1]+1
-        if a<last: continue
+        if ax3Clast: continue
         out.append(html.escape(text[last:a]))
-        out.append('<span class="%s">%s</span>'%(cls,html.escape(text[a:b])))
+        out.append('x3Cspan class="%s">%sx3C/span>'%(cls,html.escape(text[a:b])))
         last=b
     out.append(html.escape(text[last:]))
     return "".join(out)
 def tbl(rows,L="ar"):
     th=TX["th"][1 if L=="ar" else 0]
-    o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
+    o="x3Ctable>x3Ctr>"+"".join(f"x3Cth>{h}x3C/th>" for h in th)+"x3C/tr>"
     for r in rows:
         ar="rtl" if r["lang"]=="ar" else "ltr"
-        lab='<i style="color:#6a1b9a">'+html.escape(T("unclear",L))+"</i>" if r["status"]=="Unreadable" else html.escape(r["label"])
+        lab='x3Ci style="color:#6a1b9a">'+html.escape(T("unclear",L))+"x3C/i>" if r["status"]=="Unreadable" else html.escape(r["label"])
         spc=_hl(r["spec"],r.get("hl_ref"),"dref") if r.get("hl_ref") else html.escape(r["spec"])
         lbc=lab if (r["status"]=="Unreadable" or not r.get("hl_lab")) else _hl(r["label"],r.get("hl_lab"),"dlab")
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
-    o+="</table>"
+        o+=f'x3Ctr>x3Ctd>{html.escape(tfield(r["field"],L))}x3C/td>x3Ctd class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}x3C/td>x3Ctd class="{ar}">{spc}x3C/td>x3Ctd class="{ar}">{lbc}x3C/td>x3Ctd>x3Cspan class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}x3C/span>x3C/td>x3Ctd class=note>{html.escape(tn(r["note"],L))}{"x3Cbr>x3Cb>"+T("sugg",L)+":x3C/b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}x3C/td>x3C/tr>'
+    o+="x3C/table>"
     if any(r.get("hl_ref") or r.get("hl_lab") for r in rows):
-        o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة وليست على الملصق &nbsp;·&nbsp; الأزرق: كلمات على الملصق وليست في المواصفة" if L=="ar" else "Red: words in the reference that are not on the label &nbsp;·&nbsp; Blue: words on the label that are not in the reference")+'</div>'
+        o+='x3Cdiv class="hleg">'+("الأحمر: كلمات في المواصفة وليست على الملصق &nbsp;·&nbsp; الأزرق: كلمات على الملصق وليست في المواصفة" if L=="ar" else "Red: words in the reference that are not on the label &nbsp;·&nbsp; Blue: words on the label that are not in the reference")+'x3C/div>'
     return o
 def sr_html(srows):
     L=lang(); th=TX["sr_h"][1 if L=="ar" else 0]
-    o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
+    o="x3Ctable>x3Ctr>"+"".join(f"x3Cth>{h}x3C/th>" for h in th)+"x3C/tr>"
     for x in srows:
         c=float(x.get("rawconf",x.get("conf")) or 0)
-        tag=('<span class=gtag>'+T("sr_g",L)+"</span>") if c<0.6 else ""
-        o+='<tr><td>%s</td><td class=ltr>%s</td><td class=rtl>%s</td><td>%s</td></tr>'%(html.escape(tfield(x.get("field") or "",L)),html.escape(x.get("en") or ""),html.escape(x.get("ar") or ""),tag)
-    return o+"</table>"
-REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
-<form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
-<button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
-<div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
-{% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
+        tag=('x3Cspan class=gtag>'+T("sr_g",L)+"x3C/span>") if cx3C0.6 else ""
+        o+='x3Ctr>x3Ctd>%sx3C/td>x3Ctd class=ltr>%sx3C/td>x3Ctd class=rtl>%sx3C/td>x3Ctd>%sx3C/td>x3C/tr>'%(html.escape(tfield(x.get("field") or "",L)),html.escape(x.get("en") or ""),html.escape(x.get("ar") or ""),tag)
+    return o+"x3C/table>"
+REP="""x3C!doctype html>x3Chtml lang="{{L}}" dir="{{D}}">x3Cmeta charset=utf-8>x3Cmeta name=viewport content="width=device-width">x3Cstyle>{{css|safe}}x3C/style>x3Cheader class=noprint>x3Ca class="sw noprint" href="/lang?l={{OL}}">{{OLN}}x3C/a>x3Cb>{{T("title")}}x3C/b> x3Csmall style="color:#ffd54f;font-weight:700">{{B}}x3C/small> &nbsp;
+x3Cform method=post action=/export style="display:inline">x3Cinput type=hidden name=rows value="{{rj}}">x3Cinput type=hidden name=ui value="{{L}}">x3Cbutton style="background:#2e7d32">{{T("export")}}x3C/button>x3C/form>
+x3Cbutton style="background:#555" onclick="print()">{{T("print")}}x3C/button> x3Ca class=btn style="background:#555" href=/>{{T("new")}}x3C/a>x3C/header>x3Cmain>
+x3Cdiv class=top>x3Cdiv class=card>x3Csmall>{{T("uploaded")}}x3C/small>x3Cbr>{{img|safe}}x3C/div>x3Cdiv style="flex:1;min-width:320px">x3Cdiv class="card sum">x3Cb>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}x3C/b> &nbsp;x3Csmall>{{T("reader")}}: {{reader}}x3C/small>x3Cbr>x3Cbr>
+{% for lab,col,c in cnt %}x3Cspan style="background:{{col}}">{{lab}}: {{c}}x3C/span>{% endfor %}
 
-{% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}</main>"""
+{% if ul %}x3Cdiv class=warn>{{ul}}x3C/div>{% endif %}{% if us %}x3Cdiv class=warn>{{us}}x3C/div>{% endif %}{% if lr %}x3Cdiv class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}x3C/div>{% endif %}x3C/div>
+x3Ch3>{{T("attn")}}x3C/h3>{{tbl(issues,L)|safe}}x3C/div>x3C/div>{% if refs %}x3Cdiv class=card style="margin-top:16px">x3Ch3>{{T("lib_ref")}} {{pname}}x3C/h3>x3Cdiv class=top>{% for u in refs %}x3Cimg src="{{u}}">{% endfor %}x3C/div>x3C/div>{% endif %}{% if srows %}x3Cdiv class=card style="margin-top:16px">x3Ch3>{{srt}}x3C/h3>{% if lr %}x3Cdiv class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}x3C/div>{% endif %}x3Cdiv class=top>{% if sdata %}x3Cdiv>x3Csmall>{{T("sr_img")}}x3C/small>x3Cbr>x3Cimg src="{{sdata}}">x3C/div>{% endif %}x3Cdiv style="flex:1;min-width:320px">{{sr|safe}}x3C/div>x3C/div>x3C/div>{% endif %}{% if mtext %}x3Cdiv class=card style="margin-top:16px">x3Ch3>{{T("man_ref_t")}}x3C/h3>x3Cpre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}x3C/pre>x3C/div>{% endif %}x3Ch3>{{T("all")}}x3C/h3>{{tbl(rows,L)|safe}}x3C/main>"""
 @app.route("/")
 def home():
     import storage
@@ -613,7 +613,7 @@ def home():
         un=[p for p in ps if not p.get("dept")]
         if un: groups.append({"name":"","items":un})
     except Exception: groups=[]
-    gj=json.dumps([{"name":g["name"],"items":[{"id":p["id"],"name":p["name"],"code":p.get("code",""),"spec":bool(p.get("spec"))} for p in g["items"]]} for g in groups]).replace("</","<\\/")
+    gj=json.dumps([{"name":g["name"],"items":[{"id":p["id"],"name":p["name"],"code":p.get("code",""),"spec":bool(p.get("spec"))} for p in g["items"]]} for g in groups]).replace("x3C/","x3C\\/")
     return render_template_string(HOME,groups=groups,gj=gj,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
@@ -621,7 +621,7 @@ def _sha(p):
     import hashlib
     h=hashlib.sha256()
     with open(p,"rb") as f:
-        for b in iter(lambda: f.read(1<<20), b""): h.update(b)
+        for b in iter(lambda: f.read(1x3Cx3C20), b""): h.update(b)
     return h.hexdigest()
 def _img_size(path):
     try:
@@ -648,14 +648,14 @@ def _clarity(path):
     w,h=_img_size(path)
     if not w: return "",0,0
     m=max(w,h)
-    if m<REJ_MIN_PX: return "rej_small",w,h
+    if mx3CREJ_MIN_PX: return "rej_small",w,h
     try:
         from PIL import Image, ImageFilter, ImageStat
         im=Image.open(path).convert("L"); k=1000.0/m
-        if k<1: im=im.resize((max(1,int(w*k)),max(1,int(h*k))),Image.LANCZOS)
+        if kx3C1: im=im.resize((max(1,int(w*k)),max(1,int(h*k))),Image.LANCZOS)
         v=ImageStat.Stat(im.filter(ImageFilter.FIND_EDGES)).var[0]
     except Exception: v=None
-    if v is not None and v<REJ_MIN_EDGE: return "rej_blur",w,h
+    if v is not None and vx3CREJ_MIN_EDGE: return "rej_blur",w,h
     return "",w,h
 def _rej(key,slot,w):
     """The one short line shown when an upload is refused, naming the picture and what is wrong with it."""
@@ -703,30 +703,115 @@ def _read_score(lab):
     nw=sum(len((x or "").split()) for x in ing)
     return nf*20+nw
 READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
+BAND_GAP=float(os.environ.get("BAND_GAP","20") or "20")
+BAND_CAP=float(os.environ.get("BAND_CAP","110") or "110")
+BAND_MIN=int(os.environ.get("BAND_MIN","12") or "12")
+BAND_SPANS=[(0.08,0.34),(0.30,0.56),(0.50,0.80)]
+
+def _bands(path):
+    """Three overlapping slices of the photo, each enlarged so the print is big: the tail of the
+    ingredients line sits in the lowest slice, and the overlap means no line falls between two slices."""
+    from PIL import Image, ImageOps, ImageFilter
+    up=_upright(path); base=os.path.splitext(path)[0]; out=[]
+    try:
+        im=Image.open(up).convert("L"); w,h=im.size
+        for i,(a,b) in enumerate(BAND_SPANS):
+            c=im.crop((0,int(h*a),w,int(h*b)))
+            if c.width<20 or c.height<20: continue
+            k=max(1.0,2400.0/c.width)
+            c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
+            c=ImageOps.autocontrast(c,cutoff=2).filter(ImageFilter.UnsharpMask(radius=2,percent=150,threshold=3))
+            p="%s_b%d.jpg"%(base,i+1); c.save(p,quality=90); out.append(("band%d"%(i+1),p,i))
+    except Exception: pass
+    return out
+
+def _tight(path,a,b):
+    """A narrower slice of the same region, for a band whose first read came back mangled."""
+    from PIL import Image, ImageOps, ImageFilter
+    up=_upright(path); base=os.path.splitext(path)[0]; mid=(a+b)/2.0; pad=max(0.05,(b-a)*0.30)
+    try:
+        im=Image.open(up).convert("L"); w,h=im.size
+        c=im.crop((int(w*0.02),int(h*max(0.0,mid-pad)),int(w*0.98),int(h*min(1.0,mid+pad))))
+        if c.width<20 or c.height<20: return None
+        k=max(1.0,2600.0/c.width)
+        c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
+        c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.UnsharpMask(radius=2,percent=180,threshold=2))
+        p=base+"_t.jpg"; c.save(p,quality=90); return p
+    except Exception: return None
+
+def _ings_of(lab,lang):
+    v=((lab or {}).get("ingredients") or {}).get(lang) or []
+    if isinstance(v,str): v=[v]
+    return [str(x).strip() for x in v if str(x).strip()]
+
+def _seam(base,extra):
+    """Add only what the next band brings: find where its text starts inside the text already read,
+    so the overlap is not counted twice, and never repeat a word back to back."""
+    if not extra: return base
+    kb=[_fkey(x) for x in base]; ke=[_fkey(x) for x in extra]; cut=0
+    for n in range(min(6,len(ke)),1,-1):
+        for i in range(len(kb)-n,-1,-1):
+            if kb[i:i+n]==ke[:n]: cut=n; break
+        if cut: break
+    add=extra[cut:] if cut else [x for x in extra if _fkey(x) not in kb]
+    out=list(base)
+    for x in add:
+        if out and _fkey(out[-1])==_fkey(x): continue
+        out.append(x)
+    return out
+
 def _read_best(path,spec):
-    """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
-    routes=_prep(path)
+    """Read the label slice by slice instead of in one pass: three overlapping bands, each enlarged and
+    read on its own, then merged in printed order. A band that comes back mangled is re-read once from a
+    tighter crop and never accepted as it is. Past the time cap the remaining bands are left unread."""
+    t0=time.time(); bands=_bands(path)
     want=request.args.get("route") or request.form.get("route")
-    if want not in (None,""):
-        try: routes=[routes[int(want)]]
-        except Exception: pass
-    if want in (None,""): routes=routes[:2]
-    t0=time.time()
-    best=None; best_score=-1; best_name=""; last=None
-    for name,rp in routes:
-        if best is not None and time.time()-t0>35: break
-        try: lab=_cached_read(rp,spec)
+    if want not in (None,"") and str(want).isdigit() and 0<=int(want)<len(bands):
+        bands=[bands[int(want)]]
+    if not bands:
+        pre=_prep(path)
+        bands=[("whole",pre[0][1] if pre else path,0)]
+    labs=[]; names=[]; calls=0; last=None; unread=[]
+    for name,bp,si in bands:
+        if calls and time.time()-t0>BAND_CAP: unread.append(name); continue
+        if calls: time.sleep(BAND_GAP)
+        try:
+            lab=_cached_read(bp,spec); calls+=1
+            if _read_score(lab)<BAND_MIN and time.time()-t0<BAND_CAP-30:
+                time.sleep(BAND_GAP)
+                a,b=BAND_SPANS[si] if si<len(BAND_SPANS) else (0.3,0.7)
+                tp=_tight(path,a,b)
+                if tp:
+                    try:
+                        lab2=_cached_read(tp,spec); calls+=1
+                        if _read_score(lab2)>_read_score(lab): lab=lab2
+                    except Exception: pass
+            if _read_score(lab)<=0: unread.append(name); continue
+            labs.append(lab); names.append(name)
         except Exception as e:
-            last=e; continue
-        sc=_read_score(lab)
-        if sc>best_score: best,best_score,best_name=lab,sc,name
-        if sc>=READ_GOOD: break
-    if best is None:
+            last=e; unread.append(name)
+    if not labs:
         if last: raise last
         raise RuntimeError(T("lab_empty"))
-    best["reader"]=(best.get("reader") or "")+" · "+(T("route_used")%best_name if "%s" in T("route_used") else best_name)
-    best["route"]=best_name
-    return best
+    out={"fields":{},"ingredients":{"en":[],"ar":[]},"reader":""}
+    for lab in labs:
+        for lang in ("en","ar"):
+            out["ingredients"][lang]=_seam(out["ingredients"][lang],_ings_of(lab,lang))
+    for f,en,ar in spec["fields"]:
+        bestv=None; bestk=(-1,0)
+        for lab in labs:
+            v=(lab.get("fields") or {}).get(f) or {}
+            ta,ca=(v.get("ar") or (None,0)); te,ce=(v.get("en") or (None,0))
+            if not (ta or te): continue
+            k=(max(ca or 0,ce or 0),len(ta or "")+len(te or ""))
+            if k>bestk: bestv,bestk=v,k
+        out["fields"][f]=bestv or {"en":(None,0),"ar":(None,0)}
+    base=max(labs,key=_read_score)
+    out["reader"]=(base.get("reader") or "")+" · banded: %d bands, %d reads"%(len(names),calls)
+    out["route"]="bands("+",".join(names)+")"
+    if unread: out["unread"]=",".join(unread)
+    return out
+
 def _photo_panel(rows,lab,L):
     """What the reader did get, what it did not, and what to change in the photo. Shown only when the picture was the problem."""
     miss=[r for r in rows if r["status"]=="Unreadable"]
@@ -741,9 +826,9 @@ def _photo_panel(rows,lab,L):
     got=((lab or {}).get("ingredients") or {}).get("ar") or []
     gotxt=" ".join(x for x in got if x)[:900] or (lab.get("text") or "")[:900]
     ar=L=="ar"
-    h='<div class=card style="margin-top:16px;border:2px solid #b71c1c"><h3 style="color:#b71c1c">'+("ما قرأته من الصورة وما لم أقرأه" if ar else "What the photo gave and what it did not")+'</h3>'
-    h+='<p><b>'+("قرأت:" if ar else "Read:")+'</b> '+(html.escape(gotxt) if gotxt else ("لا شيء" if ar else "nothing"))+'</p>'
-    if empty: h+='<p><b>'+("لم أقرأ:" if ar else "Not read:")+'</b> '+html.escape("، ".join(empty) if ar else ", ".join(empty))+'</p>'
+    h='x3Cdiv class=card style="margin-top:16px;border:2px solid #b71c1c">x3Ch3 style="color:#b71c1c">'+("ما قرأته من الصورة وما لم أقرأه" if ar else "What the photo gave and what it did not")+'x3C/h3>'
+    h+='x3Cp>x3Cb>'+("قرأت:" if ar else "Read:")+'x3C/b> '+(html.escape(gotxt) if gotxt else ("لا شيء" if ar else "nothing"))+'x3C/p>'
+    if empty: h+='x3Cp>x3Cb>'+("لم أقرأ:" if ar else "Not read:")+'x3C/b> '+html.escape("، ".join(empty) if ar else ", ".join(empty))+'x3C/p>'
     tips=(["املأ الكادر بالملصق: قرّب الكاميرا حتى يشغل الملصق الصورة كلها",
            "صوّر عموديًا على الملصق، لا بزاوية: خلّي الكاميرا موازية للسطح",
            "ابعد الفلاش وتجنّب اللمعان: غيّر زاوية التصوير لو ظهر بريق على السطح",
@@ -752,7 +837,7 @@ def _photo_panel(rows,lab,L):
            "Shoot straight on, not at an angle: keep the camera parallel to the surface",
            "No flash and no glare: change the angle if the surface throws a highlight",
            "Use soft side light instead of direct ceiling light"])
-    h+='<p style="margin-bottom:4px"><b>'+("غيّر الصورة هكذا:" if ar else "Change the photo like this:")+'</b></p><ul style="line-height:1.9;padding-inline-start:20px;margin:0">'+''.join('<li>'+t+'</li>' for t in tips)+'</ul></div>'
+    h+='x3Cp style="margin-bottom:4px">x3Cb>'+("غيّر الصورة هكذا:" if ar else "Change the photo like this:")+'x3C/b>x3C/p>x3Cul style="line-height:1.9;padding-inline-start:20px;margin:0">'+''.join('x3Cli>'+t+'x3C/li>' for t in tips)+'x3C/ul>x3C/div>'
     return h
 def _cap_rows(rows,path):
     """Hold every read confidence at or below what the pixels can support. Stored rows stay raw; the cap is applied on the way out."""
@@ -763,7 +848,7 @@ def _cap_rows(rows,path):
         except Exception: xc=0.0
         x["rawconf"]=xc
         x["conf"]=min(xc,c) if xc else c
-        if w<1600 and len((x.get("en") or "")+(x.get("ar") or ""))>140: x["conf"]=min(x["conf"],0.4)
+        if wx3C1600 and len((x.get("en") or "")+(x.get("ar") or ""))>140: x["conf"]=min(x["conf"],0.4)
         x["lowres"]=True
     return rows,c,w,h
 def _pdf_to_img(path,dpi=300,maxpx=2000):
@@ -902,7 +987,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         shown=_upright(payload)
         data=base64.b64encode(open(shown,"rb").read()).decode()
         mime="image/png" if shown.endswith(".png") else "image/jpeg"
-        limg=f'<img src="data:{mime};base64,{data}">'
+        limg=f'x3Cimg src="data:{mime};base64,{data}">'
     else:
         if same_file:
             lab=lab_from_spec(spec)
@@ -912,7 +997,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             except EmptyExtract: lab=None
             if not lab: lab=hosted.read_hosted_text(payload,spec)
         if isinstance(lab,dict) and payload: lab.setdefault("text",payload)
-        limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
+        limg='x3Cdiv class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'x3C/div>'
     from checker import _loose
     if srows:                      # a spec line the sheet picture did not give clearly is not compared against anything
         uf,uv=set(),set()
@@ -927,7 +1012,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     lr=""
     if srows and spec_path:
         c,w,h=_ceiling(spec_path)
-        if c<0.6: lr=T("lowrep").replace("{w}",str(w))
+        if cx3C0.6: lr=T("lowrep").replace("{w}",str(w))
     nm=names or {}
     nu_lab=sum(1 for r in rows if r["status"]=="Unreadable" and not r.get("specside"))
     nu_spec=sum(1 for r in rows if r["status"]=="Unreadable" and r.get("specside"))
@@ -940,14 +1025,14 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     pp=_photo_panel(rows,lab,L0) if kind=="image" else ""
     out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if pp:
-        hd="<h3>"+T("all",L0)+"</h3>"
+        hd="x3Ch3>"+T("all",L0)+"x3C/h3>"
         out=out.replace(hd,pp+hd,1)
     return out
 def _err_page(h,p,bullets=(),extra=""):
-    return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
-<main><div class=card><h3>{{h}}</h3><p>{{p}}</p>{% if extra %}<p style="font-weight:700">{{extra}}</p>{% endif %}
-<ul style="line-height:2;padding-inline-start:20px;margin:10px 0">{% for b in bullets %}<li>{{b}}</li>{% endfor %}</ul>
-<div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class=btn href="/">{{again}}</a><button style="background:#555" onclick="history.back()">{{back}}</button></div></div></main></html>""",
+    return render_template_string("""x3C!doctype html>x3Chtml lang="{{L}}" dir="{{D}}">x3Cmeta charset=utf-8>x3Cmeta name=viewport content="width=device-width">x3Cstyle>{{css|safe}}x3C/style>
+x3Cmain>x3Cdiv class=card>x3Ch3>{{h}}x3C/h3>x3Cp>{{p}}x3C/p>{% if extra %}x3Cp style="font-weight:700">{{extra}}x3C/p>{% endif %}
+x3Cul style="line-height:2;padding-inline-start:20px;margin:10px 0">{% for b in bullets %}x3Cli>{{b}}x3C/li>{% endfor %}x3C/ul>
+x3Cdiv style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">x3Ca class=btn href="/">{{again}}x3C/a>x3Cbutton style="background:#555" onclick="history.back()">{{back}}x3C/button>x3C/div>x3C/div>x3C/main>x3C/html>""",
 h=h,p=p,extra=extra,bullets=list(bullets),again=T("again"),back=T("back"),**ctx())
 def _no_text_page(slot,name=""):
     sl=T("slot_spec") if slot=="spec" else T("slot_label")
@@ -1003,16 +1088,16 @@ def check():
             try:
                 pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),up["spec"],up["label"])
                 nm=html.escape(request.form["save_name"].strip()[:120])
-                b=f'<div class="saved noprint"><b>{T("qs_ok")}: {nm}</b> <a class=btn href="/p/{pid}">{T("qs_open")}</a>'+("".join(f"<br><small>{html.escape(x)}</small>" for x in probs))+'</div>'
+                b=f'x3Cdiv class="saved noprint">x3Cb>{T("qs_ok")}: {nm}x3C/b> x3Ca class=btn href="/p/{pid}">{T("qs_open")}x3C/a>'+("".join(f"x3Cbr>x3Csmall>{html.escape(x)}x3C/small>" for x in probs))+'x3C/div>'
             except Exception as e:
-                b=f'<div class=warn>{T("qs_bad")} {html.escape(str(e)[:200])}</div>'
-            out=out.replace("<main>","<main>"+b,1)
+                b=f'x3Cdiv class=warn>{T("qs_bad")} {html.escape(str(e)[:200])}x3C/div>'
+            out=out.replace("x3Cmain>","x3Cmain>"+b,1)
         return out
     except Exception as e:
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
-        return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
+        return render_template_string("x3C!doctype html>x3Chtml lang='{{L}}' dir='{{D}}'>x3Cmeta charset=utf-8>x3Cmeta name=viewport content='width=device-width'>x3Cstyle>{{css|safe}}x3C/style>x3Cmain>x3Cdiv class=card>x3Ch3>{{T('err')}}x3C/h3>x3Cp dir=ltr>{{e}}x3C/p>x3Ca class=btn href=/>{{T('back')}}x3C/a>x3C/div>x3C/main>",e=str(e)[:300],**ctx()),400
     finally:
         import shutil; shutil.rmtree(d,ignore_errors=True)
 @app.route("/export",methods=["POST"])
@@ -1028,5 +1113,3 @@ def export():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
-
-
