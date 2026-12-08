@@ -16,7 +16,7 @@ def _nocache(r):
     return r
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
 ser=URLSafeTimedSerializer(SECRET or "unset")
-COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Reference":"#546e7a"}
+COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Spelling":"#0e7490","Reference":"#546e7a"}
 CSS="""body{font-family:'Noto Sans','Noto Sans Arabic',Arial,sans-serif;margin:0;background:#f4f5f7;color:#222}header{background:#1a3a5c;color:#fff;padding:16px 28px}
 main{padding:22px 28px;max-width:1250px;margin:auto}.card{background:#fff;border-radius:10px;padding:18px;box-shadow:0 1px 4px #0002;margin-bottom:16px}
 label{display:block;font-weight:600;margin:12px 0 4px}input[type=file],input[type=password]{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;background:#fafafa;box-sizing:border-box}
@@ -142,8 +142,8 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط"}
-ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Reference":"Reference only"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط","Spelling":"فروق إملائية"}
+ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only"}
 def st_disp(k,L=None):
     L=L or lang()
     return ST_AR.get(k,k) if L=="ar" else ST_EN.get(k,k)
@@ -167,6 +167,8 @@ def tfield(f,L):
     return _FN_AR.get(_fnkey(f),f)
 _NP=[
 (r"^the Arabic line was not read on the label, so it was not compared$",lambda m,L=None:"السطر العربي لم يُقرأ من الملصق، فلم تتم مقارنته"),
+(r"^spelling only \(reference/label\): (.*)$",lambda m,L=None:"فروق إملائية فقط (المواصفة/الملصق): "+m.group(1)),
+(r"^spelling differences: (.*)$",lambda m,L=None:"فروق إملائية: "+m.group(1)),
 (r"^the label line could not be read, so it was not compared$",lambda m,L=None:"سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
 (r"^the spec line could not be read clearly, so it was not compared$",lambda m,L=None:"سطر المواصفات لم يُقرأ بوضوح، فلم تتم مقارنته"),
 (r"^Upload the label again, or a sharper photo of this line$",lambda m,L=None:"ارفع الملصق مرة أخرى، أو صورة أوضح لهذا السطر"),
@@ -1112,7 +1114,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     us=(T("unc_spec",L0).replace("{n}",str(nu_spec)).replace("{f}",nm.get("spec") or ("the spec" if L0=="en" else "المواصفات"))) if nu_spec else ""
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
-    issues=[r for r in rows if r["status"] not in ("Match","Reference")]
+    issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
     pp=_photo_panel(rows,lab,L0) if kind=="image" else ""
     try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
     except Exception: cu=""
@@ -1274,4 +1276,3 @@ def export():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
-# deploy refresh: pick up production env change (2026-12-08)
