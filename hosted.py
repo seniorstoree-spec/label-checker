@@ -8,7 +8,7 @@ when the free budget comes back instead of watching a spinner.
 import os, json, base64, re, mimetypes, time, requests
 PROVIDERS={
  "groq":("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","GROQ_MODEL","qwen/qwen3.8-27b"),
- "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-3.5-flash"),
+ "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-3.5-flash-lite"),
  "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
 }
 PROMPT="""You transcribe a printed food label photo for a quality-control review. Copy what is printed, character for character, in the language it is printed in. Keep Arabic-Indic digits as printed.
@@ -83,7 +83,7 @@ def _post(url, key, body, p, nowait=False):
     raise RateWait(LAST_RESET or 60.0)
 def providers():
     """Providers with a key, in the order they should be tried."""
-    first=(os.environ.get("READER_PROVIDER") or "gemini").lower()
+    first=(os.environ.get("READER_PROVIDER") or "groq").lower()
     order=[first]+[p for p in ("groq","gemini","openrouter") if p!=first]
     return [p for p in order if p in PROVIDERS and os.environ.get(PROVIDERS[p][1])]
 def provider():
