@@ -312,7 +312,10 @@ def _fuzzy_pair(w,pool):
         if d<bd: bd=d; best=x
     if not best: return None
     lim=2 if max(len(w),len(best))>=6 else 1
-    return best if bd<=lim else None
+    if bd<=lim: return best
+    # the same allowance the app already gives a short line: four fifths of the letters in the same order
+    if difflib.SequenceMatcher(None,w,best).ratio()>=0.8 and min(len(w),len(best))>=4: return best
+    return None
 def _value_cmp(a,b):
     """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
     a2,b2=_strip_pfx2(a),_strip_pfx2(b)
