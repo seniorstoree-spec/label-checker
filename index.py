@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08g")
+BUILD=os.environ.get("APP_BUILD","2026-12-08f")
 @app.after_request
 def _nocache(r):
     try:
@@ -703,115 +703,30 @@ def _read_score(lab):
     nw=sum(len((x or "").split()) for x in ing)
     return nf*20+nw
 READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
-BAND_GAP=float(os.environ.get("BAND_GAP","20") or "20")
-BAND_CAP=float(os.environ.get("BAND_CAP","110") or "110")
-BAND_MIN=int(os.environ.get("BAND_MIN","12") or "12")
-BAND_SPANS=[(0.08,0.34),(0.30,0.56),(0.50,0.80)]
-
-def _bands(path):
-    """Three overlapping slices of the photo, each enlarged so the print is big: the tail of the
-    ingredients line sits in the lowest slice, and the overlap means no line falls between two slices."""
-    from PIL import Image, ImageOps, ImageFilter
-    up=_upright(path); base=os.path.splitext(path)[0]; out=[]
-    try:
-        im=Image.open(up).convert("L"); w,h=im.size
-        for i,(a,b) in enumerate(BAND_SPANS):
-            c=im.crop((0,int(h*a),w,int(h*b)))
-            if c.width<20 or c.height<20: continue
-            k=max(1.0,2400.0/c.width)
-            c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
-            c=ImageOps.autocontrast(c,cutoff=2).filter(ImageFilter.UnsharpMask(radius=2,percent=150,threshold=3))
-            p="%s_b%d.jpg"%(base,i+1); c.save(p,quality=90); out.append(("band%d"%(i+1),p,i))
-    except Exception: pass
-    return out
-
-def _tight(path,a,b):
-    """A narrower slice of the same region, for a band whose first read came back mangled."""
-    from PIL import Image, ImageOps, ImageFilter
-    up=_upright(path); base=os.path.splitext(path)[0]; mid=(a+b)/2.0; pad=max(0.05,(b-a)*0.30)
-    try:
-        im=Image.open(up).convert("L"); w,h=im.size
-        c=im.crop((int(w*0.02),int(h*max(0.0,mid-pad)),int(w*0.98),int(h*min(1.0,mid+pad))))
-        if c.width<20 or c.height<20: return None
-        k=max(1.0,2600.0/c.width)
-        c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
-        c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.UnsharpMask(radius=2,percent=180,threshold=2))
-        p=base+"_t.jpg"; c.save(p,quality=90); return p
-    except Exception: return None
-
-def _ings_of(lab,lang):
-    v=((lab or {}).get("ingredients") or {}).get(lang) or []
-    if isinstance(v,str): v=[v]
-    return [str(x).strip() for x in v if str(x).strip()]
-
-def _seam(base,extra):
-    """Add only what the next band brings: find where its text starts inside the text already read,
-    so the overlap is not counted twice, and never repeat a word back to back."""
-    if not extra: return base
-    kb=[_fkey(x) for x in base]; ke=[_fkey(x) for x in extra]; cut=0
-    for n in range(min(6,len(ke)),1,-1):
-        for i in range(len(kb)-n,-1,-1):
-            if kb[i:i+n]==ke[:n]: cut=n; break
-        if cut: break
-    add=extra[cut:] if cut else [x for x in extra if _fkey(x) not in kb]
-    out=list(base)
-    for x in add:
-        if out and _fkey(out[-1])==_fkey(x): continue
-        out.append(x)
-    return out
-
 def _read_best(path,spec):
-    """Read the label slice by slice instead of in one pass: three overlapping bands, each enlarged and
-    read on its own, then merged in printed order. A band that comes back mangled is re-read once from a
-    tighter crop and never accepted as it is. Past the time cap the remaining bands are left unread."""
-    t0=time.time(); bands=_bands(path)
+    """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
+    routes=_prep(path)
     want=request.args.get("route") or request.form.get("route")
-    if want not in (None,"") and str(want).isdigit() and 0<=int(want)<len(bands):
-        bands=[bands[int(want)]]
-    if not bands:
-        pre=_prep(path)
-        bands=[("whole",pre[0][1] if pre else path,0)]
-    labs=[]; names=[]; calls=0; last=None; unread=[]
-    for name,bp,si in bands:
-        if calls and time.time()-t0>BAND_CAP: unread.append(name); continue
-        if calls: time.sleep(BAND_GAP)
-        try:
-            lab=_cached_read(bp,spec); calls+=1
-            if _read_score(lab)<BAND_MIN and time.time()-t0<BAND_CAP-30:
-                time.sleep(BAND_GAP)
-                a,b=BAND_SPANS[si] if si<len(BAND_SPANS) else (0.3,0.7)
-                tp=_tight(path,a,b)
-                if tp:
-                    try:
-                        lab2=_cached_read(tp,spec); calls+=1
-                        if _read_score(lab2)>_read_score(lab): lab=lab2
-                    except Exception: pass
-            if _read_score(lab)<=0: unread.append(name); continue
-            labs.append(lab); names.append(name)
+    if want not in (None,""):
+        try: routes=[routes[int(want)]]
+        except Exception: pass
+    if want in (None,""): routes=routes[:2]
+    t0=time.time()
+    best=None; best_score=-1; best_name=""; last=None
+    for name,rp in routes:
+        if best is not None and time.time()-t0>35: break
+        try: lab=_cached_read(rp,spec)
         except Exception as e:
-            last=e; unread.append(name)
-    if not labs:
+            last=e; continue
+        sc=_read_score(lab)
+        if sc>best_score: best,best_score,best_name=lab,sc,name
+        if sc>=READ_GOOD: break
+    if best is None:
         if last: raise last
         raise RuntimeError(T("lab_empty"))
-    out={"fields":{},"ingredients":{"en":[],"ar":[]},"reader":""}
-    for lab in labs:
-        for lang in ("en","ar"):
-            out["ingredients"][lang]=_seam(out["ingredients"][lang],_ings_of(lab,lang))
-    for f,en,ar in spec["fields"]:
-        bestv=None; bestk=(-1,0)
-        for lab in labs:
-            v=(lab.get("fields") or {}).get(f) or {}
-            ta,ca=(v.get("ar") or (None,0)); te,ce=(v.get("en") or (None,0))
-            if not (ta or te): continue
-            k=(max(ca or 0,ce or 0),len(ta or "")+len(te or ""))
-            if k>bestk: bestv,bestk=v,k
-        out["fields"][f]=bestv or {"en":(None,0),"ar":(None,0)}
-    base=max(labs,key=_read_score)
-    out["reader"]=(base.get("reader") or "")+" · banded: %d bands, %d reads"%(len(names),calls)
-    out["route"]="bands("+",".join(names)+")"
-    if unread: out["unread"]=",".join(unread)
-    return out
-
+    best["reader"]=(best.get("reader") or "")+" · "+(T("route_used")%best_name if "%s" in T("route_used") else best_name)
+    best["route"]=best_name
+    return best
 def _photo_panel(rows,lab,L):
     """What the reader did get, what it did not, and what to change in the photo. Shown only when the picture was the problem."""
     miss=[r for r in rows if r["status"]=="Unreadable"]
