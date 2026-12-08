@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08a")
+BUILD=os.environ.get("APP_BUILD","2026-12-08b")
 @app.after_request
 def _nocache(r):
     try:
@@ -535,19 +535,43 @@ const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});location.reload();return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
 _HL_SPLIT=_re.compile(r"[^\s()\[\]{}«»<>\"'.,،;؛:!?؟\-–—_/\\|•*+=~^%$#@&…\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]+")
+_HL_INV=_re.compile(r"[\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]")
+_HL_GAP=_re.compile(r"^[\s\-–—_]*$")
 def _hl(text,words,cls):
-    """The same cell text, with the words that differ wrapped in a colour. Only the display changes: the matching
-    is the word-by-word comparison the note already reports."""
+    """The same cell text, with the words that differ wrapped in a colour. Only the display changes: the words
+    come from the word-by-word comparison the note reports, and are found here by the same rules (invisible
+    marks dropped, E-numbers kept whole)."""
     if not text: return ""
     from checker import _wnorm
-    ws=set(words or ())
+    ws=set(_wnorm(w) for w in (words or ()))
     if not ws: return html.escape(text)
+    clean=[]; idx=[]
+    for i,ch in enumerate(text):
+        if _HL_INV.match(ch): continue
+        clean.append(ch); idx.append(i)
+    clean="".join(clean)
+    toks=[(m.start(),m.end()) for m in _HL_SPLIT.finditer(clean)]
+    spans=[]; i=0
+    while i<len(toks):
+        hit=None
+        for n in (3,2,1):
+            if i+n>len(toks): continue
+            s0,e0=toks[i][0],toks[i+n-1][1]
+            if n>1 and not _HL_GAP.match(clean[toks[i+n-2][1]:toks[i+n-1][0]]): continue
+            if _wnorm(clean[s0:e0].replace(" ","")) in ws:
+                hit=(s0,e0,n); break
+        if hit:
+            spans.append((hit[0],hit[1])); i+=hit[2]
+        else:
+            i+=1
+    if not spans: return html.escape(text)
     out=[]; last=0
-    for m in _HL_SPLIT.finditer(text):
-        if _wnorm(m.group(0)) in ws:
-            out.append(html.escape(text[last:m.start()]))
-            out.append('<span class="%s">%s</span>'%(cls,html.escape(m.group(0))))
-            last=m.end()
+    for s0,e0 in spans:
+        a,b=idx[s0],idx[e0-1]+1
+        if a<last: continue
+        out.append(html.escape(text[last:a]))
+        out.append('<span class="%s">%s</span>'%(cls,html.escape(text[a:b])))
+        last=b
     out.append(html.escape(text[last:]))
     return "".join(out)
 def tbl(rows,L="ar"):
