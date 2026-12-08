@@ -1274,3 +1274,4 @@ def export():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
+# deploy refresh: pick up production env change (2026-12-08)
