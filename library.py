@@ -570,12 +570,12 @@ def register(app, d):
             extra = {"refs": [furl(l["path"]) for l in p["labels"] if l.get("kind", "image") == "image"], "pname": p["name"], "mtext": mtext, "srt": srt}
             return run_report(lab, spec, srows, sdata, extra)
         except Exception as e:
+            import hosted as _h
+            if isinstance(e,(_h.RateWait,_h.Busy)):
+                b=d.get("_reader_busy_page")
+                if b: return b(getattr(e,"secs",0)),400
             return err(e, "/p/" + pid, pid)
         finally:
             shutil.rmtree(d_, ignore_errors=True)
     d["check_product"] = check_product
     d["depts_of"] = _depts
-
-
-
-
