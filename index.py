@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08q")
+BUILD=os.environ.get("APP_BUILD","2026-12-08r")
 @app.after_request
 def _nocache(r):
     try:
@@ -62,6 +62,9 @@ TX={
 "qs_bad":("Could not save to the library:","تعذر الحفظ في المكتبة:"),
 "qc_any":("Any format: Excel, CSV, Word, PDF, image or scan","أي صيغة: Excel أو CSV أو Word أو PDF أو صورة أو مسح"),
 "qc_any2":("Any format: photo, PDF, Word, Excel or text","أي صيغة: صورة أو PDF أو Word أو Excel أو نص"),
+"qc_extra":("More label photos (optional)","صور إضافية للملصق (اختياري)"),
+"qc_extra_s":("Close-ups of the small print. The app reads them together with the label as one reading.","صور قريبة للخط الصغير. التطبيق يقرأها مع الملصق كقراءة واحدة."),
+"sm_h":("This photo is too small to read the small print","الصورة دي صغيرة على الخط الصغير"),"sm_p":("The label photo is {w} px wide. I did not spend a read on it, because the small print would come back unclear.","عرض صورة الملصق {w} بكسل. ما أخدتش قراءة عليها، لأن الخط الصغير هيرجع غير واضح."),"sm_b1":("Take the label photo again, filling the frame with the label.","صوّر الملصق تاني وخلّي الملصق يملا الصورة."),"sm_b2":("Or add close-ups of the small print in the extra photos box, and the app reads them together.","أو ضيف صور قريبة للخط الصغير في خانة الصور الإضافية، والتطبيق يقرأها مع بعض."),"sm_b3":("Or upload the original file (Excel, CSV, PDF, Word) if you have it.","أو ارفع الملف الأصلي (Excel أو CSV أو PDF أو Word) لو موجود عندك."),
 "qc_st":(["1. Upload both files","2. Review the differences","3. Export to Excel or print"],["١. ارفع الملفين","٢. راجع الفروق","٣. صدّر Excel أو اطبع"]),
 "title":("Label vs Spec Checker","فاحص الملصق مقابل المواصفات"),
 "aid":("review aid","أداة مراجعة"),
@@ -532,7 +535,7 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
 <div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec><input type=file id=spc name=spec_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=spc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn1></span>
 {% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
-<div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label><input type=file id=lbc name=label_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=lbc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn2></span></div></div>
+<div class=qc-box id=bx2><span class=qc-n>2</span><label for=lab>{{T("qc_2")}}</label><small>{{T("qc_any2")}}</small><input type=file id=lab name=label><input type=file id=lbc name=label_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=lbc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn2></span></div><div class=qc-box id=bx3><span class=qc-n>+</span><label for=lbe>{{T("qc_extra")}}</label><small>{{T("qc_extra_s")}}</small><input type=file id=lbe name=label_extra accept="image/*" multiple><span class=qc-fn id=fn3></span></div></div>
 <div class=qc-save id=svw><label class=qs-l><input type=checkbox id=sv name=save_product value=1 onchange="document.getElementById('svf').hidden=!this.checked;document.getElementById('svn').required=this.checked"> {{T("qs_chk")}}</label>
 <div id=svf hidden class=qs-f><input type=text id=svn name=save_name maxlength=120 placeholder="{{T('qs_name')}}"><input type=text name=save_code maxlength=60 placeholder="{{T('qs_code')}}"></div></div>
 <div class=qc-go><button id=b>{{T("check")}}</button> <small id=s></small></div>
@@ -565,6 +568,10 @@ try{const sp0=document.getElementById('sp').files[0],lb0=document.getElementById
 const okL=await shrink(document.getElementById('lab'),'label',2000),okS=await shrink(document.getElementById('sp'),'spec',2000);
 if(!okL||!okS){document.getElementById('b').disabled=false;s.textContent='';return;}
 for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getElementById(ci);if(c&&c.files&&c.files[0]){try{if(keepOrig(c.files[0])){fd.set(nm+'_orig',c.files[0],c.files[0].name||nm);addSent(c.files[0]);}}catch(x){}await shrink(c,nm,2000);}}
+async function shrinkTo(file,nm){if(!file)return;try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
+if(!src)return;const k=Math.min(1,2000/Math.max(src.width,src.height));const c=document.createElement('canvas');c.width=Math.round(src.width*k);c.height=Math.round(src.height*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);if(blob){fd.append(nm,blob,nm+'.jpg');addSent(blob);}}catch(x){}}
+try{fd.delete('label_extra');const le=document.getElementById('lbe');if(le&&le.files&&le.files.length){for(const f2 of Array.from(le.files).slice(0,4)){await shrinkTo(f2,'label_extra');}}}catch(x){}
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 if(sent>4200000){alert({{T('toobig')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}const t=await r.text();document.open();document.write(t);document.close();});
@@ -1264,7 +1271,40 @@ def check():
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
         same=_same_file(sa,la) or _same_picture(sa,la)
-        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm)
+        extra_paths=[]
+        for _i,_f in enumerate([x for x in (request.files.getlist("label_extra") or []) if x and x.filename][:4]):
+            _e=os.path.splitext(_f.filename)[1].lower() or ".jpg"
+            if _e not in LABEL_ANY: continue
+            _p="%s/label_extra%d%s"%(d,_i,_e); _f.save(_p); extra_paths.append(_p)
+        _lw=0
+        if paths["label"].lower().endswith(_IMG_EXT):
+            try:
+                from PIL import Image as _Im
+                _lw=_Im.open(paths["label"]).size[0]
+            except Exception: _lw=0
+        if _lw and _lw<1000 and not extra_paths:
+            return _err_page(T("sm_h",),T("sm_p",).replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
+        pre=None
+        if extra_paths:
+            lab0=_cached_read(paths["label"],spec)
+            if _empty_reading(lab0): raise RuntimeError(T("lab_empty"))
+            _got=1
+            for _p in extra_paths:
+                try:
+                    _lx=_cached_read(_p,spec)
+                    if _read_score(_lx)>0:
+                        lab0=_merge_lab(lab0,_lx,spec); _got+=1
+                except Exception: pass
+            try: lab0["spec_missing"]=_missing_from_spec(lab0,spec)
+            except Exception: pass
+            lab0["reads"]=_got
+            try:
+                _shown=_upright(paths["label"]); _data=base64.b64encode(open(_shown,"rb").read()).decode()
+                _mime="image/png" if _shown.endswith(".png") else "image/jpeg"
+                _limg='<img src="data:%s;base64,%s">'%(_mime,_data)
+            except Exception: _limg=""
+            pre={"lab":lab0,"img":_limg}
+        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm,pre=pre)
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
                 pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),up["spec"],up["label"])
