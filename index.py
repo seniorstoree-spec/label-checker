@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08k")
+BUILD=os.environ.get("APP_BUILD","2026-12-08m")
 @app.after_request
 def _nocache(r):
     try:
@@ -418,6 +418,28 @@ def read_spec_text(text):
     if not m: raise ValueError("no json")
     d=json.loads(m.group(0))
     return _fill_origin(_cover_paste(_merge_read_rows(d.get("rows",[])),text),text)
+REF_FIELDS=[("Product Name","",""),("Allergens","",""),("Standard","",""),("Origin","",""),
+            ("Shelf Life","",""),("Pieces per box","",""),("Barcode","",""),("Net Weight","",""),
+            ("Production Date","",""),("Expiry Date","","")]
+def read_spec_any(path):
+    """Any written reference, not only a three-column table: a photo, a scan, a printed sheet, a label.
+    The same reader that reads a label pulls the fields out of it, so the spec slot never fails just
+    because the reference is not laid out as Field / English / Arabic."""
+    lab=hosted.read_hosted(path,{"fields":list(REF_FIELDS),"ingredients":[]})
+    rows=[]
+    f=(lab or {}).get("fields") or {}
+    for name,_,_ in REF_FIELDS:
+        v=f.get(name) or {}
+        en=str((v.get("en") or (None,0))[0] or "").strip()
+        ar=str((v.get("ar") or (None,0))[0] or "").strip()
+        if en or ar: rows.append({"field":name,"en":en,"ar":ar,"conf":1.0})
+    ing=(lab or {}).get("ingredients") or {}
+    aar=" ".join([str(x).strip() for x in (ing.get("ar") or []) if str(x).strip()])
+    aen=" ".join([str(x).strip() for x in (ing.get("en") or []) if str(x).strip()])
+    if aar or aen: rows.append({"field":"Ingredients","en":aen,"ar":aar,"conf":1.0})
+    if not rows: raise SpecEmpty("no spec rows")
+    return _spec_from_rows(rows)[0]
+
 def read_spec_image(path):
     sr=request.form.get("spec_rows") if request else None
     if sr:
@@ -1202,13 +1224,16 @@ def check():
             if paths[_k].lower().endswith(_IMG_EXT):
                 _why,_w,_h=_clarity(paths[_k])
                 if _why: return _err_page(*_rej(_why,_k,_w)),400
-        if paths["spec"].lower().endswith(_IMG_EXT): spec,srows=read_spec_image(paths["spec"])
+        if paths["spec"].lower().endswith(_IMG_EXT):
+            try: spec,srows=read_spec_image(paths["spec"])
+            except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
         elif paths["spec"].lower().endswith(".pdf"):
             try: spec=parse_spec(paths["spec"])
             except ValueError as pe:
                 if "No table found" not in str(pe): raise
                 paths["spec"]=_pdf_to_img(paths["spec"])
-                spec,srows=read_spec_image(paths["spec"])
+                try: spec,srows=read_spec_image(paths["spec"])
+                except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
         else: spec=parse_spec(paths["spec"])
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
@@ -1227,6 +1252,7 @@ def check():
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
+        if isinstance(e,hosted.Busy): return _reader_busy_page(0),400
         return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=ltr>{{e}}</p><a class=btn href=/>{{T('back')}}</a></div></main>",e=str(e)[:300],**ctx()),400
     finally:
         import shutil; shutil.rmtree(d,ignore_errors=True)
