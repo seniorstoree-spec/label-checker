@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08e")
+BUILD=os.environ.get("APP_BUILD","2026-12-08f")
 @app.after_request
 def _nocache(r):
     try:
@@ -679,7 +679,7 @@ def _prep(path):
     Returns [(name, path)] in the order they are tried."""
     from PIL import Image, ImageOps, ImageFilter
     up=_upright(path); base=os.path.splitext(path)[0]
-    out=[("as-is",up)]
+    out=[]
     try:
         im=Image.open(up).convert("L")
         w,h=im.size; m=max(w,h) or 1
@@ -687,7 +687,7 @@ def _prep(path):
         if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
         im=ImageOps.autocontrast(im,cutoff=2)
         g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
-        p1=base+"_r1.jpg"; g.save(p1,quality=90); out.append(("gray+upscale+denoise",p1))
+        p1=base+"_r1.jpg"; g.save(p1,quality=90); out.insert(0,("gray+upscale+denoise",p1)); out.append(("as-is",up))
         h2=im.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=3,percent=200,threshold=1))
         p2=base+"_r2.jpg"; h2.save(p2,quality=90); out.append(("moire-kill",p2))
         hist=im.histogram(); tot=sum(hist) or 1
