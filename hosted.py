@@ -178,7 +178,7 @@ def _fkey(s):
 def _parse(rm, spec, p, suffix):
     txt, model = rm
     m=re.search(r"\{.*\}",txt,re.S); d=json.loads(m.group(0))
-    out={"fields":{},"ingredients":d.get("ingredients",{"en":[],"ar":[]}),"reader":f"Hosted vision model ({p}: {model})"+suffix}
+    out={"fields":{},"ingredients":d.get("ingredients",{"en":[],"ar":[]}),"reader":f"Hosted vision model"+suffix}
     def strip(t):
         return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if t and ":" in t else t
     got=d.get("fields") or {}
