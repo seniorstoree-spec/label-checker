@@ -846,7 +846,16 @@ def _merge_lab(lab,lab2,spec):
          "ingredients":{},
          "reader":(lab.get("reader") or "")}
     for lang in ("ar","en"):
-        out["ingredients"][lang]=_seam(_ings_of(lab,lang),_ings_of(lab2,lang))
+        base=_ings_of(lab,lang); extra=_ings_of(lab2,lang)
+        bw=[_fkey(w) for x in base for w in (x or "").split() if _fkey(w)]
+        ew=[_fkey(w) for x in extra for w in (x or "").split() if _fkey(w)]
+        if base and extra:
+            cov=len(set(bw)&set(ew))/max(1,len(set(bw)))
+            if cov>=0.6 and len(ew)>=len(bw)*0.8:
+                # the second read covers the same block: keep the fuller transcription, never both
+                out["ingredients"][lang]=extra if len(ew)>=len(bw) else base
+                continue
+        out["ingredients"][lang]=_seam(base,extra)
     for f,en,ar in spec["fields"]:
         cur=(out["fields"].get(f) or {})
         got=((lab2 or {}).get("fields") or {}).get(f) or {}
