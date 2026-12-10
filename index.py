@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10i")
+BUILD=os.environ.get("APP_BUILD","2026-12-10j")
 @app.after_request
 def _nocache(r):
     try:
@@ -923,6 +923,10 @@ def _dedupe_items(items):
         out.append(_dedupe_run(it)); seen.update(ws)
     return out
 
+def _balfree(items):
+    """True when a read's brackets all close: no group was left open, so the reading did not stop inside one."""
+    t=" ".join(x for x in (items or []) if x)
+    return (t.count("(")+t.count("[")+t.count("{")==t.count(")")+t.count("]")+t.count("}"))
 def _merge_lab(lab,lab2,spec,same_block=False,prefer_extra=False):
     """Fold a second reading into the first: its extra ingredient words go after the first read's, and a
     field only changes when the first read had nothing there."""
@@ -934,6 +938,11 @@ def _merge_lab(lab,lab2,spec,same_block=False,prefer_extra=False):
         bw=[_fkey(w) for x in base for w in (x or "").split() if _fkey(w)]
         ew=[_fkey(w) for x in extra for w in (x or "").split() if _fkey(w)]
         if base and extra:
+            # a read that stops inside a bracket group is a partial read: it never gets appended to a whole one,
+            # and a whole one always wins over it
+            if _balfree(base)!=_balfree(extra):
+                out["ingredients"][lang]=base if _balfree(base) else (extra if len(ew)>=len(bw)*0.7 else base)
+                continue
             cov=len(set(bw)&set(ew))/max(1,len(set(bw)))
             if (cov>=0.35 if same_block else cov>=0.6) and len(ew)>=len(bw)*(0.7 if same_block else 0.8):
                 # both read the same block: keep the whole-frame transcription, which is one pass over the
