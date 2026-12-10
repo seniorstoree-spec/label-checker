@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-08t")
+BUILD=os.environ.get("APP_BUILD","2026-12-10a")
 @app.after_request
 def _nocache(r):
     try:
@@ -64,7 +64,7 @@ TX={
 "qc_any2":("Any format: photo, PDF, Word, Excel or text","أي صيغة: صورة أو PDF أو Word أو Excel أو نص"),
 "qc_extra":("More label photos (optional)","صور إضافية للملصق (اختياري)"),
 "qc_extra_s":("Close-ups of the small print. The app reads them together with the label as one reading.","صور قريبة للخط الصغير. التطبيق يقرأها مع الملصق كقراءة واحدة."),
-"sm_h":("This photo is too small to read the small print","الصورة دي صغيرة على الخط الصغير"),"sm_p":("The label photo is {w} px wide. I did not spend a read on it, because the small print would come back unclear.","عرض صورة الملصق {w} بكسل. ما أخدتش قراءة عليها، لأن الخط الصغير هيرجع غير واضح."),"sm_b1":("Take the label photo again, filling the frame with the label.","صوّر الملصق تاني وخلّي الملصق يملا الصورة."),"sm_b2":("Or add close-ups of the small print in the extra photos box, and the app reads them together.","أو ضيف صور قريبة للخط الصغير في خانة الصور الإضافية، والتطبيق يقرأها مع بعض."),"sm_b3":("Or upload the original file (Excel, CSV, PDF, Word) if you have it.","أو ارفع الملف الأصلي (Excel أو CSV أو PDF أو Word) لو موجود عندك."),
+"sm_h":("This photo is too small to read the small print","الصورة دي صغيرة على الخط الصغير"),"sm_p":("The label photo is {w} px wide and the read came back empty: at this size the small print does not survive.","عرض صورة الملصق {w} بكسل، والقراءة رجعت فاضية: بالحجم ده الخط الصغير مش بيتقرأ."),"sm_b1":("Take the label photo again, filling the frame with the label.","صوّر الملصق تاني وخلّي الملصق يملا الصورة."),"sm_b2":("Or add close-ups of the small print in the extra photos box, and the app reads them together.","أو ضيف صور قريبة للخط الصغير في خانة الصور الإضافية، والتطبيق يقرأها مع بعض."),"sm_b3":("Or upload the original file (Excel, CSV, PDF, Word) if you have it.","أو ارفع الملف الأصلي (Excel أو CSV أو PDF أو Word) لو موجود عندك."),
 "qc_st":(["1. Upload both files","2. Review the differences","3. Export to Excel or print"],["١. ارفع الملفين","٢. راجع الفروق","٣. صدّر Excel أو اطبع"]),
 "title":("Label vs Spec Checker","فاحص الملصق مقابل المواصفات"),
 "aid":("review aid","أداة مراجعة"),
@@ -542,10 +542,9 @@ HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta 
 <div class=qc-steps>{% for x in qst %}<span>{{x}}</span>{% endfor %}</div></form>
 </div>
 <script>{{spj|safe}}</script><script>
-const f=document.getElementById('f');const LOWW={{T('lowpic')|tojson}};
-function lowWarn(e,x){const box=document.getElementById(x);let w=box.querySelector('.qc-low');const file=e.files[0];if(!file||!(file.type||'').startsWith('image/')){if(w)w.remove();return;}createImageBitmap(file).then(b=>{if(b.width<1500){if(!w){w=document.createElement('div');w.className='qc-low';w.style.cssText='background:#b71c1c;color:#fff;font-weight:700;padding:8px;border-radius:8px;font-size:13px;line-height:1.5';box.appendChild(w);}w.textContent=LOWW.replace('{w}',b.width);}else if(w)w.remove();}).catch(()=>{});}
-[['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);lowWarn(e,x);});});
-[['spc','fn1','bx1','sp'],['lbc','fn2','bx2','lab']].forEach(([i,n,x,m])=>{const c=document.getElementById(i);if(!c)return;c.addEventListener('change',()=>{if(!c.files[0])return;document.getElementById(n).textContent='\u2713 '+c.files[0].name;document.getElementById(x).classList.add('has');lowWarn(c,x);try{const d=new DataTransfer();d.items.add(c.files[0]);document.getElementById(m).files=d.files;}catch(e){}});});
+const f=document.getElementById('f');
+[['sp','fn1','bx1'],['lab','fn2','bx2']].forEach(([i,n,x])=>{const e=document.getElementById(i);e.addEventListener('change',()=>{document.getElementById(n).textContent=e.files[0]?'\u2713 '+e.files[0].name:'';document.getElementById(x).classList.toggle('has',!!e.files[0]);});});
+[['spc','fn1','bx1','sp'],['lbc','fn2','bx2','lab']].forEach(([i,n,x,m])=>{const c=document.getElementById(i);if(!c)return;c.addEventListener('change',()=>{if(!c.files[0])return;document.getElementById(n).textContent='\u2713 '+c.files[0].name;document.getElementById(x).classList.add('has');try{const d=new DataTransfer();d.items.add(c.files[0]);document.getElementById(m).files=d.files;}catch(e){}});});
 const G={{gj|safe}};const pd=document.getElementById('pd'),pp=document.getElementById('pp');
 function prodChanged(){const v=pp?pp.value:'';const sp=document.getElementById('sp');sp.required=!v;sp.disabled=!!v;const ph=document.getElementById('ph');if(ph)ph.hidden=!v;document.getElementById('svw').style.display=v?'none':'';}
 if(pd&&pp){pd.addEventListener('change',()=>{pp.innerHTML='';if(pd.value===''){pp.hidden=true;prodChanged();return;}const g=G[+pd.value];const o0=document.createElement('option');o0.value='';o0.textContent={{T('qp_prod')|tojson}};pp.appendChild(o0);for(const p of g.items){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+(p.code?' ('+p.code+')':'')+(p.spec?'':' *');pp.appendChild(o);}pp.hidden=false;prodChanged();});pp.addEventListener('change',prodChanged);}
@@ -686,12 +685,13 @@ def _ceiling(path):
     w,h=_img_size(path); m=max(w,h)
     if not w: return 1.0,w,h
     if m>=2000: c=1.0
-    elif m>=1600: c=0.85
-    elif m>=1300: c=0.62
-    elif m>=1000: c=0.5
-    elif m>=700: c=0.4
-    else: c=0.3
+    elif m>=1600: c=0.9
+    elif m>=1300: c=0.8
+    elif m>=1000: c=0.72
+    elif m>=700: c=0.6
+    else: c=0.45
     return c,w,h
+SMALL_PX=int(os.environ.get("SMALL_PX","1000") or "1000")   # a label picture narrower than this is read, then asked for again only if the read is empty
 REJ_MIN_PX=int(os.environ.get("REJ_MIN_PX","1000") or "1000")     # long side: under this a table cannot carry its text
 REJ_MIN_EDGE=float(os.environ.get("REJ_MIN_EDGE","400") or "400")  # edge-strength variance: under this there is no text at all
 def _clarity(path):
@@ -736,7 +736,7 @@ def _prep(path):
     try:
         im=Image.open(up).convert("L")
         w,h=im.size; m=max(w,h) or 1
-        k=max(1.0,1600.0/m)
+        k=max(1.0,float(UPSCALE_TO)/m)
         if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
         im=ImageOps.autocontrast(im,cutoff=2)
         g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
@@ -780,9 +780,12 @@ def _read_once(path,spec):
     best["reader"]=(best.get("reader") or "")+" · "+(T("route_used")%best_name if "%s" in T("route_used") else best_name)
     best["route"]=best_name
     return best
+UPSCALE_TO=int(os.environ.get("UPSCALE_TO","2400") or "2400")   # what the reader is shown: a phone photo is enlarged before it is read
+TILE_MIN=int(os.environ.get("TILE_MIN","1600") or "1600")        # below this the photo is read whole AND in enlarged bands
 BAND_GAP=float(os.environ.get("BAND_GAP","6") or "6")
 BAND_CAP=float(os.environ.get("BAND_CAP","95") or "95")
 TAIL_SPANS=[(0.44,0.72),(0.54,0.84)]
+CARD_SPANS=[(0.22,0.66),(0.48,1.0)]   # a card photo read whole loses the small print: two big overlapping bands keep it
 BAND_TRIGGER_WORDS=int(os.environ.get("BAND_TRIGGER_WORDS","40") or "40")
 
 def _ings_of(lab,lang):
@@ -830,7 +833,7 @@ def _band(path,a,b):
         im=Image.open(up).convert("L"); w,h=im.size
         c=im.crop((0,int(h*a),w,int(h*b)))
         if c.width<20 or c.height<20: return None
-        k=max(1.0,2400.0/c.width)
+        k=max(1.0,2600.0/c.width)
         c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
         c=ImageOps.autocontrast(c,cutoff=2).filter(ImageFilter.UnsharpMask(radius=2,percent=150,threshold=3))
         p="%s_tail%d.jpg"%(base,int(a*100)); c.save(p,quality=90); return p
@@ -850,6 +853,12 @@ def _merge_lab(lab,lab2,spec):
         if not any((cur.get(l) or (None,0))[0] for l in ("en","ar")):
             if any((got.get(l) or (None,0))[0] for l in ("en","ar")):
                 out["fields"][f]=got
+        elif any((got.get(l) or (None,0))[0] for l in ("en","ar")):
+            # a band read that sees the line clearly beats a whole-frame read that only half saw it
+            def _cf(v):
+                try: return max(float((v.get(l) or (None,0))[1] or 0) for l in ("en","ar"))
+                except Exception: return 0.0
+            if _cf(got)>_cf(cur)+0.15: out["fields"][f]=got
     return out
 
 CU_SALT="closeup-v1"
@@ -894,19 +903,24 @@ def _cu_card(spec,lab,names,L):
     h+='</form></div>'
     return h
 
-def _read_best(path,spec):
-    """Read the label once. Only if that reading comes back short against the spec does it read again,
-    and then it reads just the tail of the ingredients block as one enlarged band and folds it in.
-    One read on a good photo, two on a bad one. A provider hiccup never ends the check: the first read
-    is retried inside hosted, and if the second pass fails the first reading is still returned."""
+def _read_best(path,spec,small_w=0):
+    """Read the label once. Only when that reading comes back short does it read the photo again, as
+    enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
+    same card read in two big overlapping bands keeps it. One read on a sharp photo, up to three on a
+    phone photo. A provider hiccup never ends the check: the first read is retried inside hosted, and a
+    band that fails leaves the reading already in hand standing."""
     t0=time.time(); reads=1
     lab=_read_once(path,spec)
     try: miss=_missing_from_spec(lab,spec)
     except Exception: miss=0
     try: nw=sum(len((x or "").split()) for x in _ings_of(lab,"ar"))
     except Exception: nw=0
+    try: _pw,_ph=_img_size(_upright(path))
+    except Exception: _pw,_ph=(small_w or 0,0)
+    dense=max(_pw,_ph)<TILE_MIN
+    spans=CARD_SPANS if dense else TAIL_SPANS
     if (miss>0 or nw<BAND_TRIGGER_WORDS) and time.time()-t0<BAND_CAP-20:
-        for a,b in TAIL_SPANS:
+        for a,b in spans:
             if time.time()-t0>BAND_CAP: break
             bp=_band(path,a,b)
             if not bp: break
@@ -934,10 +948,9 @@ def _photo_panel(rows,lab,L):
     empty=[]
     f=(lab or {}).get("fields") or {}
     for r in rows:
-        k=r["field"]
-        v=f.get(k) or {}
-        if not any((v.get(l) or (None,0))[0] for l in ("en","ar")) and r["status"] not in ("Match","Reference"):
-            empty.append(tfield(k,L))
+        if r["status"] in ("Match","Reference","Spelling"): continue
+        lv=(r.get("label") or "").strip()
+        if lv in ("", "\u2014", "-"): empty.append(tfield(r["field"],L))
     if not miss and not empty: return ""
     got=((lab or {}).get("ingredients") or {}).get("ar") or []
     gotxt=" ".join(x for x in got if x)[:900] or (lab.get("text") or "")[:900]
@@ -964,7 +977,7 @@ def _cap_rows(rows,path):
         except Exception: xc=0.0
         x["rawconf"]=xc
         x["conf"]=min(xc,c) if xc else c
-        if w<1600 and len((x.get("en") or "")+(x.get("ar") or ""))>140: x["conf"]=min(x["conf"],0.4)
+        if w<1000 and len((x.get("en") or "")+(x.get("ar") or ""))>140: x["conf"]=min(x["conf"],0.4)
         x["lowres"]=True
     return rows,c,w,h
 def _pdf_to_img(path,dpi=300,maxpx=2000):
@@ -1095,7 +1108,7 @@ def _rwtext(code,L):
         _,a,b=code.split(":")
         return ("المواصفة تسرد %s مكونًا والملصق يسرد %s"%(a,b)) if L=="ar" else ("the reference lists %s ingredients and the label lists %s"%(a,b))
     return code
-def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None):
+def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0):
     if pre:
         kind,payload="image",""; lab=pre.get("lab") or {}; limg=pre.get("img") or ""
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
@@ -1104,7 +1117,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     if pre:
         pass
     elif kind=="image":
-        lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec)
+        lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec,small_w=small_w)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
         shown=_upright(payload)
         data=base64.b64encode(open(shown,"rb").read()).decode()
@@ -1262,8 +1275,7 @@ def check():
                 from PIL import Image as _Im
                 _lw=_Im.open(paths["label"]).size[0]
             except Exception: _lw=0
-        if _lw and _lw<1000 and not extra_paths:
-            return _err_page(T("sm_h",),T("sm_p",).replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
+        _small=bool(_lw and _lw<SMALL_PX and not extra_paths)   # read it anyway: only a photo that gives nothing back is sent to the retake page
         for _k in ("spec",):
             if paths[_k].lower().endswith(_IMG_EXT):
                 _why,_w,_h=_clarity(paths[_k])
@@ -1307,7 +1319,12 @@ def check():
                 _limg='<img src="data:%s;base64,%s">'%(_mime,_data)
             except Exception: _limg=""
             pre={"lab":lab0,"img":_limg}
-        out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm,pre=pre)
+        try:
+            out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm,pre=pre,small_w=_lw or 0)
+        except RuntimeError as _empty:
+            if _small and str(_empty)==T("lab_empty"):
+                return _err_page(T("sm_h"),T("sm_p").replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
+            raise
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
                 pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),up["spec"],up["label"])
