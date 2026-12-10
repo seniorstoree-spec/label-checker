@@ -819,11 +819,31 @@ def compare(spec,lab):
                 if w in tokens: return True
                 if len(w)>=3 and w in blob: return True                  # inside a longer word of the other line
                 return len(w)>=5 and any(len(t)>=3 and t in w for t in tokens)   # a long word that grew a tail (دقيقون/دقيق)
-            only_lab=[]; only_ref=[]
+            # a word no reading kept, but that a reading came close to, is a word the photo did not give:
+            # it is unread, never a difference. Nothing unread may enter a difference list.
+            _reads=[]
+            for _a in (((lab.get("alt_ings") or {}).get(lang)) or []):
+                try:
+                    _rs=set(_words(_strip_pack(_a)))
+                    if _rs and _rs not in _reads: _reads.append(_rs)
+                except Exception: pass
+            if lset and lset not in _reads: _reads.append(lset)
+            def _near(w):
+                if len(w)<3: return False
+                for _r in _reads:
+                    for _t in _r:
+                        if _t==w: continue
+                        if len(_t)>=3 and (w.startswith(_t) or _t.startswith(w)) and abs(len(w)-len(_t))<=2: return True
+                        if _spell_pair(w,_t): return True
+                return False
+            only_lab=[]; only_ref=[]; unread=[]
             for w in lw:
                 if not _present(w,sset,sblob) and w not in only_lab: only_lab.append(w)
             for w in sw:
-                if not _present(w,lset,lblob) and w not in only_ref: only_ref.append(w)
+                if _present(w,lset,lblob): continue
+                if _near(w):
+                    if w not in unread: unread.append(w)
+                elif w not in only_ref: only_ref.append(w)
             # a word one letter away from a word the label does have is a spelling difference, not a miss
             spell=[]
             if only_ref and lset:
@@ -852,6 +872,8 @@ def compare(spec,lab):
                 fix=""
             elif _gap_run(only_ref,only_lab,sw,lw):
                 st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
+            elif len(unread)>=2 and not only_ref:
+                st="Unreadable"; note="part of this line could not be read with confidence, so it was not compared"; fix="Take the photo again: fill the frame with the label, straight on, no flash"
             elif _short_read(only_ref,spec_str,lab_str):
                 st="Unreadable"; note="part of the label line could not be read, so it was not compared"; fix="Take the photo again: fill the frame with the label, no flash"
             else:
