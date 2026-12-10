@@ -817,7 +817,8 @@ def compare(spec,lab):
             sblob="".join(sw); lblob="".join(lw)+"".join(sorted(_alt))
             def _present(w,tokens,blob):
                 if w in tokens: return True
-                return len(w)>=3 and w in blob          # inside a longer word of the other line
+                if len(w)>=3 and w in blob: return True                  # inside a longer word of the other line
+                return len(w)>=5 and any(len(t)>=3 and t in w for t in tokens)   # a long word that grew a tail (دقيقون/دقيق)
             only_lab=[]; only_ref=[]
             for w in lw:
                 if not _present(w,sset,sblob) and w not in only_lab: only_lab.append(w)
