@@ -879,7 +879,8 @@ def _merge_lab(lab,lab2,spec,same_block=False):
             cov=len(set(bw)&set(ew))/max(1,len(set(bw)))
             if (cov>=0.35 if same_block else cov>=0.6) and len(ew)>=len(bw)*(0.7 if same_block else 0.8):
                 # the second read covers the same block: keep the fuller transcription, never both
-                out["ingredients"][lang]=extra if len(ew)>=len(bw) else base
+                # both read the same block: keep the whole-frame transcription unless the band clearly brings more
+                out["ingredients"][lang]=extra if len(ew)>len(bw)*1.25 else base
                 continue
         out["ingredients"][lang]=_seam(base,extra)
     for lang in ("ar","en"):
