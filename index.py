@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10d")
+BUILD=os.environ.get("APP_BUILD","2026-12-10e")
 @app.after_request
 def _nocache(r):
     try:
@@ -791,24 +791,31 @@ CARD_SPANS=[(0.22,0.66),(0.48,1.0)]   # a card photo read whole loses the small 
 BAND_TRIGGER_WORDS=int(os.environ.get("BAND_TRIGGER_WORDS","40") or "40")
 
 BOT_SPAN=(0.58,1.0)   # the address / manufacturer block printed at the foot of a card
-def _bot_strip(path,level=1):
-    """The foot of the card on its own, with the wash taken out. A flat, over-lit print at the bottom of a
-    card often comes back once its levels are stretched and the grain smoothed, which a whole-frame read
-    cannot do. level 2 is a different enhancement, for a line the first one still cannot show."""
+def _bot_strip(path,side="r",level=1):
+    """Half of the foot of the card on its own, enlarged. A half keeps the print big after the reader resizes
+    the image; a whole-width strip is shrunk back down and the gain is lost. level 2 is a different
+    enhancement, for a line the first one still cannot show."""
     from PIL import Image, ImageOps, ImageFilter
     up=_upright(path); base=os.path.splitext(path)[0]
     try:
         im=Image.open(up).convert("L"); w,h=im.size
-        c=im.crop((0,int(h*BOT_SPAN[0]),w,int(h*BOT_SPAN[1])))
+        x0,x1=(0.46,1.0) if side=="r" else (0.0,0.54)
+        c=im.crop((int(w*x0),int(h*BOT_SPAN[0]),int(w*x1),int(h*BOT_SPAN[1])))
         if c.width<40 or c.height<30: return None
-        k=max(1.0,3600.0/c.width)
+        k=max(1.0,1600.0/c.width)
         c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
         if level==1:
             c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=3,percent=180,threshold=2))
         else:
             c=ImageOps.equalize(c).filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=4,percent=220,threshold=1))
-        p="%s_bot%d.jpg"%(base,level); c.save(p,quality=92); return p
+        p="%s_bot%s%d.jpg"%(base,side,level); c.save(p,quality=92); return p
     except Exception: return None
+
+def _strip_spec(spec):
+    """The same fields, with the foot values blanked: the reader must read the print, not the sheet."""
+    out={"fields":[(f,("" if _foot_field(f) else en),("" if _foot_field(f) else ar)) for f,en,ar in (spec.get("fields") or [])],
+         "ingredients":spec.get("ingredients") or []}
+    return out
 
 _FOOT_KW=("address","manufacturer","factory","maker","distributor","supplier","vendor","العنوان","عنوان","المصنع","مصنع")
 def _foot_field(f):
@@ -1055,13 +1062,13 @@ def _read_best(path,spec,small_w=0):
     # print. The enlarged strip is the only witness that actually saw that line.
     foot=[f for f,_en,_ar in (spec.get("fields") or []) if _foot_field(f)]
     if foot and time.time()-t0<BAND_CAP-18:
-        for level in (1,2):
+        for side in ("r","l"):
             if time.time()-t0>BAND_CAP-12: break
-            bp=_bot_strip(path,level)
+            bp=_bot_strip(path,side)
             if not bp: break
             time.sleep(BAND_GAP)
             try:
-                lab2=_cached_read(bp,spec); reads+=1
+                lab2=_cached_read(bp,_strip_spec(spec)); reads+=1
             except Exception:
                 continue
             lab2={"fields":dict((k,v) for k,v in ((lab2.get("fields") or {})).items() if _foot_field(k)),
