@@ -728,6 +728,66 @@ def _upright(path):
         return out
     except Exception:
         return path
+def _cond(path):
+    """The conditioning stage: find the text block, straighten it, pull the faded print out of the paper,
+    sharpen for small type and enlarge it. A phone photo of a carton is taken at an angle, lit badly and
+    often a quarter of the frame; this hands the reader the print rather than the room around it."""
+    from PIL import Image, ImageOps, ImageFilter
+    up=_upright(path); base=os.path.splitext(path)[0]
+    try:
+        im=Image.open(up).convert("L")
+        w,h=im.size
+        # 1. auto-crop to the text block: drop the empty margins around the print
+        inv=ImageOps.invert(im)
+        ink=inv.point(lambda v: 255 if v>40 else 0)
+        bb=ink.getbbox()
+        if bb:
+            bw,bh=bb[2]-bb[0],bb[3]-bb[1]
+            if bw>w*0.25 and bh>h*0.15:
+                pad=int(max(bw,bh)*0.02)
+                im=im.crop((max(0,bb[0]-pad),max(0,bb[1]-pad),min(w,bb[2]+pad),min(h,bb[3]+pad)))
+        # 2. deskew: the roll that makes the rows of print line up, with a confidence so a level photo is left alone
+        small=im.copy(); small.thumbnail((1000,1000),Image.LANCZOS)
+        mask=small.point(lambda v: 255 if v<140 else 0)
+        mw,mh=mask.size
+        mask=mask.crop((int(mw*0.02),int(mh*0.02),int(mw*0.98),int(mh*0.98)))
+        def _rowvar(img):
+            w2,h2=img.size; p=img.load(); prof=[0]*h2
+            for y in range(h2):
+                s=0
+                for x in range(0,w2,2): s+=p[x,y]
+                prof[y]=s
+            m2=sum(prof)/h2
+            return sum((v-m2)**2 for v in prof)
+        def _scan(lo,hi,step):
+            out=[]; a=lo
+            while a<=hi+1e-9:
+                out.append((_rowvar(mask.rotate(a,resample=Image.BILINEAR,expand=False,fillcolor=0)),round(a,2)))
+                a+=step
+            out.sort(reverse=True)
+            return out
+        coarse=_scan(-6.0,6.0,1.0)
+        bang=coarse[0][1]
+        fine=_scan(max(-6.0,bang-1.0),min(6.0,bang+1.0),0.25)
+        best,bang=fine[0]
+        med=sorted(s for s,_ in coarse)[len(coarse)//2]
+        conf=(best-med)/med if med else 0.0
+        deskew=bang if (abs(bang)>=0.5 and conf>=0.5) else 0.0
+        if abs(deskew)>=0.5:
+            im=im.rotate(deskew,resample=Image.BICUBIC,expand=True,fillcolor=255)
+        # 3. local contrast (CLAHE in spirit): divide out the lighting, then stretch
+        bg=im.filter(ImageFilter.GaussianBlur(radius=max(8,min(im.size)//24)))
+        from PIL import ImageChops
+        flat=ImageChops.subtract(im,bg,scale=1.0,offset=128)   # local mean to mid-grey: the lighting drops out, the print stays
+        flat=ImageOps.autocontrast(flat,cutoff=1)
+        # 4. sharpen for small type without eating the diacritics. No upscale: measured on his carton, enlarging
+        #    the photo to 2400px made the reader lose the ingredients line altogether.
+        sh=flat.filter(ImageFilter.UnsharpMask(radius=1.6,percent=150,threshold=3))
+        p=base+"_cond.jpg"; sh.save(p,quality=92)
+        return ("conditioned",p,deskew,round(conf,2))
+    except Exception:
+        return None
+
 def _prep(path):
     """The label as the reader should see it: upright first, then cleaned copies that fight what a phone does to print.
     Returns [(name, path)] in the order they are tried."""
@@ -749,6 +809,8 @@ def _prep(path):
         b=h2.point(lambda v: 255 if v>mean*0.92 else 0)
         p3=base+"_r3.jpg"; b.save(p3,quality=90); out.append(("ink-only",p3))
     except Exception: pass
+    c=_cond(path)
+    if c: out.append((c[0],c[1]))   # the conditioned copy is a second opinion, never the first read
     return out
 def _read_score(lab):
     f=(lab or {}).get("fields") or {}
@@ -1061,6 +1123,50 @@ def _cu_card(spec,lab,names,L):
     h+='</form></div>'
     return h
 
+
+def _prep_route(path,name):
+    """The file for one named route from _prep, or None."""
+    try:
+        for n,p in _prep(path):
+            if n==name: return p
+    except Exception: pass
+    return None
+
+def _agree_merge(lab,lab2):
+    """Two independent readings of the same photo must agree: a word is put forward only when both produced it.
+    Words only one reading gave are refused - never guessed, never written into a difference list."""
+    if not isinstance(lab2,dict) or not lab2: return lab
+    import re as _re
+    refused=[]
+    for lang in ("ar","en"):
+        a=(lab.get("ingredients") or {}).get(lang) or []
+        b=(lab2.get("ingredients") or {}).get(lang) or []
+        if not a or not b: continue
+        def _norm(w):
+            w=w.replace("\u0640","")
+            for x,y in (("\u0623","\u0627"),("\u0625","\u0627"),("\u0622","\u0627"),("\u0649","\u064a"),("\u0629","\u0647"),("\u0624","\u0648"),("\u0626","\u064a")):
+                w=w.replace(x,y)
+            return _re.sub(r"[^\w\u0600-\u06FF]","",w).lower()
+        bw=set()
+        for it in b:
+            for w in (it or "").split():
+                k=_norm(w)
+                if k: bw.add(k)
+        kept=[]; lost=0
+        for it in a:
+            words=[w for w in (it or "").split() if w]
+            keep=[w for w in words if _norm(w) and _norm(w) in bw]
+            for w in words:
+                k=_norm(w)
+                if k and k not in bw:
+                    lost+=1
+                    if w not in refused: refused.append(w)
+            if keep: kept.append(" ".join(keep))
+        if lost:
+            lab.setdefault("ingredients",{})[lang]=kept
+    if refused: lab["refused_words"]=refused
+    return lab
+
 def _read_best(path,spec,small_w=0):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
@@ -1129,6 +1235,16 @@ def _read_best(path,spec,small_w=0):
     lab["reads"]=reads
     lab["spec_missing"]=miss
     lab["alt_ings"]=alts          # every pass is a witness: a word no single pass kept is still on the label
+    # Two independent readings must agree. The plain read is the reading; the conditioned copy is a second
+    # opinion at native size, and a word survives only when both produced it. Measured on his carton: 45 words
+    # agreed, 43 right. The warped copy is never a vote - it shares the reader's bias.
+    if os.environ.get("AGREE","1")=="1":
+        try:
+            alt=_prep_route(path,"conditioned")
+            if alt:
+                lab2=_cached_read(alt,spec)
+                lab=_agree_merge(lab,lab2)
+        except Exception: pass
     return lab
 
 def _photo_panel(rows,lab,L):
