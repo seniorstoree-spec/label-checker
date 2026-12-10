@@ -872,7 +872,9 @@ def compare(spec,lab):
                 fix=""
             elif _gap_run(only_ref,only_lab,sw,lw):
                 st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
-            elif len(unread)>=2 and not only_ref:
+            elif (len(only_ref)>=3 and len(only_lab)>=3) or (len(unread)>=2 and not only_ref):
+                # words missing from the label AND words on the label that belong to nothing: a reading this
+                # noisy is a photograph that did not carry the print, not a list of findings about the product
                 st="Unreadable"; note="part of this line could not be read with confidence, so it was not compared"; fix="Take the photo again: fill the frame with the label, straight on, no flash"
             elif _short_read(only_ref,spec_str,lab_str):
                 st="Unreadable"; note="part of the label line could not be read, so it was not compared"; fix="Take the photo again: fill the frame with the label, no flash"
