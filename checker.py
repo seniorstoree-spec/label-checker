@@ -814,6 +814,10 @@ def compare(spec,lab):
                 st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
             else:
                 st="Different"; bits=[]
+                _swc=len([x for x in re.split(r"[\s\u060c,;]+",spec_str or "") if x])
+                _lwc=len([x for x in re.split(r"[\s\u060c,;]+",lab_str or "") if x])
+                if only_lab and _swc and _lwc and _swc<0.75*_lwc:
+                    bits.append("the reference list is shorter than the label's (%d words against %d): the extra words are on the label and missing from the reference, not a reading error"%(_swc,_lwc))
                 def _lst(v):
                     more=len(v)-12
                     return ", ".join(v[:12])+(" +%d more"%more if more>0 else "")
