@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10m")
+BUILD=os.environ.get("APP_BUILD","2026-12-10n")
 @app.after_request
 def _nocache(r):
     try:
@@ -1288,6 +1288,23 @@ def _text_overlap(spec,lab):
         if len(a)<15 or len(b)<15: return 0.0
         return len(a&b)/float(len(a|b))
     except Exception: return 0.0
+def _unread_card(lab,L):
+    """The honest state for a photo that cannot be judged: say the picture is the problem, name how to fix it,
+    and never let a guess stand in for the print."""
+    ar=(L!="en")
+    h='<div class="card" style="border:2px solid #6a1b9a;background:#f7f1fb">'
+    h+='<h3 style="color:#4a148c;margin-top:0">'+("\u0627\u0644\u0635\u0648\u0631\u0629 \u0645\u0634 \u0648\u0627\u0636\u062d\u0629 \u0643\u0641\u0627\u064a\u0629 \u0644\u0644\u062d\u0643\u0645" if ar else "The photo is not clear enough to judge")+'</h3>'
+    h+='<p style="margin:0 0 10px">'+("في كلمات في سطر المكونات مش مقروءة بثقة، ومش هحسبها فرق ولا هخمّنها. صوّر العلبة تاني بالطريقة دي:" if ar else "Some words in the ingredients line could not be read with confidence. They are not counted as differences and not guessed. Photograph the carton again like this:")+'</p>'
+    tips=(["قرّب الكاميرا لحد ما الملصق يملا الصورة كلها، واقرأ الكلام بعينك قبل ما تصوّر",
+           "صوّر عموديًا على العلبة، مش بزاوية",
+           "من غير فلاش، وإضاءة هادية من الجنب بدل لمبة السقف",
+           "لو السطر طويل، صوّر آخر جزئين قريب في صورة زيادة"] if ar else
+          ["Move closer until the label fills the frame, and check the print reads with your eye first",
+           "Shoot straight on, not at an angle",
+           "No flash, soft side light instead of a ceiling lamp",
+           "For a long line, add a close-up of its last two lines as an extra photo"])
+    h+='<ul style="line-height:1.9;padding-inline-start:20px;margin:0">'+''.join('<li>'+t+'</li>' for t in tips)+'</ul></div>'
+    return h
 def _same_card(L):
     """The one thing to say when both slots hold the same picture: a picture cannot differ from itself."""
     ar=(L!="en")
@@ -1427,6 +1444,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
+    _unc=[r for r in rows if r.get("field")=="Ingredients" and r["status"]=="Unreadable" and "confidence" in (r.get("note") or "")]
+    if _unc: rows=[dict(r,note=r.get("note") or "",fix=r.get("fix") or "") for r in rows]
     pp=_photo_panel(rows,lab,L0) if kind=="image" else ""
     try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
     except Exception: cu=""
@@ -1435,6 +1454,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             cu=_read_panel(lab,L0)          # the line was read to its end: show the reading, never ask for another photo
     except Exception: pass
     out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    if _unc:
+        try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
+        except Exception: pass
     if pp or cu:
         hd="<h3>"+T("all",L0)+"</h3>"
         out=out.replace(hd,pp+cu+hd,1)
