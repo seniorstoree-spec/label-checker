@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10j")
+BUILD=os.environ.get("APP_BUILD","2026-12-10k")
 @app.after_request
 def _nocache(r):
     try:
@@ -937,12 +937,15 @@ def _merge_lab(lab,lab2,spec,same_block=False,prefer_extra=False):
         base=_dedupe_items(_ings_of(lab,lang)); extra=_dedupe_items(_ings_of(lab2,lang))
         bw=[_fkey(w) for x in base for w in (x or "").split() if _fkey(w)]
         ew=[_fkey(w) for x in extra for w in (x or "").split() if _fkey(w)]
+        if base and extra and same_block:
+            # two reads of the same block are never stitched together: the text shown is one reading, whole.
+            # A read that stops inside a bracket group is a partial read and never beats a whole one; between
+            # two whole ones the longer reading wins. The other reading still counts as a witness in compare().
+            _ab,_bb=_balfree(base),_balfree(extra)
+            if _ab!=_bb: out["ingredients"][lang]=base if _ab else extra
+            else: out["ingredients"][lang]=base if len(bw)>=len(ew) else extra
+            continue
         if base and extra:
-            # a read that stops inside a bracket group is a partial read: it never gets appended to a whole one,
-            # and a whole one always wins over it
-            if _balfree(base)!=_balfree(extra):
-                out["ingredients"][lang]=base if _balfree(base) else (extra if len(ew)>=len(bw)*0.7 else base)
-                continue
             cov=len(set(bw)&set(ew))/max(1,len(set(bw)))
             if (cov>=0.35 if same_block else cov>=0.6) and len(ew)>=len(bw)*(0.7 if same_block else 0.8):
                 # both read the same block: keep the whole-frame transcription, which is one pass over the
