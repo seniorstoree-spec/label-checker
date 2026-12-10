@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10o")
+BUILD=os.environ.get("APP_BUILD","2026-12-10p")
 @app.after_request
 def _nocache(r):
     try:
@@ -173,6 +173,11 @@ _NP=[
 (r"^the Arabic line was not read on the label, so it was not compared$",lambda m,L=None:"السطر العربي لم يُقرأ من الملصق، فلم تتم مقارنته"),
 (r"^spelling only \(reference/label\): (.*)$",lambda m,L=None:"فروق إملائية فقط (المواصفة/الملصق): "+m.group(1)),
 (r"^spelling differences: (.*)$",lambda m,L=None:"فروق إملائية: "+m.group(1)),
+(r"^part of this line could not be read with confidence, so it was not compared$",lambda m,L=None:"جزء من هذا السطر لم يُقرأ بثقة، فلم تتم مقارنته"),
+(r"^part of the label line could not be read, so it was not compared$",lambda m,L=None:"جزء من سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
+(r"^Take the photo again: fill the frame with the label, straight on, no flash$",lambda m,L=None:"صوّر تاني: املا الكادر بالملصق، عموديًا عليه، ومن غير فلاش"),
+(r"^Take the photo again: fill the frame with the label, no flash$",lambda m,L=None:"صوّر تاني: املا الكادر بالملصق، ومن غير فلاش"),
+(r"^Some words in the ingredients line could not be read with confidence[^$]*$",lambda m,L=None:"في كلمات في سطر المكونات مش مقروءة بثقة، ومش هحسبها فرق ولا هخمّنها"),
 (r"^the label line could not be read, so it was not compared$",lambda m,L=None:"سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
 (r"^the spec line could not be read clearly, so it was not compared$",lambda m,L=None:"سطر المواصفات لم يُقرأ بوضوح، فلم تتم مقارنته"),
 (r"^Upload the label again, or a sharper photo of this line$",lambda m,L=None:"ارفع الملصق مرة أخرى، أو صورة أوضح لهذا السطر"),
@@ -616,7 +621,7 @@ def _hl(text,words,cls):
         last=b
     out.append(html.escape(text[last:]))
     return "".join(out)
-def tbl(rows,L="ar"):
+def tbl(rows,L="ar",crops=False):
     th=TX["th"][1 if L=="ar" else 0]
     o="<table><tr>"+"".join(f"<th>{h}</th>" for h in th)+"</tr>"
     for r in rows:
@@ -624,7 +629,7 @@ def tbl(rows,L="ar"):
         lab='<i style="color:#6a1b9a">'+html.escape(T("unclear",L))+"</i>" if r["status"]=="Unreadable" else html.escape(r["label"])
         spc=_hl(r["spec"],r.get("hl_ref"),"dref") if r.get("hl_ref") else html.escape(r["spec"])
         lbc=lab if (r["status"]=="Unreadable" or not r.get("hl_lab")) else _hl(r["label"],r.get("hl_lab"),"dlab")
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'
+        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
     o+="</table>"
     if any(r.get("hl_ref") or r.get("hl_lab") for r in rows):
         o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة وليست على الملصق &nbsp;·&nbsp; الأزرق: كلمات على الملصق وليست في المواصفة" if L=="ar" else "Red: words in the reference that are not on the label &nbsp;·&nbsp; Blue: words on the label that are not in the reference")+'</div>'
@@ -644,7 +649,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
 
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
+<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
 f.addEventListener('submit',async e=>{e.preventDefault();const inp=document.getElementById('cuin'),btn=document.getElementById('cub');const file=inp&&inp.files&&inp.files[0];if(!file)return;btn.disabled=true;
 const fd=new FormData(f);let sent=0;
 try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
@@ -1167,6 +1172,95 @@ def _agree_merge(lab,lab2):
     if refused: lab["refused_words"]=refused
     return lab
 
+
+def _persp(path):
+    """The label block squared up: the four corners of the print are found and warped into a rectangle, so a
+    carton photographed receding is read as if it were shot straight on. A view for the eye, never a vote."""
+    from PIL import Image
+    import math
+    try:
+        up=_upright(path); im=Image.open(up).convert("L")
+        w,h=im.size
+        mask=im.point(lambda v: 255 if v<150 else 0); px=mask.load()
+        pts=[(x,y) for y in range(0,h,3) for x in range(0,w,3) if px[x,y]]
+        if len(pts)<500: return None
+        ex=lambda f: max(pts,key=f)
+        tl=ex(lambda p:-(p[0]+p[1])); br=ex(lambda p:p[0]+p[1]); tr=ex(lambda p:p[0]-p[1]); bl=ex(lambda p:p[1]-p[0])
+        d=lambda a,b: math.hypot(a[0]-b[0],a[1]-b[1])
+        W=int((d(tl,tr)+d(bl,br))/2); H=int((d(tl,bl)+d(tr,br))/2)
+        if W<120 or H<80: return None
+        out=im.transform((W,H),Image.QUAD,data=(tl[0],tl[1],bl[0],bl[1],br[0],br[1],tr[0],tr[1]),resample=Image.BICUBIC)
+        p=os.path.splitext(path)[0]+"_warp.jpg"
+        out.save(p,quality=92)
+        return p
+    except Exception:
+        return None
+
+def _crop_uri(im,w=560,quality=80):
+    """A readable inline copy of one strip of the photo."""
+    try:
+        import io as _io
+        from PIL import Image, ImageOps
+        if im.size[0]>w:
+            k=w/float(im.size[0]); im=im.resize((max(1,int(im.size[0]*k)),max(1,int(im.size[1]*k))),Image.LANCZOS)
+        b=_io.BytesIO(); im.convert("RGB").save(b,"JPEG",quality=quality)
+        return "data:image/jpeg;base64,"+base64.b64encode(b.getvalue()).decode()
+    except Exception: return ""
+
+def _line_strips(path,maxn=6):
+    """The ingredients block split into its printed lines, each enlarged and cleaned, so a doubtful word can be
+    looked at in the pixels instead of being taken on trust."""
+    from PIL import Image, ImageOps, ImageFilter
+    try:
+        up=_upright(path); im=Image.open(up).convert("L")
+        w,h=im.size
+        reg=im.crop((0,int(h*0.15),w,int(h*0.44)))
+        rw,rh=reg.size; px=reg.load()
+        prof=[sum(1 for x in range(0,rw,2) if px[x,y]<150) for y in range(rh)]
+        thr=max(3.0,0.22*max(prof or [0]))     # a gap between two printed lines is relative to the densest row
+        bands=[]; start=None
+        for y,v in enumerate(prof):
+            if v>thr and start is None: start=y
+            elif v<=thr and start is not None:
+                if y-start>8: bands.append((start,y))
+                start=None
+        if start is not None and rh-start>8: bands.append((start,rh))
+        if not bands: return []
+        if bands and bands[0][0]<=6: bands=bands[1:]      # a line cut by the top of the block is not shown half
+        out=[]
+        for a,b in bands[:maxn]:
+            c=reg.crop((0,max(0,a-9),rw,min(rh,b+9)))
+            k=max(1.0, 1600.0/max(1,c.size[0]))
+            c=c.resize((int(c.size[0]*k),int(c.size[1]*k)),Image.LANCZOS)
+            c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.UnsharpMask(radius=1.4,percent=140,threshold=3))
+            u=_crop_uri(c,1100)
+            if u: out.append(u)
+        return out
+    except Exception:
+        return []
+
+def _crop_card(path,L="ar",warp=False,refused=None):
+    """The pixels behind a row, under the row: the printed lines of the ingredients block, and on request the
+    same block squared up, so he settles a doubtful word with his own eyes."""
+    strips=_line_strips(path)
+    wp=_persp(path) if warp else None
+    if not strips and not wp: return ""
+    ar=(L!="en")
+    h='<div class=card style="margin-top:14px;border:2px solid #37474f">'
+    h+='<h3 style="color:#263238;margin-top:0">'+("الصورة اللي الحكم ده جاي منها" if ar else "The pixels this verdict came from")+'</h3>'
+    h+='<p class=note style="margin:0 0 10px">'+("سطور سطر المكونات من صورتك، مكبّرة ومن غير أي تعديل على الكلام. راجع الكلمة بنفسك قبل ما تعتمد النتيجة." if ar else "The ingredients lines from your photo, enlarged, with nothing added to the text. Check the word yourself before you act on the result.")+'</p>'
+    if refused:
+        h+='<div style="background:#fdecea;border:1px solid #f5c6c0;border-radius:8px;padding:10px;margin:0 0 14px;line-height:1.9;clear:both">'
+        h+='<b>'+("الكلمات اللي مش هتتحسب (القراءتين مش متفقين عليها):" if ar else "Words not counted (the two readings did not agree):")+'</b> '
+        h+='<span style="direction:rtl;unicode-bidi:plaintext">'+html.escape(" · ".join(refused))+'</span></div>'
+    for u in strips:
+        h+='<img src="'+u+'" style="display:block;width:100%;margin:6px 0;border:1px solid #cfd8dc;border-radius:6px">'
+    if wp:
+        h+='<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700">'+("شوف العلبة معدّلة بمستقيم (عشان الميل)" if ar else "See the label squared up (to take out the angle)")+'</summary>'
+        h+='<img src="'+(_crop_uri(__import__("PIL.Image",fromlist=["Image"]).open(wp).convert("L"),620) or "")+'" style="display:block;max-width:100%;margin-top:8px;border:1px solid #cfd8dc;border-radius:6px"></details>'
+    h+='</div>'
+    return h
+
 def _read_best(path,spec,small_w=0):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
@@ -1547,6 +1641,13 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     if not same_file and _text_overlap(spec,lab)>=0.75:
         return _same_page(spec_path or label_path,label_path,(ctx().get("L") or "ar"),same_text=True)
     rows=compare(spec,lab)
+    try:
+        if label_path and any((r.get("field") in ("Ingredients","\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a")) and r.get("status")!="Match" for r in rows):
+            _cc=_crop_card(label_path,lang(),warp=True,refused=(lab.get("refused_words") or None))
+            if _cc:
+                for r in rows:
+                    if r.get("field") in ("Ingredients","\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a"): r["crop_html"]=_cc
+    except Exception: pass
     lr=""
     if srows and spec_path:
         c,w,h=_ceiling(spec_path)
