@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10f")
+BUILD=os.environ.get("APP_BUILD","2026-12-10g")
 @app.after_request
 def _nocache(r):
     try:
@@ -80,7 +80,6 @@ TX={
 "sr_ok":("clear","واضح"),
 "sr_g":("unclear","غير واضح"),
 "lowread":("guessed from a low-resolution picture, verify by eye","مقروء من صورة منخفضة الدقة، تحقق بالعين"),
-"lowpic":("This picture is {w} px wide: small for this table, so some lines may come back unclear. Upload the original Excel/CSV/PDF file, or a sharper picture.","الصورة {w} بكسل عرضًا: صغيرة لهذا الجدول، فقد ترجع بعض السطور غير واضحة. ارفع الملف الأصلي Excel أو CSV أو PDF، أو صورة أوضح."),
 "lowrep":("The spec was read from a {w} px wide picture, which is small for this table. The original Excel/CSV/PDF is read exactly.","المواصفات قُرئت من صورة عرضها {w} بكسل، وهي صغيرة لهذا الجدول. الملف الأصلي Excel/CSV/PDF يُقرأ مضبوطًا."),
 "sr_img":("Uploaded spec","المواصفات المرفوعة"),
 "toobig":("The upload is over the 4.5 MB limit for one request. Photos are shrunk in the browser, so this usually means a document (PDF, Excel, CSV, Word) or a picture the browser could not shrink. Send a smaller file, or take the photo again from this page.","الرفع أكبر من الحد: 4.5 ميجا للطلب الواحد. الصور بيتم تصغيرها في المتصفح تلقائيًا، فالرسالة دي غالبًا مع ملف (PDF أو Excel أو CSV أو Word) أو صورة المتصفح مش قادر يصغّرها. ارفع ملفًا أصغر، أو صوّرها تاني من الصفحة دي."),
@@ -998,12 +997,29 @@ def _cu_pre(st):
     spec.pop("unclear_fields",None); spec.pop("unclear_vals",None)
     return {"spec":spec,"lab":(st or {}).get("l") or {},"nm":(st or {}).get("n") or {},"img":(st or {}).get("img") or ""}
 
+def _read_stops_midline(lab):
+    """True only when the label's own ingredient line visibly stops part-way: it ends on a dangling connector
+    or a one-letter stub, or it ends still inside an open bracket. A line that ends on a closing bracket or a
+    finished word was read to its end, so it is never offered for a close-up, however many of the sheet's
+    words it does not contain. A stray bracket in the middle does not make the line truncated."""
+    txt=" ".join(_ings_of(lab,"ar")+_ings_of(lab,"en")).strip()
+    if not txt: return False
+    ch=txt[-1]
+    if ch in ")].!\u061f": return False                      # the line closed off
+    if ch in "(-,\u060c:\u061b\u0648": return True          # it stops on a bracket, a dash or a conjunction
+    depth=0
+    for c in txt:
+        if c in "([{": depth+=1
+        elif c in ")]}": depth=max(0,depth-1)
+    if depth>0: return True                                   # it stops inside a bracket
+    tail=[t for t in _re.split(r"[\s\u060c,;.]+", txt) if t]
+    if tail and len(tail[-1].strip(") ]}"))<=1: return True
+    return False
+
 def _cu_card(spec,lab,names,L):
     """One optional extra photo of just the tail, offered only when the ingredients line still came back short.
     The result above it stands whether he takes it or not, so it can never block or fail the check."""
-    try: miss=int(lab.get("spec_missing") or 0)
-    except Exception: miss=0
-    if miss<=0: return ""
+    if not _read_stops_midline(lab): return ""     # a line read to its end is never asked for again
     tok=_cu_token(spec,lab,names)
     if not tok or len(tok)>200000: return ""
     ar=(L!="en")
@@ -1092,9 +1108,15 @@ def _photo_panel(rows,lab,L):
     miss=[r for r in rows if r["status"]=="Unreadable"]
     empty=[]
     f=(lab or {}).get("fields") or {}
+    have=set()
+    for r in rows:
+        lv=(r.get("label") or "").strip()
+        if lv not in ("", "\u2014", "-"): have.add(r["field"])
     for r in rows:
         if r["status"] in ("Match","Reference","Spelling"): continue
         lv=(r.get("label") or "").strip()
+        sv=(r.get("spec") or "").strip()
+        if r["field"] in have or not sv: continue      # the label does print this line, in the other language
         if lv in ("", "\u2014", "-"): empty.append(tfield(r["field"],L))
     if not miss and not empty: return ""
     got=((lab or {}).get("ingredients") or {}).get("ar") or []
