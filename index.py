@@ -839,6 +839,32 @@ def _band(path,a,b):
         p="%s_tail%d.jpg"%(base,int(a*100)); c.save(p,quality=90); return p
     except Exception: return None
 
+def _dedupe_run(text,n=6):
+    """Cut a block that the model transcribed twice inside one line: the second copy restarts with a run of
+    the same words, so the text is cut where that run begins again."""
+    w=str(text or "").split()
+    idx=[i for i,x in enumerate(w) if _fkey(x)]          # words only: the printed dashes and the model's commas are not words
+    keys=[_fkey(w[i]) for i in idx]
+    if len(keys)<2*n: return text
+    for j in range(n,len(keys)-n+1):
+        seg=keys[j:j+n]
+        for i in range(0,j-n+1):
+            if keys[i:i+n]==seg:
+                return " ".join(w[:idx[j]]).rstrip(" ،,.-()")
+    return text
+
+def _dedupe_items(items):
+    """One ingredient, once: the model sometimes transcribes the same block twice in one reply (once as printed,
+    once normalised). An item whose words are almost all words already in hand adds nothing, so it is dropped."""
+    out=[]; seen=set()
+    for it in (items or []):
+        ws=[_fkey(w) for w in str(it or "").split() if _fkey(w)]
+        if not ws: continue
+        new=[w for w in ws if w not in seen]
+        if out and len(new)<=0.3*len(ws): continue
+        out.append(_dedupe_run(it)); seen.update(ws)
+    return out
+
 def _merge_lab(lab,lab2,spec,same_block=False):
     """Fold a second reading into the first: its extra ingredient words go after the first read's, and a
     field only changes when the first read had nothing there."""
@@ -856,6 +882,9 @@ def _merge_lab(lab,lab2,spec,same_block=False):
                 out["ingredients"][lang]=extra if len(ew)>=len(bw) else base
                 continue
         out["ingredients"][lang]=_seam(base,extra)
+    for lang in ("ar","en"):
+        try: out["ingredients"][lang]=_dedupe_items(out["ingredients"].get(lang))
+        except Exception: pass
     for f,en,ar in spec["fields"]:
         cur=(out["fields"].get(f) or {})
         got=((lab2 or {}).get("fields") or {}).get(f) or {}
@@ -946,6 +975,10 @@ def _read_best(path,spec,small_w=0):
             except Exception: miss=before
             lab=lab3
             if miss<before: break
+    try:
+        for lang in ("ar","en"):
+            lab["ingredients"][lang]=_dedupe_items((lab.get("ingredients") or {}).get(lang))
+    except Exception: pass
     lab["reader"]=(lab.get("reader") or "")+" · reads: %d"%reads
     lab["reads"]=reads
     lab["spec_missing"]=miss
