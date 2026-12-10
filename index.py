@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10k")
+BUILD=os.environ.get("APP_BUILD","2026-12-10l")
 @app.after_request
 def _nocache(r):
     try:
@@ -1203,25 +1203,98 @@ def _grid(path,n=512):
     from PIL import Image
     im=Image.open(path).convert("L").resize((n,n),Image.LANCZOS)
     return im.tobytes()
-def _same_picture(a,b,n=512,blk=8,limit=8.0):
-    """Same picture with different bytes (re-saved, re-encoded, JPEG vs PNG): identical pixel size and no
-    8x8 block of the image differs by more than `limit` on average. A changed digit or cell fails this,
-    so a real edit is never treated as the same picture."""
+def _same_grid(a,b,n=512,blk=8,limit=8.0):
+    pa,pb=_grid(a,n),_grid(b,n)
+    for by in range(0,n,blk):
+        for bx in range(0,n,blk):
+            s=0
+            for y in range(by,by+blk):
+                row=y*n
+                for x in range(bx,bx+blk):
+                    s+=abs(pa[row+x]-pb[row+x])
+            if s/(blk*blk)>limit: return False
+    return True
+def _same_picture(a,b,n=512,blk=8,limit=8.0,limit_rot=10.0):
+    """Same picture with different bytes (re-saved, re-encoded, JPEG vs PNG, or sent sideways): identical
+    pixel size and no 8x8 block of the image differs by more than `limit` on average. A changed digit or
+    cell fails this, so a real edit is never treated as the same picture. A photo uploaded a quarter turn
+    round has its width and height swapped, so the same test runs against the other file turned upright."""
     try:
         if not (a.lower().endswith(_IMG_EXT) and b.lower().endswith(_IMG_EXT)): return False
         from PIL import Image
-        if Image.open(a).size!=Image.open(b).size: return False
-        pa,pb=_grid(a,n),_grid(b,n)
-        for by in range(0,n,blk):
-            for bx in range(0,n,blk):
-                s=0
-                for y in range(by,by+blk):
-                    row=y*n
-                    for x in range(bx,bx+blk):
-                        s+=abs(pa[row+x]-pb[row+x])
-                if s/(blk*blk)>limit: return False
-        return True
+        ia,ib=Image.open(a),Image.open(b)
+        if ia.size==ib.size and _same_grid(a,b,n,blk,limit): return True
+        if ib.size==(ia.size[1],ia.size[0]) or ib.size==ia.size:
+            base=os.path.splitext(b)[0]
+            for k,rot in (("r90",Image.ROTATE_90),("r270",Image.ROTATE_270),("r180",Image.ROTATE_180)):
+                try:
+                    t="%s_%s.png"%(base,k); ib.transpose(rot).save(t)
+                    if _same_grid(a,t,n,blk,limit_rot): return True
+                except Exception: pass
+        return False
     except Exception: return False
+def _thumb(path,w=300):
+    """A small inline copy of one upload, so he can see the two side by side and judge the guard himself."""
+    try:
+        import io as _io
+        from PIL import Image
+        im=Image.open(path).convert("RGB")
+        if im.size[0]>w:
+            k=w/float(im.size[0]); im=im.resize((max(1,int(im.size[0]*k)),max(1,int(im.size[1]*k))),Image.LANCZOS)
+        b=_io.BytesIO(); im.save(b,"JPEG",quality=72)
+        return "data:image/jpeg;base64,"+base64.b64encode(b.getvalue()).decode()
+    except Exception: return ""
+def _same_page(a,b,L,same_text=False):
+    """The third state: the two uploads are one document, so there is no difference to report. Both pictures
+    are shown side by side so he can see why."""
+    ar=(L!="en")
+    h3="\u0627\u0644\u0627\u062a\u0646\u064a\u0646 \u0646\u0641\u0633 \u0627\u0644\u0635\u0648\u0631\u0629" if not same_text else "\u0627\u0644\u0627\u062a\u0646\u064a\u0646 \u0646\u0641\u0633 \u0627\u0644\u0643\u0644\u0627\u0645"
+    if not ar: h3="The two uploads are the same picture" if not same_text else "Both uploads read as the same text"
+    p=("الملف اللي في خانة المواصفات هو نفس صورة الملصق، يمكن ملفوفة بزاوية مختلفة. مفيش فروق اتحسبت: الصورة مش بتختلف عن نفسها. حطّ ورقة المواصفات في خانة المواصفات، أو اختار الصنف من المكتبة."
+       if not same_text else
+       "الملفين مش نفس الملف، لكن اللي اتقرأ منهم هو نفس الكلام تقريبًا، يعني غالبًا نفس الملصق مصوّر مرتين. مفيش فروق اتحسبت. لو المواصفات المفروض تكون ورقة مختلفة، ارفع الورقة الأصلية.")
+    if not ar:
+        p=("The file in the specification slot is the same picture as the label, possibly turned. Nothing was compared: a picture cannot differ from itself. Put the specification sheet in the specification slot, or pick the product from the library."
+           if not same_text else
+           "These are not the same file, but both read as the same text, so this is most likely the same label photographed twice. Nothing was compared. If the specification should be a different document, upload the sheet itself.")
+    ta,tb=_thumb(a),_thumb(b)
+    h='<main><div class=card style="border:2px solid #b26a00;background:#fff8e1"><h3 style="color:#8a5a00;margin-top:0">'+h3+'</h3><p style="margin:0 0 12px">'+p+'</p>'
+    h+='<div style="display:flex;gap:14px;flex-wrap:wrap">'
+    for img,cap in ((ta,("المواصفات" if ar else "Specification")),(tb,("الملصق" if ar else "Label"))):
+        h+='<div style="flex:1;min-width:220px"><div style="font-weight:700;margin-bottom:4px">'+cap+'</div>'
+        h+=('<img src="'+img+'" style="max-width:100%;border:1px solid #ddd;border-radius:6px">' if img else '<div class=note>—</div>')
+        h+='</div>'
+    h+='</div><div style="margin-top:16px"><a class=btn href="/">'+T("again")+'</a></div></div></main>'
+    return render_template_string('<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>'+h+'</html>',**ctx())
+def _text_overlap(spec,lab):
+    """How much of what the two uploads say is the same text. Two photos of one carton read the same words even
+    when their pixels do not hash alike."""
+    try:
+        import re as _re
+        def _toks(v):
+            out=[]
+            for f,en,ar in (spec.get("fields") or []): out+=_re.split(r"[\s\u060c,;:.()\-/]+",(en or "")+" "+(ar or ""))
+            for x in (spec.get("ingredients") or []): out+=_re.split(r"[\s\u060c,;:.()\-/]+",(x.get("en") or "")+" "+(x.get("ar") or ""))
+            return set(w for w in (_norm_cell(y) for y in out) if len(w)>=3)
+        a=_toks(spec)
+        b=set()
+        for k in ("ar","en"):
+            for x in ((lab or {}).get("ingredients") or {}).get(k) or []:
+                b.update(w for w in (_norm_cell(y) for y in _re.split(r"[\s\u060c,;:.()\-/]+",x or "")) if len(w)>=3)
+        for k,v in ((lab or {}).get("fields") or {}).items():
+            for l in ("ar","en"):
+                t=(v.get(l) or (None,0))[0]
+                if t: b.update(w for w in (_norm_cell(y) for y in _re.split(r"[\s\u060c,;:.()\-/]+",t)) if len(w)>=3)
+        if len(a)<15 or len(b)<15: return 0.0
+        return len(a&b)/float(len(a|b))
+    except Exception: return 0.0
+def _same_card(L):
+    """The one thing to say when both slots hold the same picture: a picture cannot differ from itself."""
+    ar=(L!="en")
+    h='<div class="card" style="margin-top:16px;border:2px solid #b26a00;background:#fff8e1">'
+    h+='<h3 style="color:#8a5a00;margin-top:0">'+("\u0627\u0644\u0627\u062a\u0646\u064a\u0646 \u0646\u0641\u0633 \u0627\u0644\u0635\u0648\u0631\u0629" if ar else "The two uploads are the same picture")+'</h3>'
+    h+='<p class=note style="margin:0">'+("الملف اللي في خانة المواصفات هو نفس صورة الملصق، يمكن بزاوية مختلفة. مفيش فروق اتحسبت، لأن الصورة مش بتختلف عن نفسها. حطّ ورقة المواصفات في خانة المواصفات، أو اختار الصنف من المكتبة." if ar else "The file in the specification slot is the same picture as the label, possibly turned. No differences were counted: a picture cannot differ from itself. Put the specification sheet in the specification slot, or pick the product from the library.")+'</p></div>'
+    return h
 def _empty_reading(lab):
     """True when the reader came back with nothing usable: that is a failure to show as an error, never a page of false differences."""
     if not lab: return True
@@ -1338,6 +1411,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                     if cell: uv.add(_loose(cell))
             else: uf.add(x["field"])
         spec["unclear_fields"],spec["unclear_vals"]=uf,uv
+    if not same_file and _text_overlap(spec,lab)>=0.85:
+        return _same_page(spec_path or label_path,label_path,(ctx().get("L") or "ar"),same_text=True)
     rows=compare(spec,lab)
     lr=""
     if srows and spec_path:
@@ -1460,6 +1535,9 @@ def check():
             f=request.files.get(k)
             if f and f.filename:
                 ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
+        _sa=paths.get("spec_orig") or paths["spec"]; _la=paths.get("label_orig") or paths["label"]
+        if _same_file(_sa,_la) or _same_picture(_sa,_la):
+            return _same_page(_sa,_la,(ctx().get("L") or "ar")),200      # one document in both slots: nothing to compare
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
@@ -1524,6 +1602,7 @@ def check():
             if _small and str(_empty)==T("lab_empty"):
                 return _err_page(T("sm_h"),T("sm_p").replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
             raise
+        if same: out=out.replace("<main>","<main>"+_same_card((ctx().get("L") or "ar")),1)
         if request.form.get("save_product") and (request.form.get("save_name") or "").strip():
             try:
                 pid,probs=sidebar_save(request.form["save_name"],request.form.get("save_code",""),up["spec"],up["label"])
