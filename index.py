@@ -839,7 +839,7 @@ def _band(path,a,b):
         p="%s_tail%d.jpg"%(base,int(a*100)); c.save(p,quality=90); return p
     except Exception: return None
 
-def _merge_lab(lab,lab2,spec):
+def _merge_lab(lab,lab2,spec,same_block=False):
     """Fold a second reading into the first: its extra ingredient words go after the first read's, and a
     field only changes when the first read had nothing there."""
     out={"fields":dict((lab or {}).get("fields") or {}),
@@ -851,7 +851,7 @@ def _merge_lab(lab,lab2,spec):
         ew=[_fkey(w) for x in extra for w in (x or "").split() if _fkey(w)]
         if base and extra:
             cov=len(set(bw)&set(ew))/max(1,len(set(bw)))
-            if cov>=0.6 and len(ew)>=len(bw)*0.8:
+            if (cov>=0.35 if same_block else cov>=0.6) and len(ew)>=len(bw)*(0.7 if same_block else 0.8):
                 # the second read covers the same block: keep the fuller transcription, never both
                 out["ingredients"][lang]=extra if len(ew)>=len(bw) else base
                 continue
@@ -940,7 +940,7 @@ def _read_best(path,spec,small_w=0):
                 break
             if _read_score(lab2)<=0: continue
             before=miss
-            try: lab3=_merge_lab(lab,lab2,spec)
+            try: lab3=_merge_lab(lab,lab2,spec,same_block=True)
             except Exception: break
             try: miss=_missing_from_spec(lab3,spec)
             except Exception: miss=before
