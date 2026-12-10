@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10g")
+BUILD=os.environ.get("APP_BUILD","2026-12-10h")
 @app.after_request
 def _nocache(r):
     try:
@@ -1016,6 +1016,19 @@ def _read_stops_midline(lab):
     if tail and len(tail[-1].strip(") ]}"))<=1: return True
     return False
 
+def _read_panel(lab,L):
+    """The checker's own reading of the ingredients line, shown in place of any request for another photo.
+    When the line was read to its end there is nothing left to photograph: he sees the text instead."""
+    got=_ings_of(lab,"ar") or _ings_of(lab,"en")
+    txt=" ".join(x for x in got if x).strip()
+    if not txt: return ""
+    ar=(L!="en")
+    h='<div class=card style="margin-top:16px;border:2px solid #2e7d32">'
+    h+='<h3 style="color:#2e7d32">'+("قرأت سطر المكونات كاملًا" if ar else "The ingredients line was read in full")+'</h3>'
+    h+='<p class=note style="margin:0 0 8px">'+("هذا نص الملصق كما قرأه الفاحص، من أوله إلى آخره. لا حاجة لصورة أخرى لهذا السطر." if ar else "This is the label line exactly as the checker read it, start to end. No further photo is needed for this line.")+'</p>'
+    h+='<p style="direction:rtl;text-align:start;background:#f6fbf6;border-radius:8px;padding:10px">'+html.escape(txt)+'</p></div>'
+    return h
+
 def _cu_card(spec,lab,names,L):
     """One optional extra photo of just the tail, offered only when the ingredients line still came back short.
     The result above it stands whether he takes it or not, so it can never block or fail the check."""
@@ -1327,6 +1340,10 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     pp=_photo_panel(rows,lab,L0) if kind=="image" else ""
     try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
     except Exception: cu=""
+    try:
+        if not cu and kind=="image" and not pre and any(r.get("field")=="Ingredients" and r.get("status")=="Different" for r in rows):
+            cu=_read_panel(lab,L0)          # the line was read to its end: show the reading, never ask for another photo
+    except Exception: pass
     out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if pp or cu:
         hd="<h3>"+T("all",L0)+"</h3>"
