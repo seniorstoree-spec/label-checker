@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10b")
+BUILD=os.environ.get("APP_BUILD","2026-12-10c")
 @app.after_request
 def _nocache(r):
     try:
@@ -790,7 +790,7 @@ TAIL_SPANS=[(0.44,0.72),(0.54,0.84)]
 CARD_SPANS=[(0.22,0.66),(0.48,1.0)]   # a card photo read whole loses the small print: two big overlapping bands keep it
 BAND_TRIGGER_WORDS=int(os.environ.get("BAND_TRIGGER_WORDS","40") or "40")
 
-BOT_SPAN=(0.62,1.0)   # the address / manufacturer block printed at the foot of a card
+BOT_SPAN=(0.58,1.0)   # the address / manufacturer block printed at the foot of a card
 def _bot_strip(path,level=1):
     """The foot of the card on its own, with the wash taken out. A flat, over-lit print at the bottom of a
     card often comes back once its levels are stretched and the grain smoothed, which a whole-frame read
@@ -801,7 +801,7 @@ def _bot_strip(path,level=1):
         im=Image.open(up).convert("L"); w,h=im.size
         c=im.crop((0,int(h*BOT_SPAN[0]),w,int(h*BOT_SPAN[1])))
         if c.width<40 or c.height<30: return None
-        k=max(1.0,2600.0/c.width)
+        k=max(1.0,3600.0/c.width)
         c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
         if level==1:
             c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=3,percent=180,threshold=2))
@@ -810,7 +810,13 @@ def _bot_strip(path,level=1):
         p="%s_bot%d.jpg"%(base,level); c.save(p,quality=92); return p
     except Exception: return None
 
-def _weak_fields(lab,spec):
+_FOOT_KW=("address","manufacturer","factory","maker","distributor","supplier","vendor","العنوان","عنوان","المصنع","مصنع")
+def _foot_field(f):
+    """A field the foot of the card carries: the address and maker lines."""
+    k=(f or "").lower()
+    return any(x in k for x in _FOOT_KW) or any(x in (f or "") for x in _FOOT_KW)
+
+def _weak_fields(lab,spec,foot_only=None):
     """Fields the reading has not settled: nothing there, or a value it is not sure of."""
     n=0
     f=(lab or {}).get("fields") or {}
@@ -818,7 +824,10 @@ def _weak_fields(lab,spec):
         v=f.get(k) or {}
         try: best=max([float((v.get(l) or (None,0))[1] or 0) for l in ("en","ar")] or [0])
         except Exception: best=0.0
-        if best<0.5: n+=1
+        if best<0.5:
+            if foot_only is True and not _foot_field(k): continue
+            if foot_only is False and _foot_field(k): continue
+            n+=1
     return n
 
 def _ings_of(lab,lang):
@@ -1021,7 +1030,9 @@ def _read_best(path,spec,small_w=0):
     except Exception: _pw,_ph=(small_w or 0,0)
     dense=max(_pw,_ph)<TILE_MIN
     spans=CARD_SPANS if dense else TAIL_SPANS
-    if (miss>0 or nw<BAND_TRIGGER_WORDS) and time.time()-t0<BAND_CAP-20:
+    try: _wnf=_weak_fields(lab,spec,foot_only=False)
+    except Exception: _wnf=1
+    if (nw<BAND_TRIGGER_WORDS or _wnf>0) and time.time()-t0<BAND_CAP-20:
         for a,b in spans:
             if time.time()-t0>BAND_CAP-14: break      # never start a band that cannot finish in time
             bp=_band(path,a,b)
@@ -1044,7 +1055,7 @@ def _read_best(path,spec,small_w=0):
     except Exception: weak=0
     if weak and time.time()-t0<BAND_CAP-16:
         for level in (1,2):
-            if time.time()-t0>BAND_CAP-10: break
+            if time.time()-t0>BAND_CAP-12: break
             bp=_bot_strip(path,level)
             if not bp: break
             time.sleep(BAND_GAP)
