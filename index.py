@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10a")
+BUILD=os.environ.get("APP_BUILD","2026-12-10b")
 @app.after_request
 def _nocache(r):
     try:
@@ -162,7 +162,8 @@ _FN_AR={"productname":"الاسم","product":"الاسم","ingredients":"الم�
 "allergens":"مسببات الحساسية","allergen":"مسببات الحساسية","standard":"المواصفة","standardno":"المواصفة","specification":"المواصفة",
 "origin":"بلد المنشأ","countryoforigin":"بلد المنشأ","madein":"بلد المنشأ",
 "shelflife":"مدة الصلاحية","piecesperbox":"عدد القطع","pieces":"عدد القطع","barcode":"الباركود","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
-"productiondate":"تاريخ الإنتاج","expirydate":"تاريخ الانتهاء","expiry":"تاريخ الانتهاء","expirationdate":"تاريخ الانتهاء"}
+"productiondate":"تاريخ الإنتاج","expirydate":"تاريخ الانتهاء","expiry":"تاريخ الانتهاء","expirationdate":"تاريخ الانتهاء",
+"address":"العنوان","manufactureraddress":"عنوان المصنع","manufacturer":"المصنع","factoryaddress":"عنوان المصنع","maker":"المصنع","distributor":"الموزع","vendor":"المورد"}
 def _fnkey(f): return _re.sub(r"[^0-9a-z\u0600-\u06FF]+","",(f or "").lower())
 def tfield(f,L):
     if L=="en": return f
@@ -206,6 +207,7 @@ _NP=[
 (r"^same value, the unit is only written on one side$",lambda m,L=None:"نفس القيمة، والوحدة مكتوبة على ناحية واحدة فقط"),
 (r"^missing from the label: (.*)$",lambda m,L=None:"غير موجود على الملصق: "+m.group(1)),
 (r"^different on the label: (.*)$",lambda m,L=None:"مختلف على الملصق: "+_tn(m.group(1),L)),
+(r"^the reference list is shorter than the label's \((\d+) words against (\d+)\): the extra words are on the label and missing from the reference, not a reading error$",lambda m,L=None:"قائمة المكونات في المواصفة أقصر من الملصق ("+m.group(1)+" كلمة مقابل "+m.group(2)+"): الكلمات الزرقاء موجودة على الملصق وناقصة من المواصفة، وليست خطأ في قراءة الملصق"),
 (r"^words on the label that are not in the reference: (.*)$",lambda m,L=None:"كلمات على الملصق وليست في المواصفة: "+m.group(1)),
 (r"^words in the reference that are not on the label: (.*)$",lambda m,L=None:"كلمات في المواصفة وليست على الملصق: "+m.group(1)),
 (r"^E-numbers the label declares and the reference does not: (.*)$",lambda m,L=None:"أرقام E التي يذكرها الملصق ولا تذكرها المواصفة: "+m.group(1)),
@@ -788,6 +790,37 @@ TAIL_SPANS=[(0.44,0.72),(0.54,0.84)]
 CARD_SPANS=[(0.22,0.66),(0.48,1.0)]   # a card photo read whole loses the small print: two big overlapping bands keep it
 BAND_TRIGGER_WORDS=int(os.environ.get("BAND_TRIGGER_WORDS","40") or "40")
 
+BOT_SPAN=(0.62,1.0)   # the address / manufacturer block printed at the foot of a card
+def _bot_strip(path,level=1):
+    """The foot of the card on its own, with the wash taken out. A flat, over-lit print at the bottom of a
+    card often comes back once its levels are stretched and the grain smoothed, which a whole-frame read
+    cannot do. level 2 is a different enhancement, for a line the first one still cannot show."""
+    from PIL import Image, ImageOps, ImageFilter
+    up=_upright(path); base=os.path.splitext(path)[0]
+    try:
+        im=Image.open(up).convert("L"); w,h=im.size
+        c=im.crop((0,int(h*BOT_SPAN[0]),w,int(h*BOT_SPAN[1])))
+        if c.width<40 or c.height<30: return None
+        k=max(1.0,2600.0/c.width)
+        c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
+        if level==1:
+            c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=3,percent=180,threshold=2))
+        else:
+            c=ImageOps.equalize(c).filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=4,percent=220,threshold=1))
+        p="%s_bot%d.jpg"%(base,level); c.save(p,quality=92); return p
+    except Exception: return None
+
+def _weak_fields(lab,spec):
+    """Fields the reading has not settled: nothing there, or a value it is not sure of."""
+    n=0
+    f=(lab or {}).get("fields") or {}
+    for k,_en,_ar in (spec or {}).get("fields") or []:
+        v=f.get(k) or {}
+        try: best=max([float((v.get(l) or (None,0))[1] or 0) for l in ("en","ar")] or [0])
+        except Exception: best=0.0
+        if best<0.5: n+=1
+    return n
+
 def _ings_of(lab,lang):
     v=((lab or {}).get("ingredients") or {}).get(lang) or []
     if isinstance(v,str): v=[v]
@@ -876,7 +909,7 @@ def _dedupe_items(items):
         out.append(_dedupe_run(it)); seen.update(ws)
     return out
 
-def _merge_lab(lab,lab2,spec,same_block=False):
+def _merge_lab(lab,lab2,spec,same_block=False,prefer_extra=False):
     """Fold a second reading into the first: its extra ingredient words go after the first read's, and a
     field only changes when the first read had nothing there."""
     out={"fields":dict((lab or {}).get("fields") or {}),
@@ -909,6 +942,13 @@ def _merge_lab(lab,lab2,spec,same_block=False):
                 try: return max(float((v.get(l) or (None,0))[1] or 0) for l in ("en","ar"))
                 except Exception: return 0.0
             if _cf(got)>_cf(cur)+0.15: out["fields"][f]=got
+        if prefer_extra and any((got.get(l) or (None,0))[0] for l in ("en","ar")):
+            def _cf2(v):
+                try: return max(float((v.get(l) or (None,0))[1] or 0) for l in ("en","ar"))
+                except Exception: return 0.0
+            if _cf2(got)>=0.6:
+                out["fields"][f]=got
+                continue          # a close, enhanced crop of exactly this line is the better witness
         # two reads of the same line that do not agree are not a reading: show it as unclear, never pick one
         try:
             fin=out["fields"].get(f) or {}
@@ -999,6 +1039,25 @@ def _read_best(path,spec,small_w=0):
             except Exception: miss=before
             lab=lab3
             if miss<before: break
+    # the foot of the card gets its own enhanced pass: the wash there survives the whole-frame read and the bands
+    try: weak=_weak_fields(lab,spec)
+    except Exception: weak=0
+    if weak and time.time()-t0<BAND_CAP-16:
+        for level in (1,2):
+            if time.time()-t0>BAND_CAP-10: break
+            bp=_bot_strip(path,level)
+            if not bp: break
+            time.sleep(BAND_GAP)
+            try:
+                lab2=_cached_read(bp,spec); reads+=1
+            except Exception:
+                continue
+            if _read_score(lab2)<=0: continue
+            try: lab=_merge_lab(lab,lab2,spec,same_block=True,prefer_extra=True)
+            except Exception: break
+            try: weak=_weak_fields(lab,spec)
+            except Exception: weak=0
+            if not weak: break
     try:
         for lang in ("ar","en"):
             lab["ingredients"][lang]=_dedupe_items((lab.get("ingredients") or {}).get(lang))
