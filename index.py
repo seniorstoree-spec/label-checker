@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10e")
+BUILD=os.environ.get("APP_BUILD","2026-12-10f")
 @app.after_request
 def _nocache(r):
     try:
@@ -694,7 +694,7 @@ def _ceiling(path):
     else: c=0.45
     return c,w,h
 SMALL_PX=int(os.environ.get("SMALL_PX","1000") or "1000")   # a label picture narrower than this is read, then asked for again only if the read is empty
-REJ_MIN_PX=int(os.environ.get("REJ_MIN_PX","1000") or "1000")     # long side: under this a table cannot carry its text
+REJ_MIN_PX=int(os.environ.get("REJ_MIN_PX","200") or "200")     # long side: only a thumbnail this small is refused before the read; anything bigger is read and judged on what comes back
 REJ_MIN_EDGE=float(os.environ.get("REJ_MIN_EDGE","400") or "400")  # edge-strength variance: under this there is no text at all
 def _clarity(path):
     """Is this picture clear enough to read at all? Called on upload, before anything is compared.
@@ -791,24 +791,23 @@ CARD_SPANS=[(0.22,0.66),(0.48,1.0)]   # a card photo read whole loses the small 
 BAND_TRIGGER_WORDS=int(os.environ.get("BAND_TRIGGER_WORDS","40") or "40")
 
 BOT_SPAN=(0.58,1.0)   # the address / manufacturer block printed at the foot of a card
-def _bot_strip(path,side="r",level=1):
-    """Half of the foot of the card on its own, enlarged. A half keeps the print big after the reader resizes
-    the image; a whole-width strip is shrunk back down and the gain is lost. level 2 is a different
+def _bot_strip(path,level=1):
+    """The whole foot of the card on its own, enlarged, across the full width of the photo with its white
+    margins: every column and the address line above them stay inside the frame. level 2 is a different
     enhancement, for a line the first one still cannot show."""
     from PIL import Image, ImageOps, ImageFilter
     up=_upright(path); base=os.path.splitext(path)[0]
     try:
         im=Image.open(up).convert("L"); w,h=im.size
-        x0,x1=(0.46,1.0) if side=="r" else (0.0,0.54)
-        c=im.crop((int(w*x0),int(h*BOT_SPAN[0]),int(w*x1),int(h*BOT_SPAN[1])))
+        c=im.crop((0,int(h*BOT_SPAN[0]),w,h))      # the whole width, white margin included: never cut a column
         if c.width<40 or c.height<30: return None
-        k=max(1.0,1600.0/c.width)
+        k=max(1.0,2100.0/c.width)
         c=c.resize((int(c.width*k),int(c.height*k)),Image.LANCZOS)
         if level==1:
             c=ImageOps.autocontrast(c,cutoff=1).filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=3,percent=180,threshold=2))
         else:
             c=ImageOps.equalize(c).filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=4,percent=220,threshold=1))
-        p="%s_bot%s%d.jpg"%(base,side,level); c.save(p,quality=92); return p
+        p="%s_bot%d.jpg"%(base,level); c.save(p,quality=92); return p
     except Exception: return None
 
 def _strip_spec(spec):
@@ -1062,9 +1061,9 @@ def _read_best(path,spec,small_w=0):
     # print. The enlarged strip is the only witness that actually saw that line.
     foot=[f for f,_en,_ar in (spec.get("fields") or []) if _foot_field(f)]
     if foot and time.time()-t0<BAND_CAP-18:
-        for side in ("r","l"):
+        for level in (1,2):
             if time.time()-t0>BAND_CAP-12: break
-            bp=_bot_strip(path,side)
+            bp=_bot_strip(path,level)
             if not bp: break
             time.sleep(BAND_GAP)
             try:
