@@ -656,12 +656,14 @@ def _spell_pair(a,b):
     stay exact."""
     if not a or not b or a==b: return False
     if re.search(r"\d",a) or re.search(r"\d",b): return False
+    if lnorm(a)==lnorm(b): return True          # the same word with a letter doubled: مائل / ممائل
     if _AR.search(a) or _AR.search(b):
         sa,sb=_skel(a),_skel(b)
-        if len(sa)<3 or len(sb)<3: return False
+        if len(sa)<2 or len(sb)<2: return False
         if sa==sb: return True
         short,long=(sa,sb) if len(sa)<=len(sb) else (sb,sa)
         if len(long)-len(short)<=1 and (long.startswith(short) or long.endswith(short)): return True
+        if len(short)<3: return False
         if short[0]!=long[0]: return False
         return _dist(sa,sb)<=1
     if min(len(a),len(b))<4 or abs(len(a)-len(b))>2: return False
@@ -669,6 +671,20 @@ def _spell_pair(a,b):
     if long.startswith(short) and len(short)>=4: return True
     if short[0]!=long[0]: return False
     return _dist(a,b)<=2
+def _short_read(only_ref,spec_str,lab_str):
+    """A reading that is materially shorter than the line it is supposed to carry, with a run of words gone
+    from it: that is a read that dropped something, not a product missing an ingredient. One word gone
+    (a deleted E471) is a finding and stays one; three or more words gone together, with the reading well
+    short of the reference, is the reader's own gap."""
+    if not only_ref: return False
+    # positive evidence that the reading lost a piece of the line: a bracket group it closes but never opens
+    _l=lab_str or ""
+    if _l.count(")")>_l.count("(") or _l.count("]")>_l.count("[") or _l.count("}")>_l.count("{"): return True
+    if len(only_ref)<3: return False
+    if any(re.search(r"\d",w) for w in only_ref): return False
+    swc=len([x for x in re.split(r"[\s\u060c,;]+",spec_str or "") if x])
+    lwc=len([x for x in re.split(r"[\s\u060c,;]+",lab_str or "") if x])
+    return bool(swc and lwc and lwc<0.85*swc)
 def _gap_run(only_ref,only_lab,sw,lw):
     """True when one side simply never returned a run of words that the other side did: a read gap, not a
     finding about the product. Only when the run is at least two words, carries no digit or E-number, and
@@ -788,14 +804,37 @@ def compare(spec,lab):
             spec_str=_strip_pack(spec_str); lab_str=_strip_pack(lab_str)
             sw=_words(spec_str); lw=_words(lab_str)
             sset,lset=set(sw),set(lw)
+            # every pass the reader made is a witness: a word is on the label when ANY pass saw it, and it is
+            # only absent when no pass did. One pass dropping a chunk is not the product missing it.
+            _alt=set()
+            for _a in (((lab.get("alt_ings") or {}).get(lang)) or []):
+                try: _alt.update(_words(_strip_pack(_a)))
+                except Exception: pass
+            lset=lset|_alt
+            # a word is only absent when it is nowhere in the other line: not as a token, and not inside a longer
+            # word either. A fragment such as 'مالت' out of 'مالتوديكسترين', or a code whose brackets and commas
+            # were cut, is present, not missing.
+            sblob="".join(sw); lblob="".join(lw)+"".join(sorted(_alt))
+            def _present(w,tokens,blob):
+                if w in tokens: return True
+                return len(w)>=3 and w in blob          # inside a longer word of the other line
             only_lab=[]; only_ref=[]
             for w in lw:
-                if w not in sset and w not in only_lab: only_lab.append(w)
+                if not _present(w,sset,sblob) and w not in only_lab: only_lab.append(w)
             for w in sw:
-                if w not in lset and w not in only_ref: only_ref.append(w)
+                if not _present(w,lset,lblob) and w not in only_ref: only_ref.append(w)
+            # a word one letter away from a word the label does have is a spelling difference, not a miss
+            spell=[]
+            if only_ref and lset:
+                _rest=[]
+                for w in only_ref:
+                    if re.search(r"\d",w): _rest.append(w); continue
+                    cand=next((t for t in sorted(lset) if t and t!=w and abs(len(t)-len(w))<=1 and (t in w or w in t) and not re.search(r"\d",t)),None)
+                    if cand is None: _rest.append(w)
+                    else: spell.append((w,cand))
+                only_ref=_rest
             if only_lab or only_ref:
                 only_ref,only_lab=_fuzzy_collapse(only_ref,only_lab)
-            spell=[]
             if only_lab and only_ref:
                 _rest=[]
                 for w in only_ref:
@@ -812,6 +851,8 @@ def compare(spec,lab):
                 fix=""
             elif _gap_run(only_ref,only_lab,sw,lw):
                 st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
+            elif _short_read(only_ref,spec_str,lab_str):
+                st="Unreadable"; note="part of the label line could not be read, so it was not compared"; fix="Take the photo again: fill the frame with the label, no flash"
             else:
                 st="Different"; bits=[]
                 _swc=len([x for x in re.split(r"[\s\u060c,;]+",spec_str or "") if x])
