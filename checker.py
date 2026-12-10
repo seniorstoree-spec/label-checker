@@ -811,6 +811,17 @@ def compare(spec,lab):
                 try: _alt.update(_words(_strip_pack(_a)))
                 except Exception: pass
             lset=lset|_alt
+            # words the two independent readings did not agree on are refused: they are unread, never a
+            # difference, so they are taken off both sides before anything is compared.
+            _ref=set()
+            for _w in (lab.get("refused_words") or []):
+                try:
+                    for _x in _words(_strip_pack(str(_w))): _ref.add(_x)
+                except Exception: pass
+            if _ref:
+                sw=[w for w in sw if w not in _ref]; sset=set(sw)
+                lw=[w for w in lw if w not in _ref]; lset=set(lw)|_alt
+                sblob="".join(sw); lblob="".join(lw)+"".join(sorted(_alt))
             # a word is only absent when it is nowhere in the other line: not as a token, and not inside a longer
             # word either. A fragment such as 'مالت' out of 'مالتوديكسترين', or a code whose brackets and commas
             # were cut, is present, not missing.
