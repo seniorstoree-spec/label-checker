@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10c")
+BUILD=os.environ.get("APP_BUILD","2026-12-10d")
 @app.after_request
 def _nocache(r):
     try:
@@ -1050,10 +1050,11 @@ def _read_best(path,spec,small_w=0):
             except Exception: miss=before
             lab=lab3
             if miss<before: break
-    # the foot of the card gets its own enhanced pass: the wash there survives the whole-frame read and the bands
-    try: weak=_weak_fields(lab,spec)
-    except Exception: weak=0
-    if weak and time.time()-t0<BAND_CAP-16:
+    # the foot of the card gets its own enhanced pass. Always, when the spec asks for a foot line: a whole-frame
+    # read of a washed foot is not evidence, and one that answers anyway is answering from the product, not the
+    # print. The enlarged strip is the only witness that actually saw that line.
+    foot=[f for f,_en,_ar in (spec.get("fields") or []) if _foot_field(f)]
+    if foot and time.time()-t0<BAND_CAP-18:
         for level in (1,2):
             if time.time()-t0>BAND_CAP-12: break
             bp=_bot_strip(path,level)
@@ -1063,10 +1064,12 @@ def _read_best(path,spec,small_w=0):
                 lab2=_cached_read(bp,spec); reads+=1
             except Exception:
                 continue
-            if _read_score(lab2)<=0: continue
+            lab2={"fields":dict((k,v) for k,v in ((lab2.get("fields") or {})).items() if _foot_field(k)),
+                  "ingredients":{"ar":[],"en":[]},"reader":lab2.get("reader") or ""}
+            if not any(any((v.get(l) or (None,0))[0] for l in ("en","ar")) for v in lab2["fields"].values()): continue
             try: lab=_merge_lab(lab,lab2,spec,same_block=True,prefer_extra=True)
             except Exception: break
-            try: weak=_weak_fields(lab,spec)
+            try: weak=_weak_fields(lab,spec,foot_only=True)
             except Exception: weak=0
             if not weak: break
     try:
