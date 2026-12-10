@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10l")
+BUILD=os.environ.get("APP_BUILD","2026-12-10m")
 @app.after_request
 def _nocache(r):
     try:
@@ -1411,7 +1411,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                     if cell: uv.add(_loose(cell))
             else: uf.add(x["field"])
         spec["unclear_fields"],spec["unclear_vals"]=uf,uv
-    if not same_file and _text_overlap(spec,lab)>=0.85:
+    if not same_file and _text_overlap(spec,lab)>=0.75:
         return _same_page(spec_path or label_path,label_path,(ctx().get("L") or "ar"),same_text=True)
     rows=compare(spec,lab)
     lr=""
