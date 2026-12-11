@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-10p")
+BUILD=os.environ.get("APP_BUILD","2026-12-11a")
 @app.after_request
 def _nocache(r):
     try:
@@ -16,7 +16,7 @@ def _nocache(r):
     return r
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
 ser=URLSafeTimedSerializer(SECRET or "unset")
-COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Spelling":"#0e7490","Reference":"#546e7a"}
+COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Spelling":"#0e7490","Reference":"#546e7a","Inconclusive":"#374151","Review":"#0369a1"}
 CSS="""body{font-family:'Noto Sans','Noto Sans Arabic',Arial,sans-serif;margin:0;background:#f4f5f7;color:#222}header{background:#1a3a5c;color:#fff;padding:16px 28px}
 main{padding:22px 28px;max-width:1250px;margin:auto}.card{background:#fff;border-radius:10px;padding:18px;box-shadow:0 1px 4px #0002;margin-bottom:16px}
 label{display:block;font-weight:600;margin:12px 0 4px}input[type=file],input[type=password]{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;background:#fafafa;box-sizing:border-box}
@@ -97,6 +97,16 @@ TX={
 "reader":("Reader","القارئ"),
 "notcfg":("NOT CONFIGURED (no reader key)","غير مُعدّ (لا يوجد مفتاح قارئ)"),
 "hosted":("Hosted vision model","نموذج رؤية مستضاف"),
+"ev_ok":("Ingredients: two reads by the same reader, and only the words both produced were compared · every other field: one reading","المكونات: قراءتين لنفس القارئ، واتقارن بس الكلام اللي اتفقوا عليه · باقي الحقول: قراءة واحدة"),
+"ev_one":("Ingredients: not confirmed, the second reading is missing or too thin · every other field: one reading","المكونات: غير حاسم، القراءة التانية مش رجعت أو مش كفاية · باقي الحقول: قراءة واحدة"),
+"inc_absent":("The second reading of the ingredients did not come back, so this line is not confirmed. The words above come from one reading.","القراءة التانية للمكونات مش رجعت، فالسطر ده مش مؤكد. الكلمات اللي فوق من قراءة واحدة."),
+"inc_thin":("The second reading of the ingredients came back too thin to count as a second opinion, so this line is not confirmed.","القراءة التانية للمكونات رجعت ناقصة إنها تتحسب رأي تاني، فالسطر ده مش مؤكد."),
+"ev1":("one reading","قراءة واحدة"),
+"ev2":("two readings","قراءتين"),
+"sm_same":("The two files read as {p}% the same words. That is not proof they are the same file, so the comparison below is shown as it is.","الملفين فيهم نفس الكلام تقريبًا ({p}٪). ده مش دليل إنهم نفس الملف، فالمقارنة تحت ظاهرة زي ما هي."),
+"review":("Every result needs a human review before you rely on it.","كل نتيجة محتاجة مراجعة بشرية قبل ما تعتمد عليها."),
+"rev_chip":("Needs review","محتاجة مراجعة"),
+"evd":("Evidence","الدليل"),
 "export":("Export Excel","تصدير Excel"),
 "print":("Print / PDF","طباعة / PDF"),
 "new":("New check","فحص جديد"),
@@ -145,16 +155,57 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط","Spelling":"فروق إملائية"}
-ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"غير حاسم","Review":"مراجعة يدوية"}
+ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review"}
 def st_disp(k,L=None):
     L=L or lang()
     return ST_AR.get(k,k) if L=="ar" else ST_EN.get(k,k)
 LG_AR={"en":"EN","ar":"ع"}
 def lang():
     l=request.cookies.get("ui","ar"); return l if l in ("ar","en") else "ar"
+CSS+=".evt{display:inline-block;margin-top:4px;font-size:11px;color:#555;border:1px solid #ccc;border-radius:10px;padding:1px 7px;background:#fff}"
 def T(k,L=None):
     L=L or lang(); v=TX[k]; return v[1] if L=="ar" else v[0]
+def _reader_line(rd,L=None):
+    """The reader line as he sees it. The English line keeps the build detail; the Arabic one says only
+    what read the photo and whether that reading was reused, and drops the route code, the read count
+    and the provider name, which are our words and not his."""
+    rd=(rd or "").strip(); L=L or lang()
+    if L!="ar" or not rd: return rd
+    low=rd.lower()
+    if "not configured" in low or "غير مُعدّ" in rd: return rd
+    bits=[]
+    if "hosted" in low or "vision" in low or "نموذج رؤية" in rd: bits.append("خدمة قراءة صور خارجية")
+    elif "same file in both slots" in low: bits.append("نفس الصورة في الخانتين")
+    else: bits.append("قارئ الصور")
+    if "same reading as last time" in low: bits.append("قراءة محفوظة من آخر فحص لنفس الصورة")
+    if "same file as the spec" in low: bits.append("نفس صورة المواصفة")
+    if "close-up" in low or "قريبة" in rd: bits.append("قراءة قريبة إضافية")
+    return " · ".join(bits)
+def _evidence_pass(rows,lab,L=None):
+    """Which rows rest on two independent readings and which on one. The ingredients line is the only line two
+    readings cover. When the second reading is missing, empty or too thin to stand as a second opinion, the
+    ingredients comparison is not confirmed: it is marked inconclusive, never left as a silent pass or a silent
+    difference. Every other field is read once, and now says so."""
+    L=L or lang()
+    st=(lab or {}).get("second_read") or {}
+    state=st.get("state") or "absent"
+    ing=("Ingredients","المكونات")
+    out=[]
+    for r in rows:
+        r=dict(r)
+        if r.get("field") in ing:
+            if state=="ok": r["ev"]="double"
+            else:
+                r["ev"]="single"
+                if r.get("status")!="Unreadable":
+                    r["status"]="Inconclusive"
+                    r["note"]=T("inc_thin" if state=="thin" else "inc_absent",L)
+                    r["fix"]=""; r.pop("hl_ref",None); r.pop("hl_lab",None)
+        else: r["ev"]="single"
+        if r.get("status") not in ("Match","Reference","Spelling") or r.get("review_words"): r["review"]=True
+        out.append(r)
+    return out,T("ev_ok" if state=="ok" else "ev_one",L)
 # field names he types in his own sheet, shown in Arabic on the Arabic page. A name with no entry stays exactly as he
 # typed it. Only the label changes: the value, the matching and the comparison all keep his own name.
 _FN_AR={"productname":"الاسم","product":"الاسم","ingredients":"المكونات","ingredient":"المكونات",
@@ -171,6 +222,12 @@ def tfield(f,L):
     return _FN_AR.get(_fnkey(f),f)
 _NP=[
 (r"^the Arabic line was not read on the label, so it was not compared$",lambda m,L=None:"السطر العربي لم يُقرأ من الملصق، فلم تتم مقارنته"),
+(r"^the label reads these words differently, so their absence is not proven - check them by eye: (.*)$",lambda m,L=None:"الملصق بيقرا الكلمات دي بشكل مختلف، فغيابها مش مؤكد - راجعها بالعين: "+m.group(1)),
+(r"^words the label reads differently, so their absence is not proven \(manual review\): (.*)$",lambda m,L=None:"كلمات الملصق بيقراها بشكل مختلف، فغيابها مش مؤكد (مراجعة يدوية): "+m.group(1)),
+(r"^words the label read that the reference does not contain - not proven extra \(manual review\): (.*)$",lambda m,L=None:"كلمات قرأها الملصق ومش موجودة في المواصفة - مش دليل إنها زيادة (مراجعة يدوية): "+m.group(1)),
+(r"^reference words the label did not produce - not proven missing \(manual review\): (.*)$",lambda m,L=None:"كلمات في المواصفة ما قرأهاش الملصق - مش دليل إنها ناقصة (مراجعة يدوية): "+m.group(1)),
+(r"^words on the label that are not in the reference \(manual review\): (.*)$",lambda m,L=None:"كلمات على الملصق ومش في المواصفة (مراجعة يدوية): "+m.group(1)),
+(r"^words in the reference that are not on the label \(manual review\): (.*)$",lambda m,L=None:"كلمات في المواصفة ومش ظاهرة على الملصق (مراجعة يدوية): "+m.group(1)),
 (r"^spelling only \(reference/label\): (.*)$",lambda m,L=None:"فروق إملائية فقط (المواصفة/الملصق): "+m.group(1)),
 (r"^spelling differences: (.*)$",lambda m,L=None:"فروق إملائية: "+m.group(1)),
 (r"^part of this line could not be read with confidence, so it was not compared$",lambda m,L=None:"جزء من هذا السطر لم يُقرأ بثقة، فلم تتم مقارنته"),
@@ -629,10 +686,12 @@ def tbl(rows,L="ar",crops=False):
         lab='<i style="color:#6a1b9a">'+html.escape(T("unclear",L))+"</i>" if r["status"]=="Unreadable" else html.escape(r["label"])
         spc=_hl(r["spec"],r.get("hl_ref"),"dref") if r.get("hl_ref") else html.escape(r["spec"])
         lbc=lab if (r["status"]=="Unreadable" or not r.get("hl_lab")) else _hl(r["label"],r.get("hl_lab"),"dlab")
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span></td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
+        _ev=('<br><span class=evt>'+T("ev2" if r.get("ev")=="double" else "ev1",L)+'</span>') if r.get("ev") else ''
+        if r.get("review"): _ev+='<br><span class=evt style="border-color:#0369a1;color:#0369a1">'+T("rev_chip",L)+'</span>'
+        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
     o+="</table>"
     if any(r.get("hl_ref") or r.get("hl_lab") for r in rows):
-        o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة وليست على الملصق &nbsp;·&nbsp; الأزرق: كلمات على الملصق وليست في المواصفة" if L=="ar" else "Red: words in the reference that are not on the label &nbsp;·&nbsp; Blue: words on the label that are not in the reference")+'</div>'
+        o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة ما قرأهاش الملصق — مش دليل إنها ناقصة &nbsp;·&nbsp; الأزرق: كلمات قرأها الملصق ومش في المواصفة — مش دليل إنها زيادة &nbsp;·&nbsp; «مراجعة يدوية»: السطر محتاج عين بشرية، ومش حكم بفرق" if L=="ar" else "Red: reference words the label reading did not produce - not proof they are missing &nbsp;·&nbsp; Blue: words the label read that the reference does not contain - not proof they are extra &nbsp;·&nbsp; Manual review: the row needs a human check, it is not a difference verdict")+'</div>'
     return o
 def sr_html(srows):
     L=lang(); th=TX["sr_h"][1 if L=="ar" else 0]
@@ -645,10 +704,10 @@ def sr_html(srows):
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
-<div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
-{% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}
+<div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><div class=warn style="margin:0 0 10px;font-weight:700">{{T("review")}}</div><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
+{% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
 
-{% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}</div>
+{% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}{% if smn %}<div class=warn>{{smn}}</div>{% endif %}</div>
 <h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
 f.addEventListener('submit',async e=>{e.preventDefault();const inp=document.getElementById('cuin'),btn=document.getElementById('cub');const file=inp&&inp.files&&inp.files[0];if(!file)return;btn.disabled=true;
 const fd=new FormData(f);let sent=0;
@@ -672,7 +731,7 @@ def home():
         if un: groups.append({"name":"","items":un})
     except Exception: groups=[]
     gj=json.dumps([{"name":g["name"],"items":[{"id":p["id"],"name":p["name"],"code":p.get("code",""),"spec":bool(p.get("spec"))} for p in g["items"]]} for g in groups]).replace("</","<\\/")
-    return render_template_string(HOME,groups=groups,gj=gj,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=(T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg"),**ctx())
+    return render_template_string(HOME,groups=groups,gj=gj,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=_reader_line((T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg")),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
 def _sha(p):
@@ -1140,8 +1199,16 @@ def _prep_route(path,name):
 def _agree_merge(lab,lab2):
     """Two independent readings of the same photo must agree: a word is put forward only when both produced it.
     Words only one reading gave are refused - never guessed, never written into a difference list."""
-    if not isinstance(lab2,dict) or not lab2: return lab
+    if not isinstance(lab2,dict) or not lab2:
+        lab["second_read"]={"state":"absent"}; return lab
     import re as _re
+    _wa=sum(len((x or "").split()) for l in ("ar","en") for x in ((lab.get("ingredients") or {}).get(l) or []))
+    _wb=sum(len((x or "").split()) for l in ("ar","en") for x in ((lab2.get("ingredients") or {}).get(l) or []))
+    _cov=(_wb/float(_wa)) if _wa else 0.0
+    if not _wa or _wb<int(os.environ.get("AGREE_MIN_WORDS","8") or "8") or _cov<float(os.environ.get("AGREE_MIN_COV","0.6") or "0.6"):
+        # too thin to be a second opinion: nothing is refused on it, and the line will be shown as not confirmed
+        lab["second_read"]={"state":("empty" if not _wb else "thin"),"cov":round(_cov,3),"words":_wb,"of":_wa}
+        return lab
     refused=[]
     for lang in ("ar","en"):
         a=(lab.get("ingredients") or {}).get(lang) or []
@@ -1170,6 +1237,7 @@ def _agree_merge(lab,lab2):
         if lost:
             lab.setdefault("ingredients",{})[lang]=kept
     if refused: lab["refused_words"]=refused
+    lab["second_read"]={"state":"ok","cov":round(_cov,3),"words":_wb,"of":_wa,"refused":len(refused)}
     return lab
 
 
@@ -1338,7 +1406,8 @@ def _read_best(path,spec,small_w=0):
             if alt:
                 lab2=_cached_read(alt,spec)
                 lab=_agree_merge(lab,lab2)
-        except Exception: pass
+            else: lab["second_read"]={"state":"absent","why":"no copy"}
+        except Exception: lab["second_read"]={"state":"absent","why":"read failed"}
     return lab
 
 def _photo_panel(rows,lab,L):
@@ -1638,9 +1707,17 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                     if cell: uv.add(_loose(cell))
             else: uf.add(x["field"])
         spec["unclear_fields"],spec["unclear_vals"]=uf,uv
-    if not same_file and _text_overlap(spec,lab)>=0.75:
-        return _same_page(spec_path or label_path,label_path,(ctx().get("L") or "ar"),same_text=True)
+    _L=lang()
+    _ov=1.0 if same_file else _text_overlap(spec,lab)
     rows=compare(spec,lab)
+    # Text similarity is never proof that the two uploads are one document. Only the file check and the
+    # picture-identity check above may skip the comparison; when the words look alike the page says so
+    # neutrally and the comparison stays visible.
+    smn=(T("sm_same",_L).replace("{p}",str(int(round(_ov*100)))) if (not same_file and _ov>=0.75) else "")
+    ev=""
+    if "second_read" in (lab or {}):
+        try: rows,ev=_evidence_pass(rows,lab,_L)
+        except Exception: ev=""
     try:
         if label_path and any((r.get("field") in ("Ingredients","\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a")) and r.get("status")!="Match" for r in rows):
             _cc=_crop_card(label_path,lang(),warp=True,refused=(lab.get("refused_words") or None))
@@ -1660,6 +1737,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     us=(T("unc_spec",L0).replace("{n}",str(nu_spec)).replace("{f}",nm.get("spec") or ("the spec" if L0=="en" else "المواصفات"))) if nu_spec else ""
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
+    cnt["Review"]=sum(1 for r in rows if r.get("review") or r["status"]=="Review")
     issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
     _unc=[r for r in rows if r.get("field")=="Ingredients" and r["status"]=="Unreadable" and "confidence" in (r.get("note") or "")]
     if _unc: rows=[dict(r,note=r.get("note") or "",fix=r.get("fix") or "") for r in rows]
@@ -1667,10 +1745,10 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
     except Exception: cu=""
     try:
-        if not cu and kind=="image" and not pre and any(r.get("field")=="Ingredients" and r.get("status")=="Different" for r in rows):
+        if not cu and kind=="image" and not pre and any(r.get("field")=="Ingredients" and r.get("status") in ("Different","Inconclusive") for r in rows):
             cu=_read_panel(lab,L0)          # the line was read to its end: show the reading, never ask for another photo
     except Exception: pass
-    out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=lab["reader"],issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass
@@ -1867,9 +1945,10 @@ def export():
     import openpyxl; from openpyxl.styles import PatternFill,Font
     rows=json.loads(request.form["rows"]); wb=openpyxl.Workbook(); ws=wb.active; L=request.form.get("ui","ar"); L=L if L in ("ar","en") else "ar"; ws.title=T("sheet",L)
     if L=="ar": ws.sheet_view.rightToLeft=True
-    ws.append(TX["xh"][1 if L=="ar" else 0])
+    ws.append([T("review",L)]); ws.cell(ws.max_row,1).font=Font(bold=True,color="B71C1C")
+    ws.append(list(TX["xh"][1 if L=="ar" else 0])+[T("evd",L)])
     for r in rows:
-        ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L)])
+        ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
 import library
