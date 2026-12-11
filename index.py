@@ -4,7 +4,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-11a")
+BUILD=os.environ.get("APP_BUILD","2026-12-11b")
 @app.after_request
 def _nocache(r):
     try:
@@ -704,7 +704,7 @@ def sr_html(srows):
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
-<div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><div class=warn style="margin:0 0 10px;font-weight:700">{{T("review")}}</div><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
+<div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
 
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}{% if smn %}<div class=warn>{{smn}}</div>{% endif %}</div>
@@ -1945,7 +1945,6 @@ def export():
     import openpyxl; from openpyxl.styles import PatternFill,Font
     rows=json.loads(request.form["rows"]); wb=openpyxl.Workbook(); ws=wb.active; L=request.form.get("ui","ar"); L=L if L in ("ar","en") else "ar"; ws.title=T("sheet",L)
     if L=="ar": ws.sheet_view.rightToLeft=True
-    ws.append([T("review",L)]); ws.cell(ws.max_row,1).font=Font(bold=True,color="B71C1C")
     ws.append(list(TX["xh"][1 if L=="ar" else 0])+[T("evd",L)])
     for r in rows:
         ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
