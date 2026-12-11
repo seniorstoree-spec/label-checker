@@ -904,8 +904,8 @@ def compare(spec,lab):
                 st="Review"; bits=[]
                 _swc=len([x for x in re.split(r"[\s\u060c,;]+",spec_str or "") if x])
                 _lwc=len([x for x in re.split(r"[\s\u060c,;]+",lab_str or "") if x])
-                if only_lab and _swc and _lwc and _swc<0.75*_lwc:
-                    bits.append("the reference list is shorter than the label's (%d words against %d): the extra words are on the label and missing from the reference, not a reading error"%(_swc,_lwc))
+                # a shorter reference list is context, not a verdict: saying the extra words are "missing from the
+                # reference" is the same categorical claim the candidate lists avoid, so it is not said at all.
                 def _lst(v):
                     more=len(v)-12
                     return ", ".join(v[:12])+(" +%d more"%more if more>0 else "")
