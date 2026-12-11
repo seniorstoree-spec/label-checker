@@ -847,14 +847,21 @@ def compare(spec,lab):
                         if len(_t)>=3 and (w.startswith(_t) or _t.startswith(w)) and abs(len(w)-len(_t))<=2: return True
                         if _spell_pair(w,_t): return True
                 return False
-            only_lab=[]; only_ref=[]; unread=[]
+            only_lab=[]; only_ref=[]; unread=[]; review=[]
             for w in lw:
                 if not _present(w,sset,sblob) and w not in only_lab: only_lab.append(w)
+            # when the two readings disagreed anywhere on this line, a word the label did not produce is not
+            # evidence that the product dropped it: it goes to manual review with the crop, never to a missing
+            # list. Only a line both readings produced cleanly may assert an absence.
+            _ambig=bool(_ref)
             for w in sw:
                 if _present(w,lset,lblob): continue
                 if _near(w):
                     if w not in unread: unread.append(w)
+                elif _ambig:
+                    if w not in review: review.append(w)
                 elif w not in only_ref: only_ref.append(w)
+            _ref_all=only_ref+review     # what the label did not produce, asserted or ambiguous: the noise tests see both
             # a word one letter away from a word the label does have is a spelling difference, not a miss
             spell=[]
             if only_ref and lset:
@@ -875,22 +882,26 @@ def compare(spec,lab):
                     else:
                         spell.append((w,m)); only_lab.remove(m)
                 only_ref=_rest
-            if not only_lab and not only_ref and not spell:
+            if not only_lab and not only_ref and not spell and review:
+                st="Review"
+                note="the label reads these words differently, so their absence is not proven - check them by eye: "+", ".join(review[:12])+((" +%d more"%(len(review)-12)) if len(review)>12 else "")
+                fix=""
+            elif not only_lab and not only_ref and not spell:
                 st,note,fix="Match","",""
             elif not only_lab and not only_ref:
                 st="Spelling"
                 note="spelling only (reference/label): "+", ".join("%s/%s"%(a,b) for a,b in spell[:12])+((" +%d more"%(len(spell)-12)) if len(spell)>12 else "")
                 fix=""
-            elif _gap_run(only_ref,only_lab,sw,lw):
+            elif _gap_run(_ref_all,only_lab,sw,lw):
                 st="Unreadable"; note="the label line could not be read, so it was not compared"; fix="Upload the label again, or a sharper photo of this line"
-            elif (len(only_ref)>=3 and len(only_lab)>=3) or (len(unread)>=2 and not only_ref):
+            elif (len(_ref_all)>=3 and len(only_lab)>=3) or (len(unread)>=2 and not _ref_all):
                 # words missing from the label AND words on the label that belong to nothing: a reading this
                 # noisy is a photograph that did not carry the print, not a list of findings about the product
                 st="Unreadable"; note="part of this line could not be read with confidence, so it was not compared"; fix="Take the photo again: fill the frame with the label, straight on, no flash"
-            elif _short_read(only_ref,spec_str,lab_str):
+            elif _short_read(_ref_all,spec_str,lab_str):
                 st="Unreadable"; note="part of the label line could not be read, so it was not compared"; fix="Take the photo again: fill the frame with the label, no flash"
             else:
-                st="Different"; bits=[]
+                st="Review"; bits=[]
                 _swc=len([x for x in re.split(r"[\s\u060c,;]+",spec_str or "") if x])
                 _lwc=len([x for x in re.split(r"[\s\u060c,;]+",lab_str or "") if x])
                 if only_lab and _swc and _lwc and _swc<0.75*_lwc:
@@ -898,11 +909,14 @@ def compare(spec,lab):
                 def _lst(v):
                     more=len(v)-12
                     return ", ".join(v[:12])+(" +%d more"%more if more>0 else "")
-                if only_lab: bits.append("words on the label that are not in the reference: "+_lst(only_lab))
-                if only_ref: bits.append("words in the reference that are not on the label: "+_lst(only_ref))
+                # neither list is a finding: a photo reading cannot prove a word is absent, so the words are
+                # put up as candidates for a person to check, never as "extra" or "missing".
+                if only_lab: bits.append("words the label read that the reference does not contain - not proven extra (manual review): "+_lst(only_lab))
+                if only_ref: bits.append("reference words the label did not produce - not proven missing (manual review): "+_lst(only_ref))
                 if spell: bits.append("spelling differences: "+", ".join("%s/%s"%(a,b) for a,b in spell[:12])+((" +%d more"%(len(spell)-12)) if len(spell)>12 else ""))
+                if review: bits.append("words the label reads differently, so their absence is not proven (manual review): "+_lst(review))
                 note=" | ".join(bits); fix=""
-            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0,hl_ref=only_ref,hl_lab=only_lab,spell=[list(x) for x in spell]))
+            rows.append(dict(field="Ingredients",lang=lang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0,hl_ref=only_ref,hl_lab=only_lab,spell=[list(x) for x in spell],review_words=(only_lab+only_ref+review)))
     return rows
 
 def ref_warning(spec, lab):
@@ -937,6 +951,9 @@ def _wnorm(w):
     w=w.replace("\u0623","\u0627").replace("\u0625","\u0627").replace("\u0622","\u0627").replace("\u0671","\u0627")
     w=w.replace("\u0624","\u0648").replace("\u0626","\u064a").replace("\u0621","")
     w=w.replace("\u0629","\u0647").replace("\u0649","\u064a")
+    # the same letters written from the Persian block: kaf and yeh. Different codepoints, one letter each,
+    # so they compare equal; nothing else about the spelling is touched.
+    w=w.replace("\u06a9","\u0643").replace("\u06cc","\u064a")
     return w.lower()
 def _words(s):
     """The words of a line, structure thrown away first: brackets of every kind, commas, stops, colons,
