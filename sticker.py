@@ -169,6 +169,7 @@ def read(path, closeup=None):
     if isinstance(fa, list): fa = {}
     if isinstance(fb, list): fb = {}
     def _ft(d, k):
+        if not isinstance(d, dict): return ""
         v = d.get(k)
         if isinstance(v, dict): return (v.get("text") or "").strip()
         if isinstance(v, str): return v.strip()
@@ -179,7 +180,7 @@ def read(path, closeup=None):
     name = None
     if _norm(got["name"][0]) != _norm(got["name"][1]):
         c = _ask(_rel(im, band, 0, 0.26, 1.0, 0.62, 2000, "plain"), P_NAME, 400)
-        name = (((c.get("fields") or {}).get("name") or {}).get("text") or "").strip() or None
+        name = _ft(c.get("fields") or {}, "name") or None
     ing_reads = [_ask(_rel(im, band, 0, 0.55, 0.56, 0.98, 2200, "plain"), P_ING, 400),
                  _ask(_rel(im, band, 0, 0.55, 0.56, 0.98, 2200, "bin"), P_ING, 400)]
     if closeup:
@@ -188,7 +189,12 @@ def read(path, closeup=None):
             ing_reads.append(_ask(ci, P_ING, 400))
         except Exception:
             pass
-    ing_txt = [((r.get("ingredients") or {}).get("text") or "") for r in ing_reads]
+    def _it(r):
+        v = r.get("ingredients")
+        if isinstance(v, dict): return (v.get("text") or "")
+        if isinstance(v, str): return v
+        return ""
+    ing_txt = [_it(r) for r in ing_reads]
     return {"im": im, "band": band, "fields": got, "name3": name, "ing": ing_txt,
             "crop": _rel(im, band, 0, 0.55, 0.56, 0.98, 1400, "plain")}
 
