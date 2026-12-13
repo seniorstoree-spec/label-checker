@@ -5,7 +5,7 @@ from checker import parse_spec, compare, ref_warning, to_image, label_input, LAB
 import hosted
 import sticker
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-13a")
+BUILD=os.environ.get("APP_BUILD","2026-12-13b")
 @app.after_request
 def _nocache(r):
     try:
@@ -176,7 +176,8 @@ def _reader_line(rd,L=None):
     low=rd.lower()
     if "not configured" in low or "غير مُعدّ" in rd: return rd
     bits=[]
-    if "hosted" in low or "vision" in low or "نموذج رؤية" in rd: bits.append("خدمة قراءة صور خارجية")
+    if "sticker" in low: bits.append("قارئ ملصق السعر، قراءتين متطابقتين")
+    elif "hosted" in low or "vision" in low or "نموذج رؤية" in rd: bits.append("خدمة قراءة صور خارجية")
     elif "same file in both slots" in low: bits.append("نفس الصورة في الخانتين")
     else: bits.append("قارئ الصور")
     if "same reading as last time" in low: bits.append("قراءة محفوظة من آخر فحص لنفس الصورة")
@@ -213,6 +214,7 @@ _FN_AR={"productname":"الاسم","product":"الاسم","ingredients":"الم�
 "allergens":"مسببات الحساسية","allergen":"مسببات الحساسية","standard":"المواصفة","standardno":"المواصفة","specification":"المواصفة",
 "origin":"بلد المنشأ","countryoforigin":"بلد المنشأ","madein":"بلد المنشأ",
 "shelflife":"مدة الصلاحية","piecesperbox":"عدد القطع","pieces":"عدد القطع","barcode":"الباركود","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
+"priceperkg":"سعر الكيلو","total":"الإجمالي","weight":"الوزن","brand":"المحل / العلامة",
 "productiondate":"تاريخ الإنتاج","expirydate":"تاريخ الانتهاء","expiry":"تاريخ الانتهاء","expirationdate":"تاريخ الانتهاء",
 "address":"العنوان","manufactureraddress":"عنوان المصنع","manufacturer":"المصنع","factoryaddress":"عنوان المصنع","maker":"المصنع","distributor":"الموزع","vendor":"المورد"}
 def _fnkey(f): return _re.sub(r"[^0-9a-z\u0600-\u06FF]+","",(f or "").lower())
@@ -241,6 +243,9 @@ _NP=[
 (r"^Upload the label again, or a sharper photo of this line$",lambda m,L=None:"ارفع الملصق مرة أخرى، أو صورة أوضح لهذا السطر"),
 (r"^Upload the spec again, or the original Excel/CSV/PDF$",lambda m,L=None:"ارفع المواصفات مرة أخرى، أو الملف الأصلي Excel/CSV/PDF"),
 (r"^Not found on label$",lambda m,L=None:"غير موجود على الملصق"),
+(r"^only on the label: the reference upload has no such field$",lambda m,L=None:"موجود على الملصق بس: المواصفات مفيهاش البند ده"),
+(r"^the barcode differs: (.*) / (.*)$",lambda m,L=None:"الباركود مختلف: "+m.group(1)+" / "+m.group(2)),
+(r"^the date differs \(the reference: (.*), the label: (.*)\)$",lambda m,L=None:"التاريخ مختلف (المواصفات: "+m.group(1)+"، الملصق: "+m.group(2)+")"),
 (r"^Add: (.*)$",lambda m,L=None:"أضف: "+m.group(1)),
 (r"^gap or missing digit in the reading, so it was not compared$",lambda m,L=None:"فراغ أو رقم ناقص في القراءة، فلم تتم المقارنة"),
 (r"^Label should read: (.*)$",lambda m,L=None:"يجب أن يُكتب على الملصق: "+m.group(1)),
@@ -595,7 +600,7 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a> <a href="/sticker" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{ "ملصق السعر والوزن" if L=="ar" else "Price sticker" }}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
+HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
 <div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec><input type=file id=spc name=spec_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=spc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn1></span>
 {% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
@@ -1524,7 +1529,7 @@ def _thumb(path,w=300):
         b=_io.BytesIO(); im.save(b,"JPEG",quality=72)
         return "data:image/jpeg;base64,"+base64.b64encode(b.getvalue()).decode()
     except Exception: return ""
-def _same_page(a,b,L,same_text=False):
+def _same_page(a,b,L,same_text=False,checks=""):
     """The third state: the two uploads are one document, so there is no difference to report. Both pictures
     are shown side by side so he can see why."""
     ar=(L!="en")
@@ -1544,7 +1549,7 @@ def _same_page(a,b,L,same_text=False):
         h+='<div style="flex:1;min-width:220px"><div style="font-weight:700;margin-bottom:4px">'+cap+'</div>'
         h+=('<img src="'+img+'" style="max-width:100%;border:1px solid #ddd;border-radius:6px">' if img else '<div class=note>—</div>')
         h+='</div>'
-    h+='</div><div style="margin-top:16px"><a class=btn href="/">'+T("again")+'</a></div></div></main>'
+    h+='</div>'+(checks or '')+'<div style="margin-top:16px"><a class=btn href="/">'+T("again")+'</a></div></div></main>'
     return render_template_string('<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>'+h+'</html>',**ctx())
 def _text_overlap(spec,lab):
     """How much of what the two uploads say is the same text. Two photos of one carton read the same words even
@@ -1673,7 +1678,7 @@ def _rwtext(code,L):
         _,a,b=code.split(":")
         return ("المواصفة تسرد %s مكونًا والملصق يسرد %s"%(a,b)) if L=="ar" else ("the reference lists %s ingredients and the label lists %s"%(a,b))
     return code
-def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0):
+def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0,stk=None):
     if pre:
         kind,payload="image",""; lab=pre.get("lab") or {}; limg=pre.get("img") or ""
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
@@ -1711,6 +1716,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _L=lang()
     _ov=1.0 if same_file else _text_overlap(spec,lab)
     rows=compare(spec,lab)
+    if stk:
+        try: rows=sticker.fold_rows(rows,spec,lab,stk,_L)
+        except Exception: pass
     # Text similarity is never proof that the two uploads are one document. Only the file check and the
     # picture-identity check above may skip the comparison; when the words look alike the page says so
     # neutrally and the comparison stays visible.
@@ -1756,6 +1764,11 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     if pp or cu:
         hd="<h3>"+T("all",L0)+"</h3>"
         out=out.replace(hd,pp+cu+hd,1)
+    if stk:
+        try:
+            _ck=sticker.checks_card(stk,L0)
+            if _ck: out=out.replace("<main>","<main>"+_ck,1)
+        except Exception: pass
     return out
 def _err_page(h,p,bullets=(),extra=""):
     return render_template_string("""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style>
@@ -1855,7 +1868,13 @@ def check():
                 ext=os.path.splitext(f.filename)[1].lower() or ".bin"; paths[k]=f"{d}/{k}{ext}"; f.save(paths[k])
         _sa=paths.get("spec_orig") or paths["spec"]; _la=paths.get("label_orig") or paths["label"]
         if _same_file(_sa,_la) or _same_picture(_sa,_la):
-            return _same_page(_sa,_la,(ctx().get("L") or "ar")),200      # one document in both slots: nothing to compare
+            _ck=""
+            try:
+                if _sa.lower().endswith(_IMG_EXT):
+                    _sd=sticker.side_cached(_sa)
+                    if _sd: _ck=sticker.checks_card({"label":_sd},ctx().get("L") or "ar")
+            except Exception: _ck=""
+            return _same_page(_sa,_la,(ctx().get("L") or "ar"),checks=_ck),200      # one document in both slots: nothing to compare
         srows=None
         if not paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff",".xlsx",".xlsm",".csv",".txt",".docx",".pdf")): raise ValueError(T("badtype_spec"))
         if not paths["label"].lower().endswith(LABEL_ANY): raise ValueError(T("badtype_lab"))
@@ -1871,11 +1890,19 @@ def check():
                 _lw=_Im.open(paths["label"]).size[0]
             except Exception: _lw=0
         _small=bool(_lw and _lw<SMALL_PX and not extra_paths)   # read it anyway: only a photo that gives nothing back is sent to the retake page
-        for _k in ("spec",):
+        # A picture in either slot is first asked what it is. A shop price/weight sticker is read as data
+        # on the side it was given, exactly like a label or a spec sheet: it needs no section of its own.
+        stk={}
+        for _k in ("spec","label"):
             if paths[_k].lower().endswith(_IMG_EXT):
-                _why,_w,_h=_clarity(paths[_k])
-                if _why: return _err_page(*_rej(_why,_k,_w)),400
-        if paths["spec"].lower().endswith(_IMG_EXT):
+                try: stk[_k]=sticker.side_cached(paths[_k], extra_paths[0] if (_k=="label" and extra_paths) else None)
+                except (hosted.RateWait,hosted.Busy): raise
+                except Exception: stk[_k]=None
+        if paths["spec"].lower().endswith(_IMG_EXT) and stk.get("spec"):
+            _sr,_su=sticker.spec_of(stk["spec"]); spec,_so=_spec_from_rows(_sr); spec["unclear_fields"]=_su; srows=None
+        elif paths["spec"].lower().endswith(_IMG_EXT):
+            _why,_w,_h=_clarity(paths["spec"])
+            if _why: return _err_page(*_rej(_why,"spec",_w)),400
             try:
                 spec=read_spec_any(paths["spec"]); srows=None
                 if len(spec.get("fields") or [])<2 and not (spec.get("ingredients") or []): raise SpecEmpty("thin")
@@ -1892,7 +1919,7 @@ def check():
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
         same=_same_file(sa,la) or _same_picture(sa,la)
         pre=None
-        if extra_paths:
+        if extra_paths and not stk.get("label"):
             lab0=_cached_read(paths["label"],spec)
             if _empty_reading(lab0): raise RuntimeError(T("lab_empty"))
             _got=1
@@ -1914,8 +1941,17 @@ def check():
                 _limg='<img src="data:%s;base64,%s">'%(_mime,_data)
             except Exception: _limg=""
             pre={"lab":lab0,"img":_limg}
+        elif stk.get("label"):
+            lab0=sticker.lab_of(stk["label"])
+            if _empty_reading(lab0): raise RuntimeError(T("lab_empty"))
+            try:
+                _shown=_upright(paths["label"]); _data=base64.b64encode(open(_shown,"rb").read()).decode()
+                _mime="image/png" if _shown.endswith(".png") else "image/jpeg"
+                _limg='<img src="data:%s;base64,%s">'%(_mime,_data)
+            except Exception: _limg=""
+            pre={"lab":lab0,"img":_limg}
         try:
-            out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm,pre=pre,small_w=_lw or 0)
+            out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm,pre=pre,small_w=_lw or 0,stk=stk)
         except RuntimeError as _empty:
             if _small and str(_empty)==T("lab_empty"):
                 return _err_page(T("sm_h"),T("sm_p").replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
