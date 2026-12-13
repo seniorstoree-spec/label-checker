@@ -728,8 +728,8 @@ def checks_card(sides, L="ar"):
     h = ['<div class="card" style="border:2px solid #1a3a5c">']
     h.append('<h3 style="margin-top:0">%s</h3>' % t("Arithmetic checks", "فحوصات الحساب"))
     h.append('<p class=note style="margin:0 0 4px">%s</p>' % t(
-        "These uploads were read as a price/weight sticker. On each side the numbers are checked against each other and the barcode against its own check digit.",
-        "الملف ده اتقرا كملصق سعر ووزن. في كل ناحية الأرقام بتتفحص على بعضها، والباركود بيتفحص بخانة التحقق بتاعته."))
+        "These uploads were read as data. On each side the numbers are checked against each other and the barcode against its own check digit.",
+        "الملف ده اتقرا كبيانات. في كل ناحية الأرقام بتتفحص على بعضها، والباركود بيتفحص بخانة التحقق بتاعته."))
     for k, d in data:
         h.append('<div style="margin-top:12px"><b>%s</b>' % t("On the label" if k == "label" else "On the reference",
                                                               "على الملصق" if k == "label" else "على المواصفات"))
