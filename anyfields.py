@@ -29,13 +29,24 @@ def g_merge(a, b):
     """One row per field the two reads agree on. A name one read did not produce, or two values that
     differ, is unread: never the more plausible of the two."""
     def norm_list(d):
-        out = []
+        """One entry per field name. A printed line the reader split into several items under the same
+        name (two lines of ingredients, two lines of instructions) is one field, joined in printed order."""
+        out, pos = [], {}
         for it in (d.get("fields") or []):
             if not isinstance(it, dict): continue
             n = str(it.get("name") or "").strip()
             v = it.get("value")
             v = "" if v is None else str(v).strip()
-            if n: out.append((n, v))
+            if not n: continue
+            k = _nname(n)
+            if k in pos and v:
+                i = pos[k]
+                if not out[i][1]: out[i] = (out[i][0], v)
+                elif _norm(v) not in _norm(out[i][1]): out[i] = (out[i][0], out[i][1] + " | " + v)
+            elif k in pos:
+                continue
+            else:
+                pos[k] = len(out); out.append((n, v))
         return out
     A, B = norm_list(a), norm_list(b)
     rows, used = [], set()
@@ -149,7 +160,7 @@ def g_side_cached(path, closeup=None):
     """The same photo is not sent to the reader twice."""
     try:
         import storage
-        raw = storage.get(_cache_key(path).replace("stk2/", "gen3/"))
+        raw = storage.get(_cache_key(path).replace("stk2/", "gen4/"))
         if raw:
             return json.loads(raw.decode("utf-8")).get("data")
     except Exception:
@@ -157,7 +168,7 @@ def g_side_cached(path, closeup=None):
     d = g_read(path, closeup)
     try:
         import storage
-        storage.put(_cache_key(path).replace("stk2/", "gen3/"), json.dumps({"data": d}, ensure_ascii=False).encode("utf-8"), "application/json")
+        storage.put(_cache_key(path).replace("stk2/", "gen4/"), json.dumps({"data": d}, ensure_ascii=False).encode("utf-8"), "application/json")
     except Exception:
         pass
     return d
