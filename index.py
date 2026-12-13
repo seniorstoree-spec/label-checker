@@ -3,8 +3,9 @@ from flask import Flask, request, render_template_string, redirect, make_respons
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
+import sticker
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-11b")
+BUILD=os.environ.get("APP_BUILD","2026-12-13a")
 @app.after_request
 def _nocache(r):
     try:
@@ -594,7 +595,7 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
+HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a> <a href="/sticker" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{ "ملصق السعر والوزن" if L=="ar" else "Price sticker" }}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
 <div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec><input type=file id=spc name=spec_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=spc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn1></span>
 {% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
@@ -1950,6 +1951,34 @@ def export():
         ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
+@app.route("/sticker")
+def sticker_form():
+    return sticker.form_page(CSS, ctx().get("L") or "ar", BUILD)
+
+@app.route("/sticker/check",methods=["POST"])
+def sticker_check():
+    L=ctx().get("L") or "ar"; d=tempfile.mkdtemp()
+    try:
+        f=request.files.get("sticker") or request.files.get("sticker_cam")
+        if not (f and f.filename): raise ValueError("upload a photo / ارفع صورة الملصق")
+        ext=os.path.splitext(f.filename)[1].lower() or ".jpg"
+        p=d+"/sticker"+ext; f.save(p)
+        cup=None
+        cu=request.files.get("closeup")
+        if cu and cu.filename:
+            cup=d+"/closeup"+(os.path.splitext(cu.filename)[1].lower() or ".jpg"); cu.save(cup)
+        r=sticker.read(p,cup)
+        data=sticker.judge(r)
+        ref=request.form.get("ref","") or ""
+        refrows=sticker.compare_ref(data["rows"],ref,data["ing_agreed"]) if ref.strip() else None
+        return sticker.page(CSS,L,BUILD,data,sticker._uri(r["im"]),sticker._uri(r["crop"],1100),refrows)
+    except (hosted.RateWait,hosted.Busy):
+        return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p>{{m}}</p><a class=btn href=/sticker>{{b}}</a></div></main>",m=sticker._t("noread",L),b=sticker._t("again",L),**ctx()),400
+    except Exception as e:
+        return render_template_string("<!doctype html><html lang='{{L}}' dir='{{D}}'><meta charset=utf-8><meta name=viewport content='width=device-width'><style>{{css|safe}}</style><main><div class=card><h3>{{T('err')}}</h3><p dir=auto>{{e}}</p><a class=btn href=/sticker>{{b}}</a></div></main>",e=str(e)[:300],b=sticker._t("again",L),**ctx()),400
+    finally:
+        import shutil; shutil.rmtree(d,ignore_errors=True)
+
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
