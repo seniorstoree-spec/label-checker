@@ -4,8 +4,9 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
 import hosted
 import sticker
+import anyfields
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-13b")
+BUILD=os.environ.get("APP_BUILD","2026-12-13c")
 @app.after_request
 def _nocache(r):
     try:
@@ -1717,7 +1718,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _ov=1.0 if same_file else _text_overlap(spec,lab)
     rows=compare(spec,lab)
     if stk:
-        try: rows=sticker.fold_rows(rows,spec,lab,stk,_L)
+        try:
+            _gen=any((d or {}).get("kind")=="generic" for d in stk.values())
+            rows=(anyfields.g_fold if _gen else sticker.fold_rows)(rows,spec,lab,stk,_L)
         except Exception: pass
     # Text similarity is never proof that the two uploads are one document. Only the file check and the
     # picture-identity check above may skip the comparison; when the words look alike the page says so
@@ -1893,13 +1896,22 @@ def check():
         # A picture in either slot is first asked what it is. A shop price/weight sticker is read as data
         # on the side it was given, exactly like a label or a spec sheet: it needs no section of its own.
         stk={}
+        _both=all(paths[_k].lower().endswith(_IMG_EXT) for _k in ("spec","label"))
+        _g=None
+        if _both:
+            try: _g=(anyfields.g_side_cached(paths["spec"]),anyfields.g_side_cached(paths["label"],extra_paths[0] if extra_paths else None))
+            except (hosted.RateWait,hosted.Busy): raise
+            except Exception: _g=None
+        if _g and anyfields.g_ok_count(_g[0])>=2 and anyfields.g_ok_count(_g[1])>=2:
+            stk={"spec":_g[0],"label":_g[1]}
         for _k in ("spec","label"):
-            if paths[_k].lower().endswith(_IMG_EXT):
+            if paths[_k].lower().endswith(_IMG_EXT) and not stk.get(_k):
                 try: stk[_k]=sticker.side_cached(paths[_k], extra_paths[0] if (_k=="label" and extra_paths) else None)
                 except (hosted.RateWait,hosted.Busy): raise
                 except Exception: stk[_k]=None
         if paths["spec"].lower().endswith(_IMG_EXT) and stk.get("spec"):
-            _sr,_su=sticker.spec_of(stk["spec"]); spec,_so=_spec_from_rows(_sr); spec["unclear_fields"]=_su; srows=None
+            _sr,_su=(anyfields.g_spec_of if stk["spec"].get("kind")=="generic" else sticker.spec_of)(stk["spec"])
+            spec,_so=_spec_from_rows(_sr); spec["unclear_fields"]=_su; srows=None
         elif paths["spec"].lower().endswith(_IMG_EXT):
             _why,_w,_h=_clarity(paths["spec"])
             if _why: return _err_page(*_rej(_why,"spec",_w)),400
@@ -1942,7 +1954,7 @@ def check():
             except Exception: _limg=""
             pre={"lab":lab0,"img":_limg}
         elif stk.get("label"):
-            lab0=sticker.lab_of(stk["label"])
+            lab0=(anyfields.g_lab_of if stk["label"].get("kind")=="generic" else sticker.lab_of)(stk["label"])
             if _empty_reading(lab0): raise RuntimeError(T("lab_empty"))
             try:
                 _shown=_upright(paths["label"]); _data=base64.b64encode(open(_shown,"rb").read()).decode()
