@@ -670,6 +670,12 @@ def fold_rows(rows, spec, lab, sides, L="ar"):
                 if n1 is not None and n2 is not None:
                     if abs(n1 - n2) < 1e-9: r.update(status="Match", note="", fix="")
                     else: r.update(status="Different", note="the number differs (%s vs %s)" % (sv, lv), fix="Label should read: " + sv)
+        # A product name or a shop name is words, not numbers: a note about a differing number is noise there.
+        if kind is None and r.get("status") == "Different" and "the number differs" in str(r.get("note") or ""):
+            sw = [x for x in _norm(sv).split() if x not in _norm(lv).split()]
+            lw = [x for x in _norm(lv).split() if x not in _norm(sv).split()]
+            if sw or lw:
+                r.update(note="a word is added or missing: " + " ".join((sw + lw)[:8]))
         out.append(r)
 
     # The ingredient line, item by item, when both lines were read in full. A line that left words
