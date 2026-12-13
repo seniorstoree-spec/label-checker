@@ -156,14 +156,22 @@ def ean13_ok(digits):
 
 
 # ---------- reading ----------
-def read(path, closeup=None):
+def _full_box(im):
+    """The printed block on the photo, with a small margin: what the reader is given."""
+    band = _band(im)
+    x0, y0, x1, y1 = band; W = x1 - x0; H = y1 - y0
+    mx = int(W * 0.04) + 10; my = int(H * 0.05) + 10
+    return (max(0, x0 - mx), max(0, y0 - my), min(im.width, x1 + mx), min(im.height, y1 + my))
+
+
+def read(path, closeup=None, first=None):
     """Read the sticker twice from two processed views, plus the ingredients line twice."""
     im = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
     band = _band(im)
     x0, y0, x1, y1 = band; W = x1 - x0; H = y1 - y0
     mx = int(W * 0.04) + 10; my = int(H * 0.05) + 10
     full = (max(0, x0 - mx), max(0, y0 - my), min(im.width, x1 + mx), min(im.height, y1 + my))
-    a = _ask(_crop(im, full, 1500, "plain"), P_MAIN)
+    a = first if first is not None else _ask(_crop(im, full, 1500, "plain"), P_MAIN)
     b = _ask(_crop(im, full, 1900, "sharp"), P_MAIN)
     fa = (a.get("fields") or {}); fb = (b.get("fields") or {})
     if isinstance(fa, list): fa = {}
@@ -496,3 +504,235 @@ def form_page(css, L, build):
             "<div class=qc-go><button type=submit>%s</button></div></form></div></main>"
             % (L, d, css, t("title"), H.escape(build), t("home"), t("title"), t("sub"),
                t("upload"), "📷 " + t("upload"), t("closeup"), t("ref"), t("go")))
+
+
+
+# ---------- the sticker as one side of the ordinary two-slot check ----------
+# These are the field names the comparison already uses for a normal label, so a sticker on one
+# side and a factory sheet on the other meet on the same line instead of being reported twice.
+SIDE_FIELDS = {
+    "name":            ("Product Name", "ar"),
+    "price_per_kg":    ("Price per kg", "en"),
+    "total":           ("Total", "en"),
+    "weight_kg":       ("Weight", "en"),
+    "production_date": ("Production Date", "en"),
+    "expiry_date":     ("Expiry Date", "en"),
+    "barcode":         ("Barcode", "en"),
+    "brand":           ("Brand", "ar"),
+}
+
+P_KIND = """Look at this photo. Is it a small shop price/weight sticker (an Arabic sweets-shop scale label carrying سعر الكيلو, الإجمالي, الوزن, الانتاج, الانتهاء and a barcode), or something else (a printed product label, a specification sheet, a table, a box)?
+Never guess: if you cannot tell, answer "other".
+Return ONLY JSON: {"kind": "price_sticker" or "other", "saw": [<which of these you can see: "price", "total", "weight", "dates", "barcode", "shop name">]}"""
+
+
+def probe(path):
+    """Is this picture a price/weight sticker? One small call, before anything is read or compared.
+    A sticker is only believed when the shop fields are actually visible on it, so a factory label
+    carrying a barcode is never mistaken for one."""
+    try:
+        im = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+        d = _ask(_crop(im, _full_box(im), 900, "plain"), P_KIND, 60)
+    except (hosted.RateWait, hosted.Busy):
+        raise
+    except Exception:
+        return False
+    kind = str(d.get("kind") or "").strip().lower()
+    saw = d.get("saw") if isinstance(d.get("saw"), list) else []
+    saw = [str(x).strip().lower() for x in saw]
+    if kind not in ("price_sticker", "sticker"):
+        return False
+    return len([x for x in saw if x in ("price", "total", "weight", "dates", "barcode", "shop name")]) >= 2
+
+
+def side(path, closeup=None):
+    """The picture read as a price/weight sticker, or None when it is not one."""
+    if not probe(path):
+        return None
+    return judge(read(path, closeup))
+
+
+def _cache_key(path):
+    import hashlib
+    h = hashlib.sha256(open(path, "rb").read()).hexdigest()[:24]
+    return "stk2/%s.json" % h
+
+
+def side_cached(path, closeup=None):
+    """The same photo is not sent to the reader twice: the answer for its bytes is kept."""
+    try:
+        import storage
+        raw = storage.get(_cache_key(path))
+        if raw:
+            return json.loads(raw.decode("utf-8")).get("data")
+    except Exception:
+        pass
+    d = side(path, closeup)
+    try:
+        import storage
+        storage.put(_cache_key(path), json.dumps({"data": d}, ensure_ascii=False).encode("utf-8"), "application/json")
+    except Exception:
+        pass
+    return d
+
+
+def spec_of(data):
+    """The sticker read as the reference side: one row per field, in the comparison's own field names.
+    A field the two reads did not agree on is carried as unread, so it can never become a difference."""
+    rows, unclear = [], set()
+    for r in data.get("rows") or []:
+        name, lg = SIDE_FIELDS[r["key"]]
+        if r["status"] == "ok":
+            rows.append({"field": name, "en": (r["value"] if lg == "en" else ""),
+                         "ar": (r["value"] if lg == "ar" else ""), "conf": 1.0})
+        else:
+            rows.append({"field": name, "en": "?", "ar": "", "conf": 0.3})
+            unclear.add(name)
+    ing = " - ".join(data.get("ing_agreed") or [])
+    if ing:
+        rows.append({"field": "Ingredient 1", "en": "", "ar": ing, "conf": 1.0})
+    return rows, unclear
+
+
+def lab_of(data):
+    """The sticker read as the label side: the same field names, so each line meets its counterpart.
+    The value sits in both language slots, because the other upload may carry the line in either one.
+    A field the two reads did not agree on is marked unread here too, never missing."""
+    fields = {}
+    for r in data.get("rows") or []:
+        name, lg = SIDE_FIELDS[r["key"]]
+        v = (r["value"], 1.0) if r["status"] == "ok" else ("?", 0.2)
+        fields[name] = {"en": v, "ar": v}
+    ing = " - ".join(data.get("ing_agreed") or [])
+    return {"fields": fields,
+            "ingredients": {"en": [], "ar": ([ing] if ing else [])},
+            "refused_words": list(data.get("ing_unclear") or []),
+            "reader": "price/weight sticker reader, two agreeing reads"}
+
+
+def _items(txt):
+    """The ingredient names of one line, normalised, in printed order."""
+    out = []
+    for part in re.split(r"\s*[-\u2013\u060c,]\s*|\s{2,}", txt or ""):
+        n = _norm(part)
+        if n and n not in out: out.append(n)
+    return out
+
+
+def _ing_text(spec, lab):
+    """The two ingredient lines as printed."""
+    sp = " - ".join(((i.get("ar") or "") + " - " + (i.get("en") or "")).strip(" -") for i in (spec.get("ingredients") or []) if (i.get("ar") or i.get("en")))
+    lb = " - ".join(list(((lab.get("ingredients") or {}).get("ar") or [])) + list(((lab.get("ingredients") or {}).get("en") or [])))
+    return sp, lb
+
+
+def fold_rows(rows, spec, lab, sides, L="ar"):
+    """The rows for a check that has a sticker on one side.
+
+    Three things the general comparison cannot decide on its own, because a sticker's numbers are
+    identifiers and its dates are dates:
+      - a barcode is compared digit for digit, never by how alike two strings look;
+      - a date is compared as a date;
+      - a price, a total and a weight are compared as numbers.
+    A field that only one upload carries is reported as missing on the other, under the name that
+    upload uses, so nothing on either side is dropped from the report."""
+    from checker import _fkey, _ckey
+
+    def same(a, b):
+        ka, kb = _fkey(a), _fkey(b)
+        if not ka or not kb: return False
+        if ka == kb or ka in kb or kb in ka: return True
+        ca, cb = _ckey(a), _ckey(b)
+        return bool(ca and ca == cb)
+
+    exact = {SIDE_FIELDS[k][0]: k for k in ("price_per_kg", "total", "weight_kg", "barcode",
+                                            "production_date", "expiry_date")}
+    out = []
+    for r in list(rows):
+        r = dict(r)
+        kind = None
+        for name, k in exact.items():
+            if same(r.get("field") or "", name): kind = k; break
+        sv, lv = str(r.get("spec") or ""), str(r.get("label") or "")
+        if kind and r.get("status") in ("Match", "Different") and sv and lv and lv != "?":
+            if kind == "barcode":
+                ds, dl = re.sub(r"\D", "", sv), re.sub(r"\D", "", lv)
+                if ds and dl:
+                    if ds == dl: r.update(status="Match", note="", fix="")
+                    else: r.update(status="Different", note="the barcode differs: %s / %s" % (ds, dl), fix="Label should read: " + ds)
+            elif kind in ("production_date", "expiry_date"):
+                d1, d2 = _date(sv), _date(lv)
+                if d1 and d2:
+                    if d1 == d2: r.update(status="Match", note="", fix="")
+                    else: r.update(status="Different", note="the date differs (the reference: %s, the label: %s)" % (d1.isoformat(), d2.isoformat()), fix="Label should read: " + d1.isoformat())
+            else:
+                n1, n2 = _num(sv), _num(lv)
+                if n1 is not None and n2 is not None:
+                    if abs(n1 - n2) < 1e-9: r.update(status="Match", note="", fix="")
+                    else: r.update(status="Different", note="the number differs (%s vs %s)" % (sv, lv), fix="Label should read: " + sv)
+        out.append(r)
+
+    # The ingredient line, item by item, when both lines were read in full. A line that left words
+    # unread keeps the app's own verdict: an unread word is never a missing one.
+    unclear = []
+    for k in ("spec", "label"):
+        d = sides.get(k)
+        if d: unclear += list(d.get("ing_unclear") or [])
+    sp, lb = _ing_text(spec, lab)
+    if sp and lb and not unclear:
+        si, li = _items(sp), _items(lb)
+        miss = [x for x in si if x not in li]
+        extra = [x for x in li if x not in si]
+        note = ""
+        if miss: note += "words in the reference that are not on the label: " + "، ".join(miss[:12])
+        if extra: note += (" | " if note else "") + "words on the label that are not in the reference: " + "، ".join(extra[:12])
+        done = False
+        for r in out:
+            if r.get("field") == "Ingredients" and r.get("lang") == "ar":
+                r.update(status=("Different" if note else "Match"), note=note, fix="", label=lb, spec=sp)
+                done = True
+        if not done:
+            out.append(dict(field="Ingredients", lang="ar", spec=sp, label=lb,
+                            status=("Different" if note else "Match"), note=note, fix="", guess=False, conf=1.0))
+
+    names = [f for f, _, _ in (spec.get("fields") or [])]
+    seen = set()
+    for name, v in ((lab or {}).get("fields") or {}).items():
+        if not isinstance(v, dict): continue
+        val = (v.get("ar") or (None, 0))[0] or (v.get("en") or (None, 0))[0] or ""
+        if not val or val == "?" or name in seen: continue
+        if any(same(name, f) for f in names): continue
+        seen.add(name)
+        out.append(dict(field=name, lang=("ar" if re.search(r"[\u0600-\u06FF]", val) else "en"),
+                        spec="\u2014", label=val, status="Missing",
+                        note="only on the label: the reference upload has no such field",
+                        fix="", guess=False, conf=1.0))
+    return out
+
+
+def checks_card(sides, L="ar"):
+    """The arithmetic checks for every side of the check that turned out to be a sticker:
+    price per kilo x weight = total, expiry after production, and the barcode check digit."""
+    import html as H
+    ar = (L != "en")
+    data = [(k, sides.get(k)) for k in ("spec", "label")]
+    data = [(k, d) for k, d in data if d]
+    if not data: return ""
+    t = (lambda a, b: b if ar else a)
+    h = ['<div class="card" style="border:2px solid #1a3a5c">']
+    h.append('<h3 style="margin-top:0">%s</h3>' % t("Arithmetic checks", "فحوصات الحساب"))
+    h.append('<p class=note style="margin:0 0 4px">%s</p>' % t(
+        "These uploads were read as a price/weight sticker. On each side the numbers are checked against each other and the barcode against its own check digit.",
+        "الملف ده اتقرا كملصق سعر ووزن. في كل ناحية الأرقام بتتفحص على بعضها، والباركود بيتفحص بخانة التحقق بتاعته."))
+    for k, d in data:
+        h.append('<div style="margin-top:12px"><b>%s</b>' % t("On the label" if k == "label" else "On the reference",
+                                                              "على الملصق" if k == "label" else "على المواصفات"))
+        h.append('<table style="width:100%;border-collapse:collapse;margin-top:6px">')
+        for c in d.get("checks") or []:
+            col = {"pass": "#2e7d32", "bad": "#c62828"}.get(c["state"], "#6a1b9a")
+            st = {"pass": t("pass", "مطابق"), "bad": t("wrong", "خطأ")}.get(c["state"], t("unclear", "غير واضح"))
+            h.append("<tr><td style='padding:4px 6px'>%s</td><td style='padding:4px 6px'><span style='background:%s;color:#fff;border-radius:10px;padding:1px 9px;font-size:12px'>%s</span></td><td class=note dir=auto style='padding:4px 6px'>%s</td></tr>"
+                     % (H.escape(c["ar"] if ar else c["en"]), col, st, H.escape(c["detail"])))
+        h.append("</table></div>")
+    h.append("</div>")
+    return "".join(h)
