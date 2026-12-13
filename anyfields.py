@@ -56,6 +56,7 @@ def g_merge(a, b):
                 if _norm(v2) == _norm(v) and len(_norm(v)) > 2:
                     match = j; break
         if match is None:
+            if not v: continue
             rows.append({"name": n, "value": "", "status": "unclear", "note": "ظهر في قراءة واحدة بس"})
             continue
         used.add(match)
@@ -73,7 +74,7 @@ def g_merge(a, b):
             rows.append({"name": n, "value": "", "status": "unclear",
                          "note": "القراءتين مختلفتين: %s / %s" % (v, v2)})
     for j, (n, v) in enumerate(B):
-        if j in used: continue
+        if j in used or not v: continue
         rows.append({"name": n, "value": "", "status": "unclear", "note": "ظهر في قراءة واحدة بس"})
     return rows
 
@@ -148,7 +149,7 @@ def g_side_cached(path, closeup=None):
     """The same photo is not sent to the reader twice."""
     try:
         import storage
-        raw = storage.get(_cache_key(path).replace("stk2/", "gen2/"))
+        raw = storage.get(_cache_key(path).replace("stk2/", "gen3/"))
         if raw:
             return json.loads(raw.decode("utf-8")).get("data")
     except Exception:
@@ -156,7 +157,7 @@ def g_side_cached(path, closeup=None):
     d = g_read(path, closeup)
     try:
         import storage
-        storage.put(_cache_key(path).replace("stk2/", "gen2/"), json.dumps({"data": d}, ensure_ascii=False).encode("utf-8"), "application/json")
+        storage.put(_cache_key(path).replace("stk2/", "gen3/"), json.dumps({"data": d}, ensure_ascii=False).encode("utf-8"), "application/json")
     except Exception:
         pass
     return d
