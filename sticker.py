@@ -166,11 +166,16 @@ def read(path, closeup=None):
     a = _ask(_crop(im, full, 1500, "plain"), P_MAIN)
     b = _ask(_crop(im, full, 1900, "sharp"), P_MAIN)
     fa = (a.get("fields") or {}); fb = (b.get("fields") or {})
+    if isinstance(fa, list): fa = {}
+    if isinstance(fb, list): fb = {}
+    def _ft(d, k):
+        v = d.get(k)
+        if isinstance(v, dict): return (v.get("text") or "").strip()
+        if isinstance(v, str): return v.strip()
+        return ""
     got = {}
     for k, _, _ in FIELDS:
-        va = ((fa.get(k) or {}).get("text") or "").strip()
-        vb = ((fb.get(k) or {}).get("text") or "").strip()
-        got[k] = (va, vb)
+        got[k] = (_ft(fa, k), _ft(fb, k))
     name = None
     if _norm(got["name"][0]) != _norm(got["name"][1]):
         c = _ask(_rel(im, band, 0, 0.26, 1.0, 0.62, 2000, "plain"), P_NAME, 400)
@@ -447,8 +452,7 @@ def page(css, L, build, data, img_uri, ing_uri=None, ref_rows=None):
         parts.append("<p dir=auto style='font-size:15px;line-height:1.9'>%s</p>" % H.escape(" - ".join(data["ing_agreed"])))
         parts.append("<small>%s</small>" % t("ing_ok"))
     if data["ing_unclear"]:
-        parts.append("<div class=warn><b>%s</b><br><span dir=auto>%s</span></div>"
-                     % (t("ing_un"), H.escape(" · ".join(data["ing_unclear"]))))
+        parts.append("<div class=warn><b>%s</b> %d</div>" % (t("ing_un"), len(data["ing_unclear"])))
     if ing_uri:
         parts.append("<div style='margin-top:10px'><small>%s</small><br><img src='%s' style='max-width:100%%'></div>" % (t("closeup"), ing_uri))
     parts.append("</div>")
