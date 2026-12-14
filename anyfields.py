@@ -13,7 +13,10 @@ Transcribe EVERY labelled data item printed on it, whatever it is, using the nam
 Give each free-text line its own item too, under the name printed for it (for example المكونات or Ingredients), with the whole printed line as its value.
 The photo may be printed in ANY language and ANY script (Arabic, Latin, Greek, Cyrillic, Hebrew, Chinese, Japanese, Korean, Thai, Devanagari and so on). Read it in the language and script it is printed in and copy the characters as printed: never translate a field name or a value into another language, never transliterate it into Latin letters, and never answer in a different script than the photo uses. Digits as printed.
 Rules: copy exactly what is printed, digits as printed. Never invent a field. Never fill in a value the photo does not show. Never merge two different printed values into one item. If a value is not clearly readable, set it to null.
-Return ONLY JSON: {"fields": [{"name": str, "value": str|null}]}"""
+For every item also give:
+- "canon": one code from this fixed list that says what the item is, in English, so the same field can be recognised on a sheet written in another language: product_name, brand, net_weight, gross_weight, weight, price_per_kg, total, pieces, ingredients, allergens, storage, manufacturer, origin, production_date, expiry_date, barcode, tax_number, address, instructions, nutrition, standard, notes, other. Use "other" when nothing fits, and never invent a code outside the list.
+- "value_en": the value written in English, translated faithfully (ingredient names, place names, storage wording included). If you cannot translate it with certainty, set it to null. Never guess a translation.
+Return ONLY JSON: {"fields": [{"name": str, "value": str|null, "canon": str, "value_en": str|null}]}"""
 
 
 def _nname(s):
@@ -38,56 +41,63 @@ def g_merge(a, b):
             n = str(it.get("name") or "").strip()
             v = it.get("value")
             v = "" if v is None else str(v).strip()
+            cn = str(it.get("canon") or "").strip().lower()
+            ge = it.get("value_en")
+            ge = "" if ge is None else str(ge).strip()
             if not n: continue
             k = _nname(n)
             if k in pos and v:
                 i = pos[k]
-                if not out[i][1]: out[i] = (out[i][0], v)
-                elif _norm(v) not in _norm(out[i][1]): out[i] = (out[i][0], out[i][1] + " | " + v)
+                if not out[i][1]: out[i] = (out[i][0], v, out[i][2], out[i][3])
+                elif _norm(v) not in _norm(out[i][1]): out[i] = (out[i][0], out[i][1] + " | " + v, out[i][2], out[i][3])
+                if cn and (not out[i][2] or out[i][2] == "other"): out[i] = (out[i][0], out[i][1], cn, out[i][3])
+                if ge and not out[i][3]: out[i] = (out[i][0], out[i][1], out[i][2], ge)
             elif k in pos:
                 continue
             else:
-                pos[k] = len(out); out.append((n, v))
+                pos[k] = len(out); out.append((n, v, cn, ge))
         return out
     A, B = norm_list(a), norm_list(b)
     rows, used = [], set()
-    for i, (n, v) in enumerate(A):
+    for i, (n, v, cn, ge) in enumerate(A):
         k = _nname(n)
         if not k: continue
         match = None
         from checker import _ckey
         ck = _ckey(n)
-        for j, (n2, v2) in enumerate(B):
+        for j, (n2, v2, cn2, ge2) in enumerate(B):
             if j in used: continue
             k2 = _nname(n2)
             if k2 == k or (len(k) > 3 and (k in k2 or k2 in k)) or (ck and _ckey(n2) == ck):
                 match = j; break
         if match is None and v:
-            for j, (n2, v2) in enumerate(B):
+            for j, (n2, v2, cn2, ge2) in enumerate(B):
                 if j in used or not v2: continue
                 if _norm(v2) == _norm(v) and len(_norm(v)) > 2:
                     match = j; break
         if match is None:
             if not v: continue
-            rows.append({"name": n, "value": "", "status": "unclear", "note": "ظهر في قراءة واحدة بس"})
+            rows.append({"name": n, "value": "", "canon": cn, "gloss": ge, "status": "unclear", "note": "ظهر في قراءة واحدة بس"})
             continue
         used.add(match)
-        v2 = B[match][1]
+        n2, v2, cn2, ge2 = B[match]
+        canon = cn if (cn and cn != "other") else cn2
+        gloss = ge or ge2
         if not v or not v2:
-            rows.append({"name": n, "value": "", "status": "unclear",
+            rows.append({"name": n, "value": "", "canon": canon, "gloss": gloss, "status": "unclear",
                          "note": ("قراءة واحدة فقط: " + (v or v2)) if (v or v2) else ""})
         elif _norm(v) == _norm(v2) or (v.translate(_DIG) == v2.translate(_DIG)):
-            rows.append({"name": n, "value": v, "status": "ok", "note": ""})
+            rows.append({"name": n, "value": v, "canon": canon, "gloss": gloss, "status": "ok", "note": ""})
         elif _date(v) and _date(v2) and _date(v) == _date(v2):
-            rows.append({"name": n, "value": v, "status": "ok", "note": ""})
+            rows.append({"name": n, "value": v, "canon": canon, "gloss": gloss, "status": "ok", "note": ""})
         elif _num(v) is not None and _num(v2) is not None and abs(_num(v) - _num(v2)) < 1e-9:
-            rows.append({"name": n, "value": v, "status": "ok", "note": ""})
+            rows.append({"name": n, "value": v, "canon": canon, "gloss": gloss, "status": "ok", "note": ""})
         else:
-            rows.append({"name": n, "value": "", "status": "unclear",
+            rows.append({"name": n, "value": "", "canon": canon, "gloss": gloss, "status": "unclear",
                          "note": "القراءتين مختلفتين: %s / %s" % (v, v2)})
-    for j, (n, v) in enumerate(B):
+    for j, (n, v, cn, ge) in enumerate(B):
         if j in used or not v: continue
-        rows.append({"name": n, "value": "", "status": "unclear", "note": "ظهر في قراءة واحدة بس"})
+        rows.append({"name": n, "value": "", "canon": cn, "gloss": ge, "status": "unclear", "note": "ظهر في قراءة واحدة بس"})
     return rows
 
 
@@ -182,21 +192,25 @@ def g_spec_of(data):
         v = r.get("value") or ""
         if r["status"] == "ok" and v:
             ar = bool(re.search(r"[\u0600-\u06FF]", v))
-            rows.append({"field": r["name"], "en": ("" if ar else v), "ar": (v if ar else ""), "conf": 1.0})
+            rows.append({"field": r["name"], "en": ("" if ar else v), "ar": (v if ar else ""), "conf": 1.0,
+                         "canon": r.get("canon") or "", "gloss": r.get("gloss") or ""})
         else:
-            rows.append({"field": r["name"], "en": "?", "ar": "", "conf": 0.3})
+            rows.append({"field": r["name"], "en": "?", "ar": "", "conf": 0.3,
+                         "canon": r.get("canon") or "", "gloss": r.get("gloss") or ""})
             unclear.add(r["name"])
     return rows, unclear
 
 
 def g_lab_of(data):
     """The picture as the label side: the same names, so each line meets its counterpart."""
-    fields = {}
+    fields, canon, gloss = {}, {}, {}
     for r in data.get("rows") or []:
         v = (r.get("value") or "") if r["status"] == "ok" else "?"
         fields[r["name"]] = {"en": (v, 1.0 if r["status"] == "ok" else 0.2),
                              "ar": (v, 1.0 if r["status"] == "ok" else 0.2)}
-    return {"fields": fields, "ingredients": {"en": [], "ar": []},
+        canon[r["name"]] = r.get("canon") or ""
+        gloss[r["name"]] = r.get("gloss") or ""
+    return {"fields": fields, "ingredients": {"en": [], "ar": []}, "canon": canon, "gloss": gloss,
             "reader": "generic field reader, two agreeing reads"}
 
 
@@ -282,6 +296,57 @@ def g_fold(rows, spec, lab, sides, L="ar"):
         if extra: note += (" | " if note else "") + "words on the label that are not in the reference: " + "، ".join(extra[:12])
         r.update(status=("Different" if note else "Match"), note=note, fix="")
 
+    # ---- a reference in one language, a label in another ----
+    # The two sides never share a field name, so a name can never pair them. The reader gives each field a
+    # code from one fixed list and an English gloss of its value; a row pairs by code, and the two values are
+    # compared by meaning. That comparison is reported as "review" unless the wording is also identical: a
+    # gloss is a translation, and a translation is evidence, not proof.
+    spec_canon = {k: v for k, v in (spec.get("canon") or {}).items() if v and v != "other"}
+    lab_canon = {k: v for k, v in ((lab or {}).get("canon") or {}).items() if v and v != "other"}
+    spec_gloss = spec.get("gloss") or {}
+    lab_gloss = (lab or {}).get("gloss") or {}
+    lab_fields = (lab or {}).get("fields") or {}
+    paired = set()
+    def _labval(name):
+        d = lab_fields.get(name)
+        if not isinstance(d, dict): return ""
+        return (d.get("en") or (None, 0))[0] or (d.get("ar") or (None, 0))[0] or ""
+    def _pair(row):
+        sv = str(row.get("spec") or "")
+        if sv in ("", "\u2014", "?"): return False
+        c = spec_canon.get(row.get("field") or "")
+        if not c:
+            from checker import _is_ing
+            if _is_ing(row.get("field") or ""): c = "ingredients"
+        if not c: return False
+        for nm, cn in lab_canon.items():
+            if cn != c: continue
+            if _nname(row.get("field") or "") == _nname(nm): continue
+            lv = _labval(nm)
+            if not lv or lv == "?": continue
+            ge_s = spec_gloss.get(row.get("field") or "") or ""
+            ge_l = lab_gloss.get(nm) or ""
+            cur = str(row.get("label") or "")
+            row["field_label"] = nm
+            if _norm(sv) == _norm(lv):
+                row.update(label=lv, status="Match", note="", fix=""); paired.add(nm); return True
+            if ge_s and ge_l and _norm(ge_s) == _norm(ge_l):
+                row.update(label=lv, status="Match", fix="", review=True,
+                           note="same meaning in two languages: %s = %s (English: %s)" % (sv, lv, ge_s))
+                paired.add(nm); return True
+            if not cur or cur in ("\u2014", "?"):
+                row.update(label=lv, status="Different", fix="Label should read: " + sv, review=True,
+                           note="the two languages do not say the same thing: %s / %s" % (sv, lv))
+                paired.add(nm); return True
+            row.update(review=True,
+                       note="the two languages do not say the same thing: %s / %s" % (sv, cur))
+            return True
+        return False
+    for r in out:
+        if r.get("status") not in ("Missing", "Different", "Unreadable"): continue
+        try: _pair(r)
+        except Exception: pass
+
     names = [f for f, _, _ in (spec.get("fields") or [])]
     seen = set()
     for name, v in ((lab or {}).get("fields") or {}).items():
@@ -290,6 +355,7 @@ def g_fold(rows, spec, lab, sides, L="ar"):
         if not val or val == "?" or name in seen: continue
         if any(same(name, f) for f in names): continue
         if any(same(name, r.get("field") or "") for r in out): continue
+        if name in paired: continue
         seen.add(name)
         # a printed ingredient line: the reference side kept it as the ingredient list, so the label's own
         # line is its counterpart - compare the two lines, never report the line as only on the label
