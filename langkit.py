@@ -1,0 +1,207 @@
+"""Any language: one way to read, fold and compare text, whatever script it is printed in.
+
+The app was built for Arabic + English labels. Everything here generalises that work without
+changing what Arabic and English already do:
+  - every script's decimal digits become ASCII digits (Arabic-Indic, Persian, Devanagari, Thai, ...);
+  - optional marks are dropped (Arabic harakat, Hebrew niqqud, Latin and Greek accents) while marks
+    that carry meaning in their script (Cyrillic breve, Devanagari matras, Thai vowels) are kept;
+  - Arabic letter shapes are unified exactly as before;
+  - comparison keeps letters and digits of every script instead of erasing anything that is not
+    Latin or Arabic;
+  - text written without spaces (Chinese, Japanese, Korean, Thai, Lao, Khmer, Burmese) is split into
+    characters so word-by-word comparison still has words to compare.
+"""
+import re, unicodedata, datetime
+
+# ---------- scripts ----------
+_AR = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+_RTL = re.compile(r"[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0780-\u07BF\u0800-\u083F"
+                  r"\u0840-\u085F\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]")
+_KANA = re.compile(r"[\u3040-\u30FF\u31F0-\u31FF]")
+_HANGUL = re.compile(r"[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]")
+_HAN = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")
+_GREEK = re.compile(r"[\u0370-\u03FF\u1F00-\u1FFF]")
+_CYRIL = re.compile(r"[\u0400-\u04FF\u0500-\u052F]")
+_HEB = re.compile(r"[\u0590-\u05FF]")
+_THAI = re.compile(r"[\u0E00-\u0E7F]")
+_DEVA = re.compile(r"[\u0900-\u097F]")
+_BENG = re.compile(r"[\u0980-\u09FF]")
+_ARABIC_DIGITS = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669"
+# scripts written without spaces between words: comparison needs a unit smaller than a word
+_NOSPACE = re.compile(r"[\u0E00-\u0E7F\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u4DBF"
+                      r"\u4E00-\u9FFF\uAC00-\uD7AF]")
+
+_LABELS = {
+    "ar": ("AR", "\u0639"), "en": ("EN", "EN"), "el": ("EL", "EL"), "cyr": ("CY", "CY"),
+    "he": ("HE", "HE"), "ja": ("JA", "JA"), "zh": ("ZH", "ZH"), "ko": ("KO", "KO"),
+    "th": ("TH", "TH"), "hi": ("HI", "HI"), "bn": ("BN", "BN"), "other": ("??", "??"),
+}
+
+
+def script_of(s):
+    """Which script a piece of text is printed in, as a short code."""
+    t = s or ""
+    for code, rx in (("ar", _AR), ("he", _HEB), ("el", _GREEK), ("cyr", _CYRIL),
+                     ("ja", _KANA), ("ko", _HANGUL), ("zh", _HAN), ("th", _THAI),
+                     ("hi", _DEVA), ("bn", _BENG)):
+        if rx.search(t):
+            return code
+    for ch in t:
+        if ch.isalpha():
+            return "en"
+    return "other"
+
+
+def label(code, ui="ar"):
+    """The short language chip shown in the report."""
+    pair = _LABELS.get(code or "", _LABELS["other"])
+    return pair[1] if ui == "ar" else pair[0]
+
+
+def is_rtl(s):
+    return bool(_RTL.search(s or ""))
+
+
+def is_arabic_script(s):
+    return bool(_AR.search(s or ""))
+
+
+# ---------- digits and marks ----------
+def digits(s):
+    """Every script's decimal digits to ASCII, so ٤ and ४ and ๔ and 4 are the same digit."""
+    s = s or ""
+    if not any(ch.isdigit() and ch not in "0123456789" for ch in s):
+        return s
+    out = []
+    for ch in s:
+        if ch.isdigit():
+            try:
+                out.append(str(unicodedata.digit(ch)))
+            except (TypeError, ValueError):
+                out.append(ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _strip_optional_marks(ch):
+    """A character with its optional marks dropped, keeping marks that carry meaning."""
+    if not unicodedata.combining(ch):
+        dec = unicodedata.normalize("NFD", ch)
+        if len(dec) < 2:
+            return ch
+        base = dec[0]
+        if _GREEK.match(base) or _HEB.match(base):
+            return base                      # Greek accents, Hebrew niqqud: optional
+        if base.isalpha() and not (_CYRIL.match(base) or _DEVA.match(base) or _BENG.match(base)
+                                   or _THAI.match(base)):
+            return base                      # Latin accents: optional
+        return ch                            # Cyrillic breve, Indic matras, Thai vowels: meaningful
+    return ""                                # a mark on its own is never a character of its own
+
+
+_AR_FOLD = (("\u0623", "\u0627"), ("\u0625", "\u0627"), ("\u0622", "\u0627"), ("\u0671", "\u0627"),
+            ("\u0624", "\u0648"), ("\u0626", "\u064a"), ("\u0629", "\u0647"), ("\u0649", "\u064a"),
+            ("\u06a9", "\u0643"), ("\u06cc", "\u064a"))
+_HARAKAT = re.compile(r"[\u064b-\u0652\u0670\u0640\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def base(s):
+    """The comparison spelling of a text: digits unified, optional marks dropped, letter shapes unified."""
+    s = unicodedata.normalize("NFKC", s or "")
+    s = digits(s)
+    s = _HARAKAT.sub("", s)
+    for a, b in _AR_FOLD:
+        s = s.replace(a, b)
+    s = "".join(_strip_optional_marks(ch) for ch in s)
+    return unicodedata.normalize("NFC", s).casefold()
+
+
+def fold(s):
+    """Comparison form: letters and digits of every script, nothing else."""
+    return "".join(ch for ch in base(s) if ch.isalnum())
+
+
+def norm(s):
+    """Reading form: folded spelling with single spaces, used to compare two readings of one value."""
+    t = base(s)
+    t = "".join(ch if (ch.isalnum() or ch in "._") else " " for ch in t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def word(w):
+    """One word, spelled one way (the highlight matcher uses this)."""
+    w = unicodedata.normalize("NFKD", w or "")
+    w = "".join(c for c in w if not unicodedata.combining(c))
+    w = w.replace("\u0623", "\u0627").replace("\u0625", "\u0627").replace("\u0622", "\u0627").replace("\u0671", "\u0627")
+    w = w.replace("\u0624", "\u0648").replace("\u0626", "\u064a").replace("\u0621", "")
+    w = w.replace("\u0629", "\u0647").replace("\u0649", "\u064a")
+    w = w.replace("\u06a9", "\u0643").replace("\u06cc", "\u064a")
+    return w.casefold()
+
+
+_SPLIT = re.compile(r"[^\s()\[\]{}«»<>\"'\u2018\u2019\u201c\u201d.,\u060c;\u061b:!?\u061f\-\u2013\u2014_/\\|\u2022*+=~^%$#@&\u2026]+")
+
+
+def words(s):
+    """The words of a line in printed order. A run written without spaces is split into characters."""
+    out = []
+    for m in _SPLIT.finditer(norm(s)):
+        w = m.group(0)
+        if _NOSPACE.search(w) and not w.isascii():
+            for ch in w:
+                if ch.isalnum():
+                    out.append(ch)
+        else:
+            out.append(w)
+    return out
+
+
+def items(txt):
+    """The ingredient names of one line, normalised, in printed order. A line written without
+    spaces (Chinese, Japanese, Thai) gives characters, so there is still something to compare."""
+    out = []
+    for part in re.split(r"\s*[-\u2013\u060c,\u061b]\s*|\s{2,}", txt or ""):
+        n = norm(part)
+        if not n:
+            continue
+        if _NOSPACE.search(n):
+            for w in words(n):
+                if w not in out:
+                    out.append(w)
+        elif n not in out:
+            out.append(n)
+    return out
+
+
+# ---------- numbers and dates ----------
+def num(s):
+    """A printed number as a float, or None. Keeps the decimal part exactly as printed."""
+    t = digits(s)
+    t = re.sub(r"[^\d.]", "", t)
+    if not t:
+        return None
+    parts = t.split(".")
+    if len(parts) > 2:
+        t = "".join(parts[:-1]) + "." + parts[-1]
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def date(s):
+    """A printed date as a date, or None. ISO, day-first, month-first-by-name-free, and CJK 2026年12月14日."""
+    t = digits(s)
+    m = re.search(r"(\d{4})\s*[-\u5e74/.]\s*(\d{1,2})\s*[-\u6708/.]\s*(\d{1,2})\s*\u65e5?", t)
+    if m:
+        y, mo, d = (int(x) for x in m.groups())
+    else:
+        m = re.search(r"(\d{1,2})\s*[-\u5e74/.]\s*(\d{1,2})\s*[-\u6708/.]\s*(\d{4})", t)
+        if not m:
+            return None
+        d, mo, y = (int(x) for x in m.groups())
+    try:
+        return datetime.date(y, mo, d)
+    except ValueError:
+        return None
