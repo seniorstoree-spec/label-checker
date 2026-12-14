@@ -15,7 +15,7 @@ The photo may be printed in ANY language and ANY script (Arabic, Latin, Greek, C
 Rules: copy exactly what is printed, digits as printed. Never invent a field. Never fill in a value the photo does not show. Never merge two different printed values into one item. If a value is not clearly readable, set it to null.
 For every item also give:
 - "canon": one code from this fixed list that says what the item is, in English, so the same field can be recognised on a sheet written in another language: product_name, brand, net_weight, gross_weight, weight, price_per_kg, total, pieces, ingredients, allergens, storage, manufacturer, origin, production_date, expiry_date, barcode, tax_number, address, instructions, nutrition, standard, notes, other. Use "other" when nothing fits, and never invent a code outside the list.
-- "value_en": the value written in English, translated faithfully (ingredient names, place names, storage wording included). If you cannot translate it with certainty, set it to null. Never guess a translation.
+- "value_en": the value written in English, translated faithfully (ingredient names, place names, storage wording included). ALWAYS give this: a translation is expected here, it is not a guess about what the label says. If the value is a number, a code or a name that does not translate, repeat it unchanged.
 Return ONLY JSON: {"fields": [{"name": str, "value": str|null, "canon": str, "value_en": str|null}]}"""
 
 
@@ -103,6 +103,43 @@ def g_merge(a, b):
 
 _DIG = str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669", "0123456789")
 
+
+
+P_MEANING = """You compare pairs of lines taken from two documents written in different languages: A is from the approved reference, B is from the printed label.
+For every pair decide whether the two lines say the same thing, and give the English of each.
+Rules: same is true only when the meaning is the same fact, the same instruction, the same list or the same value; when the English of A and the English of B are the same words, same is true. Language, word order and punctuation do not matter. same is false when one side carries something the other does not (an extra qualifier, an extra ingredient, a different number or date).
+Never guess what a line says: translate it as printed.
+Return ONLY JSON: {"pairs": [{"same": true or false, "en_a": str, "en_b": str}]}"""
+
+
+def same_meaning_batch(pairs):
+    """One text-only call that says, for each cross-language pair, whether the two lines mean the same.
+    Returns a list of (same: bool, en_a, en_b) in the same order; on any failure returns []."""
+    if not pairs: return []
+    import hosted, os
+    body_lines = []
+    for i, (a, b) in enumerate(pairs):
+        body_lines.append("%d. A: %s\n   B: %s" % (i + 1, str(a)[:400], str(b)[:400]))
+    prompt = P_MEANING + "\n\n" + "\n".join(body_lines)
+    for prov in hosted.providers():
+        url, keyenv, modelenv, default = hosted.PROVIDERS[prov]
+        body = {"model": os.environ.get(modelenv, default), "temperature": 0,
+                "max_tokens": 120 * len(pairs) + 200,
+                "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}]}
+        if prov == "groq": body["reasoning_effort"] = "none"
+        try:
+            r = hosted._post(url, os.environ.get(keyenv), body, prov)
+            txt = r["choices"][0]["message"]["content"]
+            m = re.search(r"\{.*\}", txt, re.S)
+            if not m: continue
+            d = json.loads(m.group(0))
+            out = []
+            for it in (d.get("pairs") or []):
+                out.append((bool(it.get("same")), str(it.get("en_a") or ""), str(it.get("en_b") or "")))
+            if len(out) == len(pairs): return out
+        except Exception:
+            continue
+    return []
 
 def g_read(path, closeup=None):
     """Any picture, read twice, plus one more read of the printed block."""
@@ -311,6 +348,19 @@ def g_fold(rows, spec, lab, sides, L="ar"):
         d = lab_fields.get(name)
         if not isinstance(d, dict): return ""
         return (d.get("en") or (None, 0))[0] or (d.get("ar") or (None, 0))[0] or ""
+    _STOP = set("the a an in of made from at and or est il doit etre dans un une endroit bien produit fabricado hergestellt prodotto".split())
+    def _same_meaning(a, b):
+        """Two English glosses say the same thing when the shorter one's words are almost all in the longer."""
+        na, nb = _norm(a), _norm(b)
+        if not na or not nb: return False
+        if na == nb or na in nb or nb in na: return True
+        wa = set(na.split()) - _STOP
+        wb = set(nb.split()) - _STOP
+        if not wa or not wb: return False
+        small, big = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+        hit = sum(1 for w in small if w in big or any(w in x or x in w for x in big))
+        need = len(small) if len(small) <= 3 else int(len(small) * 0.85) + (1 if (len(small) * 0.85) % 1 else 0)
+        return hit >= max(1, need)
     def _pair(row):
         sv = str(row.get("spec") or "")
         if sv in ("", "\u2014", "?"): return False
@@ -330,7 +380,7 @@ def g_fold(rows, spec, lab, sides, L="ar"):
             row["field_label"] = nm
             if _norm(sv) == _norm(lv):
                 row.update(label=lv, status="Match", note="", fix=""); paired.add(nm); return True
-            if ge_s and ge_l and _norm(ge_s) == _norm(ge_l):
+            if ge_s and ge_l and _same_meaning(ge_s, ge_l):
                 row.update(label=lv, status="Match", fix="", review=True,
                            note="same meaning in two languages: %s = %s (English: %s)" % (sv, lv, ge_s))
                 paired.add(nm); return True
@@ -346,6 +396,21 @@ def g_fold(rows, spec, lab, sides, L="ar"):
         if r.get("status") not in ("Missing", "Different", "Unreadable"): continue
         try: _pair(r)
         except Exception: pass
+    # A gloss is only evidence. Rows that came out "different" across two languages get one text-only
+    # check: do these two lines actually say the same thing? A row that means the same is never printed as
+    # different; it is printed as a match, marked for review, with both original lines.
+    _ask_rows = [r for r in out if r.get("review") and r.get("status") == "Different"
+                 and str(r.get("spec") or "") and str(r.get("label") or "")]
+    if _ask_rows:
+        try:
+            _verdicts = same_meaning_batch([(r.get("spec"), r.get("label")) for r in _ask_rows])
+        except Exception:
+            _verdicts = []
+        for r, v in zip(_ask_rows, _verdicts or []):
+            if v and (v[0] or _same_meaning(v[1] or "", v[2] or "")):
+                r.update(status="Match", fix="", review=True,
+                         note="same meaning in two languages: %s = %s (English: %s / %s)" % (
+                             r.get("spec"), r.get("label"), v[1] or "?", v[2] or "?"))
 
     names = [f for f, _, _ in (spec.get("fields") or [])]
     seen = set()
