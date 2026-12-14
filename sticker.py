@@ -31,11 +31,11 @@ Return ONLY JSON:
 {"fields":{"name":{"text":str|null},"price_per_kg":{"text":str|null},"total":{"text":str|null},"weight_kg":{"text":str|null},"production_date":{"text":str|null},"expiry_date":{"text":str|null},"barcode":{"text":str|null},"brand":{"text":str|null}}}
 name = the product line exactly as printed. price_per_kg = digits printed next to سعر الكيلو. total = digits printed next to الإجمالي. weight_kg = digits printed next to الوزن. production_date = the date printed next to الانتاج, expiry_date = the date printed next to الانتهاء, both as YYYY-MM-DD. barcode = every digit printed under the bars, in order, no spaces. brand = the line printed under the barcode."""
 
-P_NAME = """This is a close-up of the product line printed on an Arabic price sticker. Transcribe that line exactly as printed, character for character.
+P_NAME = """This is a close-up of the product line printed on a price sticker. Transcribe that line exactly as printed, character for character, in the language and script it is printed in: never translate it and never write it in another script.
 Never guess or complete a word: if a word is not clearly readable write ? in its place.
 Return ONLY JSON: {"fields":{"name":{"text":str|null}}}"""
 
-P_ING = """This is a close-up of the small printed ingredients line of an Arabic food label. Transcribe every word exactly as printed, in reading order, separated by " - ".
+P_ING = """This is a close-up of the small printed ingredients line of a food label. Transcribe every word exactly as printed, in reading order, separated by " - ", in the language and script it is printed in: never translate it, never transliterate it, and never write it in another script.
 Never guess and never complete a word: if a word is not clearly readable write ? in its place. Do not add or drop words.
 Return ONLY JSON: {"ingredients":{"text":str}}"""
 
@@ -113,37 +113,21 @@ def _uri(im, w=900, q=82):
 
 # ---------- normalising ----------
 def _norm(s):
-    s = (s or "").strip()
-    s = s.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
-    s = re.sub(r"[\u064B-\u0652\u0640\u200b-\u200f\u061c]", "", s)
-    s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
-    s = re.sub(r"[^\w\u0600-\u06FF.]+", " ", s)
-    return re.sub(r"\s+", " ", s).strip().lower()
+    """Reading form of a value, folded the same way in every script (see langkit)."""
+    import langkit
+    return langkit.norm(s)
 
 
 def _num(s):
-    """A printed number as a float, or None. Keeps the decimal part exactly as printed."""
-    t = (s or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
-    t = re.sub(r"[^\d.]", "", t)
-    if not t: return None
-    parts = t.split(".")
-    if len(parts) > 2: t = "".join(parts[:-1]) + "." + parts[-1]
-    try: return float(t)
-    except Exception: return None
+    """A printed number as a float, or None. Digits of any script, decimal part as printed."""
+    import langkit
+    return langkit.num(s)
 
 
 def _date(s):
-    t = (s or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
-    m = re.search(r"(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})", t)
-    if m:
-        y, mo, d = (int(x) for x in m.groups())
-    else:
-        m = re.search(r"(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})", t)
-        if not m: return None
-        d, mo, y = (int(x) for x in m.groups())
-    import datetime
-    try: return datetime.date(y, mo, d)
-    except Exception: return None
+    """A printed date as a date, or None. Digits and date order of any script, incl. 2026年12月14日."""
+    import langkit
+    return langkit.date(s)
 
 
 def ean13_ok(digits):
@@ -611,12 +595,10 @@ def lab_of(data):
 
 
 def _items(txt):
-    """The ingredient names of one line, normalised, in printed order."""
-    out = []
-    for part in re.split(r"\s*[-\u2013\u060c,]\s*|\s{2,}", txt or ""):
-        n = _norm(part)
-        if n and n not in out: out.append(n)
-    return out
+    """The ingredient names of one line, normalised, in printed order. A line written without
+    spaces (Chinese, Japanese, Thai) gives characters, so there is still something to compare."""
+    import langkit
+    return langkit.items(txt)
 
 
 def _ing_text(spec, lab):
