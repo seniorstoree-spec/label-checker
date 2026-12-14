@@ -6,7 +6,7 @@ import hosted
 import sticker
 import anyfields
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-13c")
+BUILD=os.environ.get("APP_BUILD","2026-12-14a")
 @app.after_request
 def _nocache(r):
     try:
@@ -18,7 +18,7 @@ def _nocache(r):
     return r
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
 ser=URLSafeTimedSerializer(SECRET or "unset")
-COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Spelling":"#0e7490","Reference":"#546e7a","Inconclusive":"#374151","Review":"#0369a1"}
+COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Spelling":"#0e7490","Reference":"#546e7a","Inconclusive":"#374151","Review":"#0369a1","Languages":"#7b1fa2"}
 CSS="""body{font-family:'Noto Sans','Noto Sans Arabic',Arial,sans-serif;margin:0;background:#f4f5f7;color:#222}header{background:#1a3a5c;color:#fff;padding:16px 28px}
 main{padding:22px 28px;max-width:1250px;margin:auto}.card{background:#fff;border-radius:10px;padding:18px;box-shadow:0 1px 4px #0002;margin-bottom:16px}
 label{display:block;font-weight:600;margin:12px 0 4px}input[type=file],input[type=password]{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;background:#fafafa;box-sizing:border-box}
@@ -98,6 +98,8 @@ TX={
 "reading":("Reading... can take up to a minute","جاري القراءة... قد تستغرق حتى دقيقة"),
 "reader":("Reader","القارئ"),
 "notcfg":("NOT CONFIGURED (no reader key)","غير مُعدّ (لا يوجد مفتاح قارئ)"),
+"nokey_t":("This copy of the app has no picture reader connected yet","النسخة دي من التطبيق لسه مش موصولة بقارئ صور"),
+"nokey_p":("Nothing is wrong with your label. This copy cannot read a photo until a reader key is added to it. The main app reads photos normally.","مفيش أي مشكلة في الملصق بتاعك. النسخة دي مش بتقرا صور لحد ما يتضاف لها مفتاح قارئ. النسخة الأساسية بتقرا الصور عادي."),
 "hosted":("Hosted vision model","نموذج رؤية مستضاف"),
 "ev_ok":("Ingredients: two reads by the same reader, and only the words both produced were compared · every other field: one reading","المكونات: قراءتين لنفس القارئ، واتقارن بس الكلام اللي اتفقوا عليه · باقي الحقول: قراءة واحدة"),
 "ev_one":("Ingredients: not confirmed, the second reading is missing or too thin · every other field: one reading","المكونات: غير حاسم، القراءة التانية مش رجعت أو مش كفاية · باقي الحقول: قراءة واحدة"),
@@ -133,6 +135,14 @@ TX={
 "rw_h":("The reference for this product looks damaged","المواصفة المرجعية لهذا الصنف تبدو ناقصة أو مشوّهة"),
 "rw_p":("Every difference below is measured against this reference, so it will show noise until the reference is fixed. Re-paste the reference text, or re-read it from the picture, then run the check again.","كل فرق بالأسفل مقيس على هذه المواصفة، فسيظهر تشويش حتى تُصلح المواصفة. أعد لصق نص المواصفة، أو أعد قراءتها من الصورة، ثم افحص مرة أخرى."),
 "all":("All lines","كل السطور"),
+"own_note_h":("Your own note, not part of the comparison","ملاحظتك أنت، مش جزء من المقارنة"),
+"lang_mix":("The reference and the label are in two different languages, so the app does not compare them. Compare them by eye, or upload a copy in the same language.","المواصفات والملصق بلغتين مختلفتين، فالتطبيق مش بيقارن بينهم. قارنهم بعينك، أو ارفع نسخة من نفس اللغة."),
+"lang_row":("two different languages, not compared","لغتان مختلفتان — مش مقارنة"),
+"p_ref":("1) Reference spec: what you approved, and what the label is checked against","١) المواصفات المرجعية: اللي اعتمدته، والملصق بيتقارن عليها"),
+"p_read":("2) What the app read from the label photo (a reading, not a verdict)","٢) اللي التطبيق قرأه من صورة الملصق (قراءة، مش حكم)"),
+"p_cmp":("3) The comparison: every field, what the reference says and what the label says","٣) المقارنة: كل بند، اللي في المواصفات واللي في الملصق"),
+"leg":("Match = the two sides say the same thing · Different = the two sides do not agree · Missing = the field is on one side only · Needs review = same meaning, worth a human eye","مطابق = الطرفين بيقولوا نفس الكلام · مختلف = الطرفين مش زي بعض · غير موجود = البند في طرف ومش في التاني · محتاجة مراجعة = نفس المعنى ومحتاجة عين بشرية"),
+"rfail":("The comparison did not run: what came back from reading the label is not usable for comparing, because the lines came back stuck together instead of one field per line. The problem is the reading, not the label, and nothing was compared. Upload a clearer photo, or upload the label as Excel, CSV or PDF.","المقارنة ما اشتغلتش: اللي رجع من قراءة الملصق مش صالح للمقارنة، لأن السطور رجعت ملزوقة في بعضها بدل بند لكل سطر. المشكلة في القراءة مش في الملصق، ومفيش حاجة اتقارنت. ارفع صورة أوضح، أو ارفع الملصق كملف Excel أو CSV أو PDF."),
 "th":(["Field","","Spec says","Label says","Status","Note / suggestion"],["الحقل","","المواصفة تقول","الملصق يقول","الحالة","ملاحظة / اقتراح"]),
 "unclear":("unclear","غير واضح"),
 "rej_h":("The picture is not clear enough","الصورة غير واضحة بما يكفي"),
@@ -157,12 +167,16 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"غير حاسم","Review":"مراجعة يدوية"}
-ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"غير حاسم","Review":"مراجعة يدوية","Languages":"لغتان مختلفتان"}
+ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review","Languages":"Different languages"}
 def st_disp(k,L=None):
     L=L or lang()
     return ST_AR.get(k,k) if L=="ar" else ST_EN.get(k,k)
 LG_AR={"en":"EN","ar":"ع"}
+def _lg(c,L="ar"):
+    """The language chip for a row, whatever script it was read in."""
+    import langkit
+    return langkit.label(c,L)
 def lang():
     l=request.cookies.get("ui","ar"); return l if l in ("ar","en") else "ar"
 CSS+=".evt{display:inline-block;margin-top:4px;font-size:11px;color:#555;border:1px solid #ccc;border-radius:10px;padding:1px 7px;background:#fff}"
@@ -301,7 +315,8 @@ def _tn(x,L):
     return x
 import requests as _rq, mimetypes as _mt
 SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Write every ingredient name exactly as the sheet prints it: if it says لبن write لبن, if it says لبن بقري keep بقري, and never add or drop a qualifier such as بقري أو جاموسي أو نباتي أو طبيعي أو بلدي. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
-Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}]}"""
+Also give every row a "canon": one code from this fixed list that says what the row is, in English, so a row on a sheet written in one language can meet the same field on a label written in another: product_name, brand, net_weight, gross_weight, weight, price_per_kg, total, pieces, ingredients, allergens, storage, manufacturer, origin, production_date, expiry_date, barcode, tax_number, address, instructions, nutrition, standard, notes, other. Use "other" when nothing fits and never invent a code outside the list.
+Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "canon": str, "conf": 0-1}]}"""
 SPEC_PASS_ADD="""
 This table may be long, so you read it in parts. Return at most %d data rows in this part. %s
 Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}], "more": true or false, "total_rows": integer, your estimate of how many data rows the whole table has}. Set more to true if data rows remain after the ones you return, otherwise false."""
@@ -317,7 +332,7 @@ def _clean_rows(raw):
         _hdr={"en","english","eng","ar","arabic","ع","عربي","العربي","الانجليزي","الإنجليزي","القيمة","value"}
         if en.strip().lower() in _hdr and ar.strip().lower() in _hdr: continue
         if "?" in en+ar: c=min(c,0.4)
-        out.append({"field":f,"en":en,"ar":ar,"conf":c})
+        out.append({"field":f,"en":en,"ar":ar,"canon":str(x.get("canon") or "").strip().lower(),"conf":c})
     return _dedupe_rows(out)
 def _fkey(f):
     """Field-name key for spotting the same cell emitted twice in one read."""
@@ -347,7 +362,9 @@ def _spec_from_rows(out):
     for x in out:
         if x["field"].lower().startswith("ingredient"): ing.append({"en":x["en"],"ar":x["ar"]})
         else: scal.append((x["field"],x["en"],x["ar"]))
-    return {"fields":scal,"ingredients":ing},out
+    return {"fields":scal,"ingredients":ing,
+            "canon":{x["field"]:(x.get("canon") or "") for x in out},
+            "gloss":{x["field"]:((x.get("en") or "").strip()) for x in out}},out
 def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     """One part of a long spec table. Returns (rows, more, total). Raises hosted.RateWait when nowait and the free tier is busy; ValueError('SHRINK') when the reply was cut off."""
     ps=hosted.providers()
@@ -601,7 +618,7 @@ def login():
             r=make_response(redirect("/")); r.set_cookie("lc",ser.dumps("ok"),httponly=True,secure=True,samesite="Lax",max_age=60*60*12); return r
         return render_template_string(LOGIN,bad=True,**ctx()),401
     return render_template_string(LOGIN,bad=False,**ctx())
-HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>
+HOME="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp; <a href="/library" class=noprint style="color:#fff;font-size:14px;text-decoration:underline">{{T("lib_nav")}}</a></header><div class=layout><aside class=side>{{sb|safe}}</aside><div class=content>{{nokey|safe}}
 <div class=card><h2 class=qc-h>&#9889; {{T("qc_h")}}</h2><p class=qc-s>{{T("qc_s")}}</p><form id=f method=post action=/check enctype=multipart/form-data>
 <div class=qc-grid><div class=qc-box id=bx1><span class=qc-n>1</span><label for=sp>{{T("qc_1")}}</label><small>{{T("qc_any")}}</small><input type=file id=sp name=spec><input type=file id=spc name=spec_cam accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><br><label for=spc class="btn qc-cam">{{T("shoot")}}</label><span class=qc-fn id=fn1></span>
 {% if groups %}<label for=pd style="margin-top:12px">{{T("qp_l")}}</label><select id=pd class=dsel><option value="">{{T("qp_dept")}}</option>{% for g in groups %}<option value="{{loop.index0}}">{{g.name or T("qp_nodept")}}</option>{% endfor %}</select><select id=pp name=product_id class=dsel hidden style="margin-top:6px"></select><small id=ph hidden>{{T("qp_hint")}}</small>{% endif %}</div>
@@ -695,7 +712,7 @@ def tbl(rows,L="ar",crops=False):
         lbc=lab if (r["status"]=="Unreadable" or not r.get("hl_lab")) else _hl(r["label"],r.get("hl_lab"),"dlab")
         _ev=('<br><span class=evt>'+T("ev2" if r.get("ev")=="double" else "ev1",L)+'</span>') if r.get("ev") else ''
         if r.get("review"): _ev+='<br><span class=evt style="border-color:#0369a1;color:#0369a1">'+T("rev_chip",L)+'</span>'
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
+        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{_lg(r["lang"],L)}</td><td dir=auto>{spc}</td><td dir=auto>{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
     o+="</table>"
     if any(r.get("hl_ref") or r.get("hl_lab") for r in rows):
         o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة ما قرأهاش الملصق — مش دليل إنها ناقصة &nbsp;·&nbsp; الأزرق: كلمات قرأها الملصق ومش في المواصفة — مش دليل إنها زيادة &nbsp;·&nbsp; «مراجعة يدوية»: السطر محتاج عين بشرية، ومش حكم بفرق" if L=="ar" else "Red: reference words the label reading did not produce - not proof they are missing &nbsp;·&nbsp; Blue: words the label read that the reference does not contain - not proof they are extra &nbsp;·&nbsp; Manual review: the row needs a human check, it is not a difference verdict")+'</div>'
@@ -711,11 +728,11 @@ def sr_html(srows):
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
 <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
-<div class=top><div class=card><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
+<div class=top><div class=card><h3 style="margin:0 0 6px">{{T("p_read")}}</h3><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
 
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}{% if smn %}<div class=warn>{{smn}}</div>{% endif %}</div>
-<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{srt}}</h3>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
+{% if issues %}<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}{% endif %}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("p_ref")}}</h3><p class=note style="margin:0 0 6px">{{srt}}</p>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}{{ownnotes|safe}}{{langwarn|safe}}{{legend|safe}}{% if read_fail %}{{rfail|safe}}{% else %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}{% endif %}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
 f.addEventListener('submit',async e=>{e.preventDefault();const inp=document.getElementById('cuin'),btn=document.getElementById('cub');const file=inp&&inp.files&&inp.files[0];if(!file)return;btn.disabled=true;
 const fd=new FormData(f);let sent=0;
 try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
@@ -738,7 +755,9 @@ def home():
         if un: groups.append({"name":"","items":un})
     except Exception: groups=[]
     gj=json.dumps([{"name":g["name"],"items":[{"id":p["id"],"name":p["name"],"code":p.get("code",""),"spec":bool(p.get("spec"))} for p in g["items"]]} for g in groups]).replace("</","<\\/")
-    return render_template_string(HOME,groups=groups,gj=gj,sb=sidebar_html("quick"),qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=_reader_line((T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg")),**ctx())
+    _L0=lang()
+    _nokey="" if hosted.provider() else ('<div class=card style="margin-bottom:14px;border:2px solid #b71c1c"><h3 style="color:#b71c1c;margin:0 0 6px">'+T("nokey_t",_L0)+'</h3><p style="margin:0">'+T("nokey_p",_L0)+'</p></div>')
+    return render_template_string(HOME,groups=groups,gj=gj,sb=sidebar_html("quick"),nokey=_nokey,qst=TX["qc_st"][1 if lang()=="ar" else 0],reader=_reader_line((T("hosted")+" ("+hosted.provider()+")") if hosted.provider() else T("notcfg")),**ctx())
 def sdata_for(paths,srows):
     return ("data:"+(_mt.guess_type(paths["spec"])[0] or "image/jpeg")+";base64,"+base64.b64encode(open(paths["spec"],"rb").read()).decode()) if srows else ""
 def _sha(p):
@@ -1106,8 +1125,8 @@ def _merge_lab(lab,lab2,spec,same_block=False,prefer_extra=False):
                 try: return max(float((v.get(l) or (None,0))[1] or 0) for l in ("en","ar"))
                 except Exception: return 0.0
             if _cf2(got)>=0.6:
-                out["fields"][f]=got
-                continue          # a close, enhanced crop of exactly this line is the better witness
+                out["fields"][f]=got     # the crop is the better witness only if the two reads agree:
+                # fall through to the disagreement check below instead of skipping it
         # two reads of the same line that do not agree are not a reading: show it as unclear, never pick one
         try:
             fin=out["fields"].get(f) or {}
@@ -1683,6 +1702,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     if pre:
         kind,payload="image",""; lab=pre.get("lab") or {}; limg=pre.get("img") or ""
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+        try: lab=anyfields.split_blocks(lab)
+        except Exception: pass
     else:
         kind,payload=label_input(label_path)
     if pre:
@@ -1690,6 +1711,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     elif kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec,small_w=small_w)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+        try: lab=anyfields.split_blocks(lab)      # a read that came back as blobs: one printed line, one field
+        except Exception: pass
         shown=_upright(payload)
         data=base64.b64encode(open(shown,"rb").read()).decode()
         mime="image/png" if shown.endswith(".png") else "image/jpeg"
@@ -1721,7 +1744,38 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         try:
             _gen=any((d or {}).get("kind")=="generic" for d in stk.values())
             rows=(anyfields.g_fold if _gen else sticker.fold_rows)(rows,spec,lab,stk,_L)
-        except Exception: pass
+        except Exception:
+            # a crash here must not quietly fall back to the old loose comparison: say so instead
+            rows=[dict(r,status="Unreadable",note="the comparison could not run on this line",fix="") for r in rows] if rows else rows
+    # A difference is never reported from one read. Every row that came out different is read a second time
+    # from the same photo; when the two reads disagree with each other, the line is unread, not different.
+    try:
+        _sec=[r for r in rows if r.get("needs_second") and r.get("status")=="Different"]
+        if _sec and kind=="image" and label_path:
+            import langkit as _lkss
+            _lab2=_read_once(_upright(label_path),spec)
+            _l2=anyfields.g_lab_of(_lab2) if _lab2 else {}
+            _f2=(_l2 or {}).get("fields") or {}
+            _c2=(_l2 or {}).get("canon") or {}
+            for r in _sec:
+                _nm=None
+                for _n,_v in _f2.items():
+                    if anyfields._nname(_n)==anyfields._nname(r.get("field") or ""): _nm=_n; break
+                if not _nm:
+                    _cc=(spec.get("canon") or {}).get(r.get("field") or "")
+                    if _cc:
+                        for _n,_cn in _c2.items():
+                            if _cn==_cc: _nm=_n; break
+                if not _nm: continue
+                _v2=(_f2.get(_nm) or {}).get("en") or (_f2.get(_nm) or {}).get("ar") or (None,0)
+                _v2=_v2[0] if isinstance(_v2,tuple) else _v2
+                if not _v2: continue
+                if _lkss.norm(_v2) != _lkss.norm(r.get("label") or ""):
+                    r.update(status="Unreadable", note="the two reads of this line disagree, so it is not reported as a difference", fix="Take a closer photo of this line")
+                else:
+                    r.pop("needs_second", None)
+    except Exception:
+        pass
     # Text similarity is never proof that the two uploads are one document. Only the file check and the
     # picture-identity check above may skip the comparison; when the words look alike the page says so
     # neutrally and the comparison stays visible.
@@ -1760,7 +1814,19 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if not cu and kind=="image" and not pre and any(r.get("field")=="Ingredients" and r.get("status") in ("Different","Inconclusive") for r in rows):
             cu=_read_panel(lab,L0)          # the line was read to its end: show the reading, never ask for another photo
     except Exception: pass
-    out=render_template_string(REP,COL=COL,ST=ST_AR,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    # The screen has to explain itself: what the reference is, what was read from the photo, and what the
+    # comparison says. And when the read came back unusable, the page says that in one sentence instead of
+    # showing an empty table that reads like "your label is wrong".
+    _usable=[r for r in rows if r.get("status") in ("Match","Different","Review","Spelling","Reference")]
+    _blob=max([len(str(r.get("label") or "")) for r in rows] or [0])
+    read_fail=bool((not rows) or (not _usable) or (_blob>600 and len(rows)<=3))
+    legend='<div class=card style="margin-top:12px;background:#f7f9fc"><h3>'+T("p_cmp",L0)+'</h3><p class=note style="margin:0">'+T("leg",L0)+'</p></div>'
+    rfail=('<div class=card style="margin-top:16px;border:2px solid #b71c1c"><h3 style="color:#b71c1c">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700;color:#b71c1c">'+T("rfail",L0)+'</p></div>') if read_fail else ""
+    _own=spec.get("own_notes") or []
+    ownnotes=('' if not _own else '<div class=card style="margin-top:12px;background:#fafbfc"><h3 style="margin:0 0 6px">'+T("own_note_h",L0)+'</h3>'+''.join('<p style="margin:0 0 4px"><b>'+html.escape(str(a))+'</b>: '+html.escape(str(b))+'</p>' for a,b in _own)+'</div>')
+    _mix=any(r.get("status")=="Languages" for r in rows)
+    langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
+    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass
@@ -1996,7 +2062,7 @@ def export():
     if L=="ar": ws.sheet_view.rightToLeft=True
     ws.append(list(TX["xh"][1 if L=="ar" else 0])+[T("evd",L)])
     for r in rows:
-        ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
+        ws.append([tfield(r["field"],L),_lg(r["lang"],L),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
 @app.route("/sticker")
@@ -2030,3 +2096,4 @@ def sticker_check():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
+
