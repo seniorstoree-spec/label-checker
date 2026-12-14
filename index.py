@@ -6,7 +6,7 @@ import hosted
 import sticker
 import anyfields
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-13c")
+BUILD=os.environ.get("APP_BUILD","2026-12-14a")
 @app.after_request
 def _nocache(r):
     try:
@@ -163,6 +163,10 @@ def st_disp(k,L=None):
     L=L or lang()
     return ST_AR.get(k,k) if L=="ar" else ST_EN.get(k,k)
 LG_AR={"en":"EN","ar":"ع"}
+def _lg(c,L="ar"):
+    """The language chip for a row, whatever script it was read in."""
+    import langkit
+    return langkit.label(c,L)
 def lang():
     l=request.cookies.get("ui","ar"); return l if l in ("ar","en") else "ar"
 CSS+=".evt{display:inline-block;margin-top:4px;font-size:11px;color:#555;border:1px solid #ccc;border-radius:10px;padding:1px 7px;background:#fff}"
@@ -695,7 +699,7 @@ def tbl(rows,L="ar",crops=False):
         lbc=lab if (r["status"]=="Unreadable" or not r.get("hl_lab")) else _hl(r["label"],r.get("hl_lab"),"dlab")
         _ev=('<br><span class=evt>'+T("ev2" if r.get("ev")=="double" else "ev1",L)+'</span>') if r.get("ev") else ''
         if r.get("review"): _ev+='<br><span class=evt style="border-color:#0369a1;color:#0369a1">'+T("rev_chip",L)+'</span>'
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper())}</td><td class="{ar}">{spc}</td><td class="{ar}">{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
+        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{_lg(r["lang"],L)}</td><td dir=auto>{spc}</td><td dir=auto>{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
     o+="</table>"
     if any(r.get("hl_ref") or r.get("hl_lab") for r in rows):
         o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة ما قرأهاش الملصق — مش دليل إنها ناقصة &nbsp;·&nbsp; الأزرق: كلمات قرأها الملصق ومش في المواصفة — مش دليل إنها زيادة &nbsp;·&nbsp; «مراجعة يدوية»: السطر محتاج عين بشرية، ومش حكم بفرق" if L=="ar" else "Red: reference words the label reading did not produce - not proof they are missing &nbsp;·&nbsp; Blue: words the label read that the reference does not contain - not proof they are extra &nbsp;·&nbsp; Manual review: the row needs a human check, it is not a difference verdict")+'</div>'
@@ -1996,7 +2000,7 @@ def export():
     if L=="ar": ws.sheet_view.rightToLeft=True
     ws.append(list(TX["xh"][1 if L=="ar" else 0])+[T("evd",L)])
     for r in rows:
-        ws.append([tfield(r["field"],L),(LG_AR[r["lang"]] if L=="ar" else r["lang"].upper()),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
+        ws.append([tfield(r["field"],L),_lg(r["lang"],L),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
 @app.route("/sticker")
