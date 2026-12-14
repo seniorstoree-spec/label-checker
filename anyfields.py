@@ -11,14 +11,15 @@ from sticker import _norm, _date, _num, _items, _ask, _crop, _full_box, ean13_ok
 P_FIELDS = """You read one photo from a factory quality check and return the data it carries as named fields.
 Transcribe EVERY labelled data item printed on it, whatever it is, using the name the document itself prints for it and the value printed next to it. That includes, when they are there: product name, net weight, gross weight, price per kilo, total, batch or lot number, machine code, shift, operator, production date, expiry date or best before, barcode, tax registration number, address, origin, storage instructions, and anything else you see.
 Give each free-text line its own item too, under the name printed for it (for example المكونات or Ingredients), with the whole printed line as its value.
+The photo may be printed in ANY language and ANY script (Arabic, Latin, Greek, Cyrillic, Hebrew, Chinese, Japanese, Korean, Thai, Devanagari and so on). Read it in the language and script it is printed in and copy the characters as printed: never translate a field name or a value into another language, never transliterate it into Latin letters, and never answer in a different script than the photo uses. Digits as printed.
 Rules: copy exactly what is printed, digits as printed. Never invent a field. Never fill in a value the photo does not show. Never merge two different printed values into one item. If a value is not clearly readable, set it to null.
 Return ONLY JSON: {"fields": [{"name": str, "value": str|null}]}"""
 
 
 def _nname(s):
-    """A field name reduced to what makes two names the same name."""
+    """A field name reduced to what makes two names the same name, in any script."""
     t = _norm(s)
-    return re.sub(r"[^0-9a-z\u0600-\u06FF]+", " ", t).strip()
+    return re.sub(r"[^\w]+", " ", t).strip()
 
 
 def _items_of(v):
@@ -288,9 +289,28 @@ def g_fold(rows, spec, lab, sides, L="ar"):
         val = (v.get("ar") or (None, 0))[0] or (v.get("en") or (None, 0))[0] or ""
         if not val or val == "?" or name in seen: continue
         if any(same(name, f) for f in names): continue
+        if any(same(name, r.get("field") or "") for r in out): continue
         seen.add(name)
+        # a printed ingredient line: the reference side kept it as the ingredient list, so the label's own
+        # line is its counterpart - compare the two lines, never report the line as only on the label
+        sv0 = ""
+        if str(name).lower().startswith("ingredient") or _norm(name).startswith("\u0627\u0644\u0645\u0643\u0648\u0646"):
+            sv0 = "\u060c ".join((i.get("en") or i.get("ar") or "").strip() for i in (spec.get("ingredients") or []) if (i.get("en") or i.get("ar") or "").strip())
+        if sv0:
+            out.append(dict(field=name, lang=("ar" if re.search(r"[\u0600-\u06FF]", val) else "en"),
+                            spec=sv0, label=val, status=("Match" if _norm(sv0) == _norm(val) else "Different"),
+                            note="", fix="", guess=False, conf=1.0))
+            continue
         out.append(dict(field=name, lang=("ar" if re.search(r"[\u0600-\u06FF]", val) else "en"),
                         spec="\u2014", label=val, status="Missing",
                         note="only on the label: the reference upload has no such field",
                         fix="", guess=False, conf=1.0))
+    # the language chip in the report: the script the row is actually printed in, not the slot it sat in
+    import langkit
+    for r in out:
+        v = str(r.get("label") or "")
+        if v in ("", "\u2014", "?"): v = str(r.get("spec") or "")
+        if v and v not in ("\u2014", "?"):
+            c = langkit.script_of(v)
+            if c and c != "other": r["lang"] = c
     return out
