@@ -2,15 +2,16 @@
 import re, csv, io, json, base64, os, subprocess, tempfile
 AD = str.maketrans("٠١٢٣٤٥٦٧٨٩","0123456789")
 def _clean_fmt(s): return re.sub(u"[\u200b\u200e\u200f\u061c\u202a-\u202e]","",s or "")
-def norm(s): return re.sub(r"\s+"," ",(s or "").translate(AD)).strip().lower().replace("٪","%")
+def norm(s):
+    import langkit
+    return re.sub(r"\s+"," ",langkit.digits(s or "")).strip().lower().replace("٪","%")
 _AR=re.compile(r"[\u0600-\u06FF]")
 def _loose(s):
-    """Comparison form: Arabic letter shapes and digits unified, every space and punctuation mark dropped."""
-    import unicodedata
-    s=unicodedata.normalize("NFKC",(s or "").translate(AD)).lower()
-    s=re.sub(r"[\u064B-\u0652\u0640]","",s)
-    s=s.replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ة","ه").replace("ؤ","و").replace("ئ","ي")
-    return re.sub(r"[^0-9a-z\u0600-\u06FF]","",s)
+    """Comparison form: every script folded one way (see langkit) - digits unified, optional marks
+    dropped, letter shapes unified, spaces and punctuation dropped. Arabic and English fold exactly
+    as before; a label in any other script is now kept instead of being erased to nothing."""
+    import langkit
+    return langkit.fold(s)
 def _fkey(s):
     """Field-name key: same words with the Arabic article dropped, so 'الوزن الصافي' meets 'وزن صافي'."""
     t=(s or "").lower()
@@ -946,15 +947,8 @@ _INVIS = re.compile("[\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u0640]
 def _wnorm(w):
     """One word, spelled one way: alef in any form -> bare alef, hamza dropped, ta marbuta -> ha,
     alef maqsura -> ya, diacritics dropped. Repeated letters are left alone. Digits stay exact."""
-    w=unicodedata.normalize("NFKD",w)
-    w="".join(c for c in w if not unicodedata.combining(c))
-    w=w.replace("\u0623","\u0627").replace("\u0625","\u0627").replace("\u0622","\u0627").replace("\u0671","\u0627")
-    w=w.replace("\u0624","\u0648").replace("\u0626","\u064a").replace("\u0621","")
-    w=w.replace("\u0629","\u0647").replace("\u0649","\u064a")
-    # the same letters written from the Persian block: kaf and yeh. Different codepoints, one letter each,
-    # so they compare equal; nothing else about the spelling is touched.
-    w=w.replace("\u06a9","\u0643").replace("\u06cc","\u064a")
-    return w.lower()
+    import langkit
+    return langkit.word(w)
 def _words(s):
     """The words of a line, structure thrown away first: brackets of every kind, commas, stops, colons,
     dashes, tatweel and the RTL marks are separators, never content. E-numbers survive as one exact token."""
