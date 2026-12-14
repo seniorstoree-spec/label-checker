@@ -305,7 +305,8 @@ def _tn(x,L):
     return x
 import requests as _rq, mimetypes as _mt
 SPEC_PROMPT="""You read a photo or scan of a food product specification sheet for a quality-control review. Find the table with columns Field | English | Arabic and transcribe every row exactly as printed. Write every ingredient name exactly as the sheet prints it: if it says لبن write لبن, if it says لبن بقري keep بقري, and never add or drop a qualifier such as بقري أو جاموسي أو نباتي أو طبيعي أو بلدي. Do not correct, translate or complete anything. Keep Arabic-Indic digits as printed. If the sheet has no Arabic for a row, set ar to an empty string, and likewise for English. Each ingredient is its own row named Ingredient 1, Ingredient 2, and so on, in order. If a row is blurry, cut off or unclear, still give your best reading, put ? for any single character you cannot tell, and give LOW conf (below 0.6). conf is how sure you are of the exact characters of that row (1 = perfectly sharp).
-Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}]}"""
+Also give every row a "canon": one code from this fixed list that says what the row is, in English, so a row on a sheet written in one language can meet the same field on a label written in another: product_name, brand, net_weight, gross_weight, weight, price_per_kg, total, pieces, ingredients, allergens, storage, manufacturer, origin, production_date, expiry_date, barcode, tax_number, address, instructions, nutrition, standard, notes, other. Use "other" when nothing fits and never invent a code outside the list.
+Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "canon": str, "conf": 0-1}]}"""
 SPEC_PASS_ADD="""
 This table may be long, so you read it in parts. Return at most %d data rows in this part. %s
 Return ONLY JSON: {"rows": [{"field": str, "en": str, "ar": str, "conf": 0-1}], "more": true or false, "total_rows": integer, your estimate of how many data rows the whole table has}. Set more to true if data rows remain after the ones you return, otherwise false."""
@@ -321,7 +322,7 @@ def _clean_rows(raw):
         _hdr={"en","english","eng","ar","arabic","ع","عربي","العربي","الانجليزي","الإنجليزي","القيمة","value"}
         if en.strip().lower() in _hdr and ar.strip().lower() in _hdr: continue
         if "?" in en+ar: c=min(c,0.4)
-        out.append({"field":f,"en":en,"ar":ar,"conf":c})
+        out.append({"field":f,"en":en,"ar":ar,"canon":str(x.get("canon") or "").strip().lower(),"conf":c})
     return _dedupe_rows(out)
 def _fkey(f):
     """Field-name key for spotting the same cell emitted twice in one read."""
@@ -351,7 +352,9 @@ def _spec_from_rows(out):
     for x in out:
         if x["field"].lower().startswith("ingredient"): ing.append({"en":x["en"],"ar":x["ar"]})
         else: scal.append((x["field"],x["en"],x["ar"]))
-    return {"fields":scal,"ingredients":ing},out
+    return {"fields":scal,"ingredients":ing,
+            "canon":{x["field"]:(x.get("canon") or "") for x in out},
+            "gloss":{x["field"]:((x.get("en") or "").strip()) for x in out}},out
 def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     """One part of a long spec table. Returns (rows, more, total). Raises hosted.RateWait when nowait and the free tier is busy; ValueError('SHRINK') when the reply was cut off."""
     ps=hosted.providers()
