@@ -94,6 +94,30 @@ def compare_plain_photo(spec, first, other_reads=()):
         return bool(value and conf>=.6 and "?" not in value and "�" not in value)
     def norm(value):
         return langkit.strict(value)
+    def letters_digits(value):
+        return "".join(c for c in norm(value) if c.isalnum())
+    def _tokens(value):
+        return re.findall(r"[^\W_]+", norm(value))
+    def _drop_ok(longer, shorter):
+        # The shorter word is the longer one with 1-3 characters missing (ink loss in the print or
+        # the copy), and both are plain words: no digits, so no number is ever treated as damaged.
+        if not (longer.isalpha() and shorter.isalpha()): return False
+        if not (3<=len(shorter)<=len(longer)<=len(shorter)+3): return False
+        i=0
+        for ch in longer:
+            if i<len(shorter) and ch==shorter[i]: i+=1
+        return i==len(shorter)
+    def possible_ink_loss(reference, photo):
+        """A printed word can lose ink in the photo: a letter or two missing, or the word split in two.
+        Two reads of the same photo then agree on the damaged text, which is still not a difference:
+        the photo cannot establish what was printed there."""
+        import difflib
+        a=_tokens(reference); b=_tokens(photo)
+        for tag,i,j,k,l in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+            if tag!="replace": continue
+            if j-i==1 and l-k==1 and (_drop_ok(a[i],b[k]) or _drop_ok(b[k],a[i])): return True
+            if j-i==1 and l-k==2 and min(len(b[k]),len(b[k+1]))>=1 and _drop_ok(a[i],b[k]+b[k+1]): return True
+        return False
     out=[]
     for field in PLAIN_FIELD_ORDER:
         for slot, lang in (("ar","fr"),("en","en")):
@@ -115,13 +139,21 @@ def compare_plain_photo(spec, first, other_reads=()):
             elif field=="Manufacturer" and re.search(r"(?:^|\s)(?:Val[?.i]d\s+for|Valable)\s+\d+\s+(?:months?|mois)\b",lv,re.I):
                 status,note="Unreadable","the reader combined this line with another field"
             elif field=="Other text": status,note="Review","text on the photo did not fit a comparison field"
+            elif disagrees and clear(lv,conf) and sv and possible_ink_loss(sv,lv) and any(norm(v)==norm(sv) for v in seen):
+                # One read gave the reference line exactly and the other is that same text with a word
+                # damaged by the print: the photo does support this line, so it is not parked as review.
+                status="Match"
             elif disagrees: status,note="Review","the readings of this line do not agree"
             elif not sv: status,note="Missing","only on the label: the reference has no line in this language"
             elif norm(sv)==norm(lv): status="Match"
-            elif re.sub(r"\s+","",norm(sv))==re.sub(r"\s+","",norm(lv)):
-                status,note="Unreadable","there is a possible print gap within a word"
+            elif possible_ink_loss(sv,lv):
+                status,note="Review","a word in this line is not complete in the photo, so the printed text cannot be confirmed"
             elif field=="Manufacturer" and sv.rstrip().endswith(("–","-","—")):
                 status,note="Review","the reference ends in the middle of the tax number"
+            elif letters_digits(sv)==letters_digits(lv):
+                status,note="Review","the words and numbers are the same; only a punctuation mark differs: "+langkit.first_diff(sv,lv)
+            elif re.sub(r"\s+","",norm(sv))==re.sub(r"\s+","",norm(lv)):
+                status,note="Review","the words are the same; only a space differs: "+langkit.first_diff(sv,lv)
             elif agrees:
                 status,note="Different","the difference: "+langkit.first_diff(sv,lv)
             else: status,note="Inconclusive","the difference was not confirmed by a second read"
