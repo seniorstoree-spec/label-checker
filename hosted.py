@@ -95,7 +95,9 @@ def reset_text(ar=True):
     if h: return (f"بعد {h} س {m} د" if ar else f"in {h}h {m}m")
     return (f"بعد {max(m,1)} د" if ar else f"in {max(m,1)}m")
 def busy_msg():
-    t=reset_text(True)
+    # A per-minute retry hint is not the daily reset: do not print it as if it were the time the budget
+    # comes back. Below an hour, the daily reset time is simply not known from the provider's answer.
+    t=reset_text(True) if float(LAST_RESET or 0)>=3600 else ""
     if LAST_LIMIT=="day":
         return ("وصل القارئ المجاني لحد الطلبات اليومي"+(f" ويرجع {t}" if t else "")+
                 ". ارفع المواصفات كملف Excel أو CSV أو PDF دلوقتي (من غير قارئ)، أو جرّب تاني بعد ما يرجع. / "
