@@ -879,7 +879,6 @@ def tbl(rows,L="ar",crops=False):
         elif r.get("hl_lab"): lbc=_hl(r["label"],r.get("hl_lab"),"dlab")
         else: lbc=lab
         _ev=('<br><span class=evt>'+T("ev2" if r.get("ev")=="double" else "ev1",L)+'</span>') if r.get("ev") else ''
-        if r.get("review"): _ev+='<br><span class=evt style="border-color:#0369a1;color:#0369a1">'+T("rev_chip",L)+'</span>'
         _bar=COL.get(r["status"],"#607d8b")
         _bg={"Different":"background:#fdecea","Missing":"background:#fff4e5"}.get(r["status"],"")
         o+=f'<tr style="{_bg}"><td style="border-inline-start:6px solid {_bar}">{html.escape(tfield(r["field"],L))}</td><td class=lang>{_lg(r["lang"],L)}</td><td dir=auto>{spc}</td><td dir=auto>{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
@@ -2119,7 +2118,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _mix=any(r.get("status")=="Languages" for r in rows)
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
-    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    _FOUR=("Match","Different","Missing","Unreadable")
+    _cd={k:cnt.get(k,0) for k in _FOUR}
+    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],_cd[k]) for k in _FOUR],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass
@@ -2366,7 +2367,7 @@ def export():
     if L=="ar": ws.sheet_view.rightToLeft=True
     ws.append(list(TX["xh"][1 if L=="ar" else 0])+[T("evd",L)])
     for r in rows:
-        ws.append([tfield(r["field"],L),_lg(r["lang"],L),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else "")+(" \u00b7 "+T("rev_chip",L) if r.get("review") else ""))])
+        ws.append([tfield(r["field"],L),_lg(r["lang"],L),r["spec"],T("unclear",L) if r["status"]=="Unreadable" else r["label"],st_disp(r["status"],L),tn(r["note"],L),tn(r["fix"],L),((T("ev2" if r.get("ev")=="double" else "ev1",L) if r.get("ev") else ""))])
         ws.cell(ws.max_row,5).fill=PatternFill("solid",fgColor=COL[r["status"]].lstrip("#")); ws.cell(ws.max_row,5).font=Font(color="FFFFFF",bold=True)
     b=io.BytesIO(); wb.save(b); b.seek(0); return send_file(b,as_attachment=True,download_name="label_check.xlsx")
 @app.route("/sticker")
