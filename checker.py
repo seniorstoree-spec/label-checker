@@ -139,14 +139,17 @@ def compare_plain_photo(spec, first, other_reads=()):
             elif field=="Manufacturer" and re.search(r"(?:^|\s)(?:Val[?.i]d\s+for|Valable)\s+\d+\s+(?:months?|mois)\b",lv,re.I):
                 status,note="Unreadable","the reader combined this line with another field"
             elif field=="Other text": status,note="Review","text on the photo did not fit a comparison field"
-            elif disagrees and clear(lv,conf) and sv and possible_ink_loss(sv,lv) and any(norm(v)==norm(sv) for v in seen):
+            elif not sv:
+                # Nothing on the reference side to compare with: this line is label-only, whatever the
+                # reads did with it. Same handling on the saved reference and on a short excerpt.
+                status,note="Missing","only on the label: the reference has no line in this language"
+            elif disagrees and clear(lv,conf) and possible_ink_loss(sv,lv) and any(norm(v)==norm(sv) for v in seen):
                 # One read gave the reference line exactly and the other is that same text with a word
                 # damaged by the print: the photo does support this line, so it is not parked as review.
                 status="Match"
                 for v,c in others:
                     if clear(v,c) and norm(v)==norm(sv): lv,conf=v,c; break   # show the read that reproduced the reference
             elif disagrees: status,note="Review","the readings of this line do not agree"
-            elif not sv: status,note="Missing","only on the label: the reference has no line in this language"
             elif norm(sv)==norm(lv): status="Match"
             elif possible_ink_loss(sv,lv):
                 status,note="Review","a word in this line is not complete in the photo, so the printed text cannot be confirmed"
