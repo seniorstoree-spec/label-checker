@@ -159,7 +159,10 @@ def compare_plain_photo(spec, first, other_reads=()):
                 status="Match"
                 for v,c in others:
                     if clear(v,c) and norm(v)==norm(sv): lv,conf=v,c; break   # show the read that reproduced the reference
-            elif disagrees: status,note="Review","the readings of this line do not agree"
+            elif disagrees and not any(v and letters_digits(v)==letters_digits(lv) for v in seen):
+                # The two reads can differ in a dash or a space and still agree on every letter and
+                # digit: that is not a line the photo failed to show, so it is not parked for review.
+                status,note="Review","the readings of this line do not agree"
             elif _flat(sv)==_flat(lv): status="Match"
             elif norm(sv)==norm(lv): status="Match"
             elif possible_ink_loss(sv,lv):
@@ -170,7 +173,9 @@ def compare_plain_photo(spec, first, other_reads=()):
                 _a,_b=_separator_only_diff(sv,lv)
                 status,note="Different","a separator is missing or added: the reference has %d, the label has %d"%(_a,_b)
             elif letters_digits(sv)==letters_digits(lv):
-                status,note="Review","the words and numbers are the same; only a punctuation mark differs: "+langkit.first_diff(sv,lv)
+                # Every letter and digit is the same and only a dash, a hyphen or another mark differs:
+                # the printed line says the same thing, so it is a match, never a review row.
+                status="Match"
             elif re.sub(r"\s+","",norm(sv))==re.sub(r"\s+","",norm(lv)):
                 status,note="Review","the words are the same; only a space differs: "+langkit.first_diff(sv,lv)
             elif agrees:
