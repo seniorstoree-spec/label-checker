@@ -33,6 +33,7 @@ LT = {
 "delete": ("Delete", "حذف"),
 "del_conf": ("Delete this product and all its files?", "حذف الصنف وكل ملفاته؟"),
 "empty": ("No products yet. Add the first one above.", "لا توجد أصناف بعد. أضف أول صنف من الأعلى."),
+"unavail": ("The library can't be read right now. Your products are saved; the storage is not answering. Try again in a little while.", "مكتبة الأصناف مش متاحة دلوقتي. الأصناف محفوظة، بس المخزن مش بيرد. جرّب تاني بعد شوية."),
 "has_spec": ("spec saved", "المواصفات محفوظة"),
 "no_spec": ("no spec", "بدون مواصفات"),
 "n_labels": ("reference labels", "ملصقات مرجعية"),
@@ -346,6 +347,8 @@ def register(app, d):
     @app.route("/library")
     def library():
         idx = storage.load_index(fresh=True); depts = _depts(idx)
+        # An empty index because the store refused the read is not an empty library: say which one it is.
+        unavail = (not (idx.get("products") or [])) and bool(storage.recent_errors())
         chips = [("الاسم", "Product Name"), ("مدة الصلاحية", "Shelf Life"), ("الباركود", "Barcode"), ("الوزن الصافي", "Net Weight"), ("مسببات الحساسية", "Allergens"), ("المواصفة", "Standard"), ("بلد المنشأ", "Origin"), ("مكوّن 1", "Ingredient 1")]
         if _L() == "en": chips = [("Name", "Product Name"), ("Shelf life", "Shelf Life"), ("Barcode", "Barcode"), ("Net weight", "Net Weight"), ("Allergens", "Allergens"), ("Standard", "Standard"), ("Origin", "Origin"), ("Ingredient 1", "Ingredient 1")]
         mrows = [{"field": "", "en": "", "ar": "", "conf": 1.0} for _ in range(3)]
@@ -370,6 +373,9 @@ def register(app, d):
 <textarea name=box rows=10 dir=auto style="width:100%;margin-top:8px;font-size:16px;line-height:1.7" placeholder="{{lt('man_ph')}}"></textarea>
 <p style="margin:10px 0 0"><button style="width:100%;font-size:17px;padding:13px">{{lt('man_add_save')}}</button></p>
 <p><small class=st></small></p></form></div>{% endif %}""", groups=groups, cur=cur, chips=chips, mrows=mrows, srhh=T("sr_h")[:3])
+        if unavail:
+            _h, _c = page(body)
+            return _h.replace(lt("empty"), lt("unavail")), _c
         return page(body)
 
     def _depts(idx):
