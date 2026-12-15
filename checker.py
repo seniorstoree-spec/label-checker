@@ -79,6 +79,7 @@ def plain_reference_spec(rows):
             "ingredients":[{k:r[k] for k in ("en","ar")} for r in rows if r["field"]=="Ingredients"],
             "plain_reference":True}
 
+RULE_VERSION="r4"   # bump on any change to how a reading is judged; the replay gate in test_plain.py fails until the new verdicts are confirmed
 PLAIN_FIELD_ORDER=("Product name","Ingredients","Storage information","Origin","Printed code",
                    "Manufacturer","Shelf Life","Pieces per box","Exclusivity","Other text")
 
