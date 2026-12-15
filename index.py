@@ -2061,7 +2061,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     us=(T("unc_spec",L0).replace("{n}",str(nu_spec)).replace("{f}",nm.get("spec") or ("the spec" if L0=="en" else "المواصفات"))) if nu_spec else ""
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
-    cnt["Review"]=sum(1 for r in rows if r.get("review") or r["status"]=="Review")
+    _pn=cnt.pop("Review",0)+cnt.pop("Inconclusive",0)+cnt.pop("Languages",0)+cnt.pop("Spelling",0)+cnt.pop("Reference",0)
+    if _pn: cnt["Unreadable"]=cnt.get("Unreadable",0)+_pn
+    for _k in ("Match","Different","Missing","Unreadable"): cnt.setdefault(_k,0)
     issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
     _photo=[r for r in issues if r["status"] in ("Review","Unreadable","Inconclusive","Languages")]
     issues=[r for r in issues if r not in _photo]
