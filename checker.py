@@ -839,6 +839,8 @@ def compare(spec,lab):
                 continue                       # this field and language are already in the table
             _emitted.add((_ck,lang))
             if sv is None:
+                if _is_note_field(f):
+                    continue                  # his own note is not a compared field: it gets no row
                 _line_name=_rest[0] if _rest else f
                 rows.append(dict(field=_line_name,lang=lang,spec="—",label=_lv0 or "—",status="Missing",
                                  note="only on the label: the reference has no line in this language",fix="",conf=_lc0))
