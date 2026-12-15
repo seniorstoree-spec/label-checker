@@ -102,8 +102,9 @@ def _typo_only_same(a,b):
     different values and never typographic noise."""
     def f(s):
         t=(s or "").translate(_TYPO_MAP)
-        t=re.sub(r"\s+"," ",t).strip()
-        t=re.sub(r"\s*-\s*","-",t)
+        t=re.sub(r"(?<=\d)\s*-\s*(?=\d)","\u0001",t)   # a dash between digits is kept: 805-613 is not 805613
+        t=re.sub(r"[\s-]+","",t)                          # spacing, and a dash or hyphen one side omits
+        t=t.replace("\u0001","-")
         return t
     fa,fb=f(a),f(b)
     return bool(fa) and fa==fb
