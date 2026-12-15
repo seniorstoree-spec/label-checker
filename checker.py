@@ -143,6 +143,8 @@ def compare_plain_photo(spec, first, other_reads=()):
                 # One read gave the reference line exactly and the other is that same text with a word
                 # damaged by the print: the photo does support this line, so it is not parked as review.
                 status="Match"
+                for v,c in others:
+                    if clear(v,c) and norm(v)==norm(sv): lv,conf=v,c; break   # show the read that reproduced the reference
             elif disagrees: status,note="Review","the readings of this line do not agree"
             elif not sv: status,note="Missing","only on the label: the reference has no line in this language"
             elif norm(sv)==norm(lv): status="Match"
