@@ -103,11 +103,14 @@ def busy_msg():
                 "; upload the spec as Excel/CSV now, or try again after it resets.")
     return ("خدمة القراءة مشغولة الآن"+(f" — جرّب {t}" if t else " — انتظر دقيقة")+
             ". / The reader service is rate-limited"+(f"; try again {reset_text(False)}" if t else "; wait a minute")+".")
+PLAIN_PHOTO_PROMPT="""Transcribe the printed photo as data, character by character in its original language, without translating or correcting. Never fill in a blurred, faint, broken, or absent letter, digit, accent, punctuation mark, or space. Mark unreadable characters with ? and give that cell confidence below 0.6. Null means no such field was observed. Return only JSON like {"fields":{"Example field":{"en":{"text":null,"conf":0},"ar":{"text":null,"conf":0}}}}. Within fields, use exactly these field names in place of Example field: %s. Each field maps to {"en":{"text":string or null,"conf":number},"ar":{"text":string or null,"conf":number}}. In this specific English/French format, ar is the French slot, not Arabic. Read each French or English field separately. Only use Other text, en, to preserve any additional printed words that do not fit a named field, in their own language; if none is present return null there. For a shared neutral item (the product title if printed once, the printed code, or a bilingual exclusivity line with one shared value), put the text once in en and leave ar null. Keep the full exclusivity line including its printed header. Ingredients and storage values omit their headings and colons; copy the entire value and every internal comma, including across physical line wraps. Manufacturer starts with the company name and ends with the last printed tax digit and its punctuation. Never copy subsequent shelf life, package counts or exclusivity into Manufacturer. Shelf Life is the full statement beginning Valable or Valid for, even if the printing is broken. Pieces per box separates the two languages at the slash. Origin contains only the country statement in each language, with its final punctuation, no following code. Printed code is the separate BC string with any slash and dash; do not treat it as a production date. Copy what is visible, even if it does not make sense."""
+
 def _ask(spec, extra, p):
     url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
-    fl="; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
-    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":MAX_OUT,
-          "messages":[{"role":"user","content":[{"type":"text","text":PROMPT%fl}]+extra}]}
+    plain=bool(spec.get("plain_photo"))
+    fl=", ".join(f for f,_,_ in spec["fields"]) if plain else "; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
+    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(MAX_OUT,2400) if plain else MAX_OUT,
+          "messages":[{"role":"user","content":[{"type":"text","text":(PLAIN_PHOTO_PROMPT if plain else PROMPT)%fl}]+extra}]}
     if p=="groq": body["reasoning_effort"]="none"
     ch=_post(url,os.environ[keyenv],body,p)["choices"][0]
     if (ch.get("finish_reason") or "")=="length": raise TooLarge("reply was cut off at max_tokens")
@@ -126,6 +129,7 @@ def _read(extra, spec, p, suffix):
 def _read_one(extra, spec, p, suffix):
     """Read, then re-read once any field the model returned empty in both languages (same prompt, same path)."""
     out=_read(extra,spec,p,suffix)
+    if spec.get("plain_photo"): return out  # optional fields do not justify another whole-image request
     miss=[x for x in spec["fields"] if not any((out["fields"].get(x[0],{}).get(l) or (None,0))[0] for l in ("en","ar"))]
     if miss and (len(miss)<len(spec["fields"]) or len(spec["fields"])==1):
         try:
@@ -181,7 +185,7 @@ def _parse(rm, spec, p, suffix):
     out={"fields":{},"ingredients":d.get("ingredients",{"en":[],"ar":[]}),"reader":f"Hosted vision model"+suffix}
     def strip(t):
         return re.sub(r"^[^:]{1,25}:\s*","",t).strip() if t and ":" in t else t
-    got=d.get("fields") or {}
+    got=d.get("fields") or (d if spec.get("plain_photo") else {})
     if isinstance(got,list):
         tmp={}
         for it in got:
@@ -199,8 +203,15 @@ def _parse(rm, spec, p, suffix):
             if nk and k and (nk in k or k in nk): return v or {}
         return {}
     for f,en,ar in spec["fields"]:
-        v=pick(f)
-        out["fields"][f]={l:(strip((v.get(l) or {}).get("text")),float((v.get(l) or {}).get("conf",0) or 0)) for l in ("en","ar")}
+        v=got.get(f) or {} if spec.get("plain_photo") else pick(f)
+        if not isinstance(v,dict): v={}
+        def value(l):
+            c=v.get(l) or {}
+            if not isinstance(c,dict): return (None,0.0)
+            txt=c.get("text")
+            if not isinstance(txt,str): txt=None
+            return (txt if spec.get("plain_photo") else strip(txt),float(c.get("conf",0) or 0))
+        out["fields"][f]={l:value(l) for l in ("en","ar")}
     ing=out.get("ingredients") or {}
     for lang in ("en","ar"):
         items=ing.get(lang) or []

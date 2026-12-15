@@ -30,6 +30,143 @@ def _script_value(en,ar):
     return en, ar
 
 # ---------- spec ----------
+def plain_reference_rows(text):
+    """A complete block of recognised reference lines, or None. Never infer a missing value."""
+    fields={}
+    def add(name, value, col):
+        row=fields.setdefault(name,dict(field=name,en="",ar="",conf=1.0))
+        if row[col] and row[col]!=value:
+            return False
+        row[col]=value
+        return True
+    for raw in (text or "").splitlines():
+        line=raw.strip()
+        if not line: continue
+        m=re.match(r"^(Ingrédients|Ingredients|Information de stockage|Storage information)\s*:\s*(\S.*)$",line,re.I)
+        if m:
+            head,value=m.groups()
+            lng="ar" if head.casefold() in ("ingrédients","information de stockage") else "en"
+            name="Ingredients" if head.casefold() in ("ingrédients","ingredients") else "Storage information"
+            if not add(name,value,lng): return None
+            continue
+        m=re.fullmatch(r"(Fabriqu[ée] en [^/]+?)\s*/\s*(Made in .*?)(?:\s+(BC\s+\d+\s*[–-]\s*\d{2}/\d{4}))?",line,re.I)
+        if m:
+            fr,en,code=m.groups()
+            if not (add("Origin",fr.strip(),"ar") and add("Origin",en.strip(),"en")): return None
+            if code and not add("Printed code",code,"en"): return None
+            continue
+        if re.match(r"^Société\s+\S.+\b(?:fabrication|fiscal)\b",line,re.I):
+            if not add("Manufacturer",line,"ar"): return None
+        elif re.match(r"^.{1,60}\bCompany\s+for\b",line,re.I):
+            if not add("Manufacturer",line,"en"): return None
+        elif re.match(r"^Valable\s+\d+\s+mois\b",line,re.I):
+            if not add("Shelf Life",line,"ar"): return None
+        elif re.match(r"^Valid for\s+\d+\s+months?\b",line,re.I):
+            if not add("Shelf Life",line,"en"): return None
+        elif re.fullmatch(r"\d+\s+pièces?\s*/\s*\d+\s+pieces?",line,re.I):
+            fr,en=re.split(r"\s*/\s*",line)
+            if not (add("Pieces per box",fr,"ar") and add("Pieces per box",en,"en")): return None
+        elif re.match(r"^Exclusivité de\s*/\s*Exclusivity of\s*:",line,re.I):
+            if not add("Exclusivity",line,"en"): return None
+        else:
+            return None
+    if not all(x in fields for x in ("Ingredients","Storage information","Origin")):
+        return None
+    return list(fields.values())
+
+def plain_reference_spec(rows):
+    return {"fields":[(r["field"],r["en"],r["ar"]) for r in rows if r["field"]!="Ingredients"],
+            "ingredients":[{k:r[k] for k in ("en","ar")} for r in rows if r["field"]=="Ingredients"],
+            "plain_reference":True}
+
+PLAIN_FIELD_ORDER=("Product name","Ingredients","Storage information","Origin","Printed code",
+                   "Manufacturer","Shelf Life","Pieces per box","Exclusivity","Other text")
+
+def compare_plain_photo(spec, first, other_reads=()):
+    """Compare the photographed fields to verbatim reference lines; never infer another language."""
+    import langkit
+    source={f:{"en":en,"ar":fr} for f,en,fr in spec["fields"]}
+    source["Ingredients"]=(spec["ingredients"] or [{}])[0]
+    def text_cell(read, field, slot):
+        v=((read.get("fields") or {}).get(field) or {}).get(slot) or (None,0)
+        return (v[0] or "", v[1] or 0)
+    def clear(value, conf):
+        return bool(value and conf>=.6 and "?" not in value and "�" not in value)
+    def norm(value):
+        return langkit.strict(value)
+    def letters_digits(value):
+        return "".join(c for c in norm(value) if c.isalnum())
+    def _tokens(value):
+        return re.findall(r"[^\W_]+", norm(value))
+    def _drop_ok(longer, shorter):
+        # The shorter word is the longer one with 1-3 characters missing (ink loss in the print or
+        # the copy), and both are plain words: no digits, so no number is ever treated as damaged.
+        if not (longer.isalpha() and shorter.isalpha()): return False
+        if not (3<=len(shorter)<=len(longer)<=len(shorter)+3): return False
+        i=0
+        for ch in longer:
+            if i<len(shorter) and ch==shorter[i]: i+=1
+        return i==len(shorter)
+    def possible_ink_loss(reference, photo):
+        """A printed word can lose ink in the photo: a letter or two missing, or the word split in two.
+        Two reads of the same photo then agree on the damaged text, which is still not a difference:
+        the photo cannot establish what was printed there."""
+        import difflib
+        a=_tokens(reference); b=_tokens(photo)
+        for tag,i,j,k,l in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+            if tag!="replace": continue
+            if j-i==1 and l-k==1 and (_drop_ok(a[i],b[k]) or _drop_ok(b[k],a[i])): return True
+            if j-i==1 and l-k==2 and min(len(b[k]),len(b[k+1]))>=1 and _drop_ok(a[i],b[k]+b[k+1]): return True
+        return False
+    out=[]
+    for field in PLAIN_FIELD_ORDER:
+        for slot, lang in (("ar","fr"),("en","en")):
+            sv=source.get(field,{}).get(slot) or ""
+            lv,conf=text_cell(first,field,slot)
+            others=[text_cell(read,field,slot) for read in other_reads]
+            if not (sv or lv or any(v for v,_ in others)): continue
+            if not lv:
+                for j,(v,c) in enumerate(others):
+                    if clear(v,c):
+                        lv,conf=v,c; others=others[:j]+others[j+1:]; break
+            if field=="Other text" and lv:
+                lang=langkit.lang_of(lv)
+            seen=[v for v,c in others if clear(v,c)]
+            agrees=bool(clear(lv,conf) and any(norm(v)==norm(lv) for v in seen))
+            disagrees=bool(lv and any(norm(v)!=norm(lv) for v in seen))
+            note=""
+            if not clear(lv,conf): status,note="Unreadable","the label line could not be read clearly"
+            elif field=="Manufacturer" and re.search(r"(?:^|\s)(?:Val[?.i]d\s+for|Valable)\s+\d+\s+(?:months?|mois)\b",lv,re.I):
+                status,note="Unreadable","the reader combined this line with another field"
+            elif field=="Other text": status,note="Review","text on the photo did not fit a comparison field"
+            elif not sv:
+                # Nothing on the reference side to compare with: this line is label-only, whatever the
+                # reads did with it. Same handling on the saved reference and on a short excerpt.
+                status,note="Missing","only on the label: the reference has no line in this language"
+            elif disagrees and clear(lv,conf) and possible_ink_loss(sv,lv) and any(norm(v)==norm(sv) for v in seen):
+                # One read gave the reference line exactly and the other is that same text with a word
+                # damaged by the print: the photo does support this line, so it is not parked as review.
+                status="Match"
+                for v,c in others:
+                    if clear(v,c) and norm(v)==norm(sv): lv,conf=v,c; break   # show the read that reproduced the reference
+            elif disagrees: status,note="Review","the readings of this line do not agree"
+            elif norm(sv)==norm(lv): status="Match"
+            elif possible_ink_loss(sv,lv):
+                status,note="Review","a word in this line is not complete in the photo, so the printed text cannot be confirmed"
+            elif field=="Manufacturer" and sv.rstrip().endswith(("–","-","—")):
+                status,note="Review","the reference ends in the middle of the tax number"
+            elif letters_digits(sv)==letters_digits(lv):
+                status,note="Review","the words and numbers are the same; only a punctuation mark differs: "+langkit.first_diff(sv,lv)
+            elif re.sub(r"\s+","",norm(sv))==re.sub(r"\s+","",norm(lv)):
+                status,note="Review","the words are the same; only a space differs: "+langkit.first_diff(sv,lv)
+            elif agrees:
+                status,note="Different","the difference: "+langkit.first_diff(sv,lv)
+            else: status,note="Inconclusive","the difference was not confirmed by a second read"
+            out.append(dict(field=field,lang=lang,spec=sv or "—",label=lv or "—",status=status,
+                            note=note,fix="",conf=conf,ev="double" if agrees else "single",
+                            review=status!="Match"))
+    return out
+
 def parse_spec(path):
     """Spec file (.xlsx or .csv) with columns: Field | English | Arabic. Rows named 'Ingredient' are the ingredient list."""
     rows=[]
@@ -50,6 +187,16 @@ def parse_spec(path):
             cand=[r for r in cand if any(r)]
             if len(cand)>len(best): best=cand
         rows=best
+    elif path.lower().endswith(".txt"):
+        with open(path,encoding="utf-8-sig") as stream:
+            text=stream.read()
+        structured=plain_reference_rows(text)
+        if structured: return plain_reference_spec(structured)
+        # Only treat a TXT file as CSV when it explicitly supplies a table header.
+        if re.match(r"^\s*(?:Field|الحقل)\s*,\s*(?:English|Arabic|Value|الإنجليزي|العربي)\b", text,re.I):
+            rows=[[c.strip() for c in r[:3]] for r in csv.reader(io.StringIO(text))]
+        else:
+            rows=[[line.strip()] for line in text.splitlines() if line.strip()]
     else:
         rows=[[c.strip() for c in r[:3]] for r in csv.reader(io.StringIO(open(path,encoding="utf-8-sig").read()))]
     rows=_field_rows(rows,free=path.lower().endswith((".docx",".txt")))
