@@ -274,6 +274,14 @@ _NP=[
 (r"^Upload the spec again, or the original Excel/CSV/PDF$",lambda m,L=None:"ارفع المواصفات مرة أخرى، أو الملف الأصلي Excel/CSV/PDF"),
 (r"^Not found on label$",lambda m,L=None:"غير موجود على الملصق"),
 (r"^only on the label: the reference upload has no such field$",lambda m,L=None:"موجود على الملصق بس: المواصفات مفيهاش البند ده"),
+(r"^The second read failed three times, so this line is not confirmed\.$",lambda m,L=None:"القراءة التانية فشلت ٣ مرات، فالسطر ده مش مؤكد."),
+(r"^only on the label: the reference has no line in this language$",lambda m,L=None:"موجود على الملصق بس: المواصفات مفيهاش سطر باللغة دي"),
+(r"^the two reads of this line disagree, so it is not reported as a difference$",lambda m,L=None:"القراءتين للسطر ده مختلفين، فمش بيتحسب فرق"),
+(r"^a separator is missing or added: the reference has (\d+), the label has (\d+)$",lambda m,L=None:f"فاصل ناقص أو زائد: المواصفات فيها {m.group(1)}، والملصق فيه {m.group(2)}"),
+(r"^the E-number differs: (.*)$",lambda m,L=None:"رقم الـE مختلف: "+m.group(1)),
+(r"^the comparison could not run on this line$",lambda m,L=None:"المقارنة ما اشتغلتش على السطر ده"),
+
+
 (r"^the barcode differs: (.*) / (.*)$",lambda m,L=None:"الباركود مختلف: "+m.group(1)+" / "+m.group(2)),
 (r"^the date differs \(the reference: (.*), the label: (.*)\)$",lambda m,L=None:"التاريخ مختلف (المواصفات: "+m.group(1)+"، الملصق: "+m.group(2)+")"),
 (r"^Add: (.*)$",lambda m,L=None:"أضف: "+m.group(1)),
