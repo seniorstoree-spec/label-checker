@@ -92,6 +92,22 @@ def _separator_only_diff(a,b):
     if _flat(ca)==_flat(cb): return (len(sa),len(sb))
     return None
 
+_TYPO_MAP={0x2010:"-",0x2011:"-",0x2012:"-",0x2013:"-",0x2014:"-",0x2015:"-",0x2212:"-",
+           0x2018:"'",0x2019:"'",0x201a:"'",0x201b:"'",0x201c:'"',0x201d:'"',0x201e:'"',0x201f:'"',
+           0x00a0:" ",0x2007:" ",0x2009:" ",0x202f:" "}
+def _typo_only_same(a,b):
+    """True only when two lines differ in nothing but a typographic mark: a dash or hyphen written
+    another way, a curly quote, or the spacing around them. Every digit and every other mark stays
+    significant, so 0.5 against 05, 1,000 against 1000, 1.5 against 15 and 50% against 50 are
+    different values and never typographic noise."""
+    def f(s):
+        t=(s or "").translate(_TYPO_MAP)
+        t=re.sub(r"\s+"," ",t).strip()
+        t=re.sub(r"\s*-\s*","-",t)
+        return t
+    fa,fb=f(a),f(b)
+    return bool(fa) and fa==fb
+
 def compare_plain_photo(spec, first, other_reads=()):
     """Compare the photographed fields to verbatim reference lines; never infer another language."""
     import langkit
@@ -159,7 +175,7 @@ def compare_plain_photo(spec, first, other_reads=()):
                 status="Match"
                 for v,c in others:
                     if clear(v,c) and norm(v)==norm(sv): lv,conf=v,c; break   # show the read that reproduced the reference
-            elif disagrees and not any(v and letters_digits(v)==letters_digits(lv) for v in seen):
+            elif disagrees and not any(v and _typo_only_same(v,lv) for v in seen):
                 # The two reads can differ in a dash or a space and still agree on every letter and
                 # digit: that is not a line the photo failed to show, so it is not parked for review.
                 status,note="Review","the readings of this line do not agree"
@@ -172,9 +188,10 @@ def compare_plain_photo(spec, first, other_reads=()):
             elif _separator_only_diff(sv,lv):
                 _a,_b=_separator_only_diff(sv,lv)
                 status,note="Different","a separator is missing or added: the reference has %d, the label has %d"%(_a,_b)
-            elif letters_digits(sv)==letters_digits(lv):
-                # Every letter and digit is the same and only a dash, a hyphen or another mark differs:
-                # the printed line says the same thing, so it is a match, never a review row.
+            elif _typo_only_same(sv,lv):
+                # Only a dash, a hyphen, a curly quote or the spacing around them differs: the printed
+                # line says the same thing, so it is a match. Digits and every other mark still count,
+                # which is why 0.5 against 05 and 1,000 against 1000 never come out here.
                 status="Match"
             elif re.sub(r"\s+","",norm(sv))==re.sub(r"\s+","",norm(lv)):
                 status,note="Review","the words are the same; only a space differs: "+langkit.first_diff(sv,lv)
