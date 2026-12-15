@@ -169,7 +169,7 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"غير موجود","Unreadable":"غير واضح","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"غير حاسم","Review":"مراجعة يدوية","Languages":"لغتان مختلفتان"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"ناقص على الملصق","Unreadable":"مش واضح في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"مش متأكد","Review":"بصّ عليه","Languages":"لغتان مختلفتان"}
 ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review","Languages":"Different languages"}
 def st_disp(k,L=None):
     L=L or lang()
@@ -282,12 +282,12 @@ _NP=[
 (r"^the E-number differs: (.*)$",lambda m,L=None:"رقم الـE مختلف: "+m.group(1)),
 (r"^the reader combined this line with another field$",lambda m,L=None:"القارئ جمع السطر ده مع بند تاني"),
 (r"^text on the photo did not fit a comparison field$",lambda m,L=None:"النص ده ظاهر في الصورة، والقارئ ما قدرش يربطه ببند للمقارنة"),
-(r"^the words and numbers are the same; only a punctuation mark differs: (.*)$",lambda m,L=None:"الكلام والأرقام زي بعض؛ اللي مختلف علامة ترقيم بس: "+m.group(1).replace("(nothing)","مش ظاهر")),
+(r"^the words and numbers are the same; only a punctuation mark differs: (.*)$",lambda m,L=None:"الفرق في علامة ترقيم بس: "+m.group(1).replace("(nothing)","مش ظاهر")),
 (r"^the words are the same; only a space differs: (.*)$",lambda m,L=None:"الكلام زي بعض؛ اللي مختلف مسافة بس: "+m.group(1).replace("(nothing)","مش ظاهر")),
 (r"^the difference: (.*)$",lambda m,L=None:"الفرق: "+m.group(1).replace("(nothing)","غير موجود")),
-(r"^a word in this line is not complete in the photo, so the printed text cannot be confirmed$",lambda m,L=None:"في كلمة في السطر ده ناقصة في الصورة، فمش ممكن نتأكد المطبوع إيه"),
+(r"^a word in this line is not complete in the photo, so the printed text cannot be confirmed$",lambda m,L=None:"السطر مش واضح في الصورة، بصّ عليه"),
 (r"^the label line could not be read clearly$",lambda m,L=None:"السطر ما اتقراش بوضوح من الملصق"),
-(r"^the readings of this line do not agree$",lambda m,L=None:"قراءتا السطر مش متفقتين"),
+(r"^the readings of this line do not agree$",lambda m,L=None:"السطر ده اتقرأ بشكلين مختلفين، بصّ عليه"),
 (r"^the reference ends in the middle of the tax number$",lambda m,L=None:"النص المرجعي بيقف في نص الرقم الضريبي"),
 (r"^the difference was not confirmed by a second read$",lambda m,L=None:"القراءة التانية ما أكدتش الفرق"),
 (r"^the comparison could not run on this line$",lambda m,L=None:"المقارنة ما اشتغلتش على السطر ده"),
@@ -880,7 +880,9 @@ def tbl(rows,L="ar",crops=False):
         else: lbc=lab
         _ev=('<br><span class=evt>'+T("ev2" if r.get("ev")=="double" else "ev1",L)+'</span>') if r.get("ev") else ''
         if r.get("review"): _ev+='<br><span class=evt style="border-color:#0369a1;color:#0369a1">'+T("rev_chip",L)+'</span>'
-        o+=f'<tr><td>{html.escape(tfield(r["field"],L))}</td><td class=lang>{_lg(r["lang"],L)}</td><td dir=auto>{spc}</td><td dir=auto>{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
+        _bar=COL.get(r["status"],"#607d8b")
+        _bg={"Different":"background:#fdecea","Missing":"background:#fff4e5"}.get(r["status"],"")
+        o+=f'<tr style="{_bg}"><td style="border-inline-start:6px solid {_bar}">{html.escape(tfield(r["field"],L))}</td><td class=lang>{_lg(r["lang"],L)}</td><td dir=auto>{spc}</td><td dir=auto>{lbc}</td><td><span class=pill style="background:{COL[r["status"]]}">{st_disp(r["status"],L)}</span>{_ev}</td><td class=note>{html.escape(tn(r["note"],L))}{"<br><b>"+T("sugg",L)+":</b> "+html.escape(tn(r["fix"],L)) if r["fix"] else ""}</td></tr>'+((f'<tr><td colspan=6 style="padding:0 8px 10px">{r.get("crop_html")}</td></tr>') if (crops and r.get("crop_html")) else '')
     o+="</table>"
     if any(r.get("hl_ref") or r.get("hl_lab") for r in rows):
         o+='<div class="hleg">'+("الأحمر: كلمات في المواصفة ما قرأهاش الملصق — مش دليل إنها ناقصة &nbsp;·&nbsp; الأزرق: كلمات قرأها الملصق ومش في المواصفة — مش دليل إنها زيادة &nbsp;·&nbsp; «مراجعة يدوية»: السطر محتاج عين بشرية، ومش حكم بفرق" if L=="ar" else "Red: reference words the label reading did not produce - not proof they are missing &nbsp;·&nbsp; Blue: words the label read that the reference does not contain - not proof they are extra &nbsp;·&nbsp; Manual review: the row needs a human check, it is not a difference verdict")+'</div>'
@@ -924,7 +926,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
 
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}{% if smn %}<div class=warn>{{smn}}</div>{% endif %}</div>
-{% if issues %}<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}{% endif %}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("p_ref")}}</h3><p class=note style="margin:0 0 6px">{{srt}}</p>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}{{ownnotes|safe}}{{langwarn|safe}}{{legend|safe}}{% if read_fail %}{{rfail|safe}}{% else %}<h3>{{T("all")}}</h3>{{tbl(rows,L)|safe}}{% endif %}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
+{% if issues %}<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}{% endif %}{{fold_match|safe}}{{label_only_note|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("p_ref")}}</h3><p class=note style="margin:0 0 6px">{{srt}}</p>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}{{ownnotes|safe}}{{langwarn|safe}}{{legend|safe}}{% if read_fail %}{{rfail|safe}}{% endif %}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
 f.addEventListener('submit',async e=>{e.preventDefault();const inp=document.getElementById('cuin'),btn=document.getElementById('cub');const file=inp&&inp.files&&inp.files[0];if(!file)return;btn.disabled=true;
 const fd=new FormData(f);let sent=0;
 try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
@@ -1643,6 +1645,12 @@ def _read_best(path,spec,small_w=0):
             lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent","why":type(exc).__name__}
     return lab
 
+def _fold(html_body,title):
+    """A panel behind one toggle, closed by default."""
+    if not html_body: return ""
+    return ('<details style="margin-top:14px"><summary style="cursor:pointer;font-weight:700;padding:8px 0">'
+            +html.escape(title)+'</summary>'+html_body+'</details>')
+
 def _photo_panel(rows,lab,L):
     """What the reader did get, what it did not, and what to change in the photo. Shown only when the picture was the problem."""
     miss=[r for r in rows if r["status"]=="Unreadable"]
@@ -2039,7 +2047,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             _cc=_crop_card(label_path,lang(),warp=True,refused=(lab.get("refused_words") or None))
             if _cc:
                 for r in rows:
-                    if r.get("field") in ("Ingredients","\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a"): r["crop_html"]=_cc
+                    if r.get("field") in ("Ingredients","\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062a"): r["crop_html"]=_fold(_cc,"الصورة اللي الحكم ده جاي منها" if lang()=="ar" else "The pixels this verdict came from")
     except Exception: pass
     lr=""
     if srows and spec_path:
@@ -2055,9 +2063,25 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     cnt["Review"]=sum(1 for r in rows if r.get("review") or r["status"]=="Review")
     issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
+    _lab_only=[r for r in issues if r["status"]=="Missing" and (r.get("spec") or "\u2014")=="\u2014"]
+    issues=[r for r in issues if r not in _lab_only]
+    _sev={"Different":0,"Missing":2}
+    issues.sort(key=lambda r:_sev.get(r["status"],1))
+    _matches=[r for r in rows if r["status"]=="Match"]
+    fold_match=""
+    if _matches:
+        fold_match=('<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:700;color:#2e7d32">'
+                    +str(len(_matches))+(" حقول متطابقة" if L0=="ar" else " matching fields")
+                    +'</summary><div style="margin-top:8px">'+tbl(_matches,L0)+'</div></details>')
+    label_only_note=""
+    if _lab_only:
+        _nm="، ".join(tfield(r["field"],L0) for r in _lab_only)
+        label_only_note=('<p class=note style="margin-top:12px">'
+                         +("على الملصق بس ومش في المواصفات، وده مش عيب: "+_nm if L0=="ar" else "On the label only, not in the reference, which is not a defect: "+_nm)
+                         +'</p>')
     _unc=[r for r in rows if r.get("field")=="Ingredients" and r["status"]=="Unreadable" and "confidence" in (r.get("note") or "")]
     if _unc: rows=[dict(r,note=r.get("note") or "",fix=r.get("fix") or "") for r in rows]
-    pp=_photo_panel(rows,lab,L0) if kind=="image" else ""
+    pp=_fold(_photo_panel(rows,lab,L0),T("p_read",L0)) if kind=="image" else ""
     try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
     except Exception: cu=""
     try:
@@ -2077,7 +2101,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _mix=any(r.get("status")=="Languages" for r in rows)
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
-    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass
