@@ -1903,7 +1903,7 @@ def _cached_read_ex(path,spec,cache_bust=""):
             if isinstance(d,dict) and d.get("reading") is not None:
                 lab=d.get("reading") or {}
                 meta=dict(d.get("_rec") or {})
-                if meta.get("pipeline") and meta.get("pipeline")!=PIPELINE_VERSION:
+                if meta.get("pipeline") not in (None,"","unknown") and meta.get("pipeline")!=PIPELINE_VERSION:
                     # Read by another pipeline: that is not evidence for these rules, so read again.
                     meta=None
                 else:
