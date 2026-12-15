@@ -82,6 +82,16 @@ def plain_reference_spec(rows):
 PLAIN_FIELD_ORDER=("Product name","Ingredients","Storage information","Origin","Printed code",
                    "Manufacturer","Shelf Life","Pieces per box","Exclusivity","Other text")
 
+def _separator_only_diff(a,b):
+    """(reference separators, label separators) when the two lines are the same words with a different
+    number of separators (comma, semicolon), else None. A comma between two ingredients is what keeps
+    them apart, so a missing one is a difference on the printed line, never spelling noise."""
+    sa=re.findall(r"[,;\u060c\u061b]", a or ""); sb=re.findall(r"[,;\u060c\u061b]", b or "")
+    if len(sa)==len(sb): return None
+    ca=re.sub(r"[,;\u060c\u061b]"," ",a or ""); cb=re.sub(r"[,;\u060c\u061b]"," ",b or "")
+    if _flat(ca)==_flat(cb): return (len(sa),len(sb))
+    return None
+
 def compare_plain_photo(spec, first, other_reads=()):
     """Compare the photographed fields to verbatim reference lines; never infer another language."""
     import langkit
@@ -150,11 +160,15 @@ def compare_plain_photo(spec, first, other_reads=()):
                 for v,c in others:
                     if clear(v,c) and norm(v)==norm(sv): lv,conf=v,c; break   # show the read that reproduced the reference
             elif disagrees: status,note="Review","the readings of this line do not agree"
+            elif _flat(sv)==_flat(lv): status="Match"
             elif norm(sv)==norm(lv): status="Match"
             elif possible_ink_loss(sv,lv):
                 status,note="Review","a word in this line is not complete in the photo, so the printed text cannot be confirmed"
             elif field=="Manufacturer" and sv.rstrip().endswith(("–","-","—")):
                 status,note="Review","the reference ends in the middle of the tax number"
+            elif _separator_only_diff(sv,lv):
+                _a,_b=_separator_only_diff(sv,lv)
+                status,note="Different","a separator is missing or added: the reference has %d, the label has %d"%(_a,_b)
             elif letters_digits(sv)==letters_digits(lv):
                 status,note="Review","the words and numbers are the same; only a punctuation mark differs: "+langkit.first_diff(sv,lv)
             elif re.sub(r"\s+","",norm(sv))==re.sub(r"\s+","",norm(lv)):
@@ -464,10 +478,48 @@ def _fuzzy_pair(w,pool):
     # the same allowance the app already gives a short line: four fifths of the letters in the same order
     if difflib.SequenceMatcher(None,w,best).ratio()>=0.8 and min(len(w),len(best))>=4: return best
     return None
+def _flat(s):
+    """The comparison spelling that a printed label and a photograph of it can be held to: accents and
+    diacritics dropped on both sides, ligatures spelled out (oe, ae, ss), Arabic alef/hamza/ya/ta-marbuta
+    folded, every run of spaces collapsed, and no space around a hyphen, dash, slash, comma, semicolon or
+    colon. Two lines that differ only by those are the same line, not a spelling difference."""
+    import unicodedata
+    t=unicodedata.normalize("NFKD",(s or "").translate(AD))
+    t="".join(c for c in t if not unicodedata.combining(c))
+    t=(t.replace("\u0153","oe").replace("\u0152","OE").replace("\u00e6","ae").replace("\u00c6","AE")
+        .replace("\u00df","ss").replace("\u1e9e","SS"))
+    for a,b in (("\u0623","\u0627"),("\u0625","\u0627"),("\u0622","\u0627"),("\u0671","\u0627"),
+                ("\u0649","\u064a"),("\u0629","\u0647"),("\u0624","\u0648"),("\u0626","\u064a")):
+        t=t.replace(a,b)
+    t=re.sub(u"[\u200b\u200e\u200f\u061c\u202a-\u202e]", "", t)
+    t=re.sub(r"\s*([-\u2013\u2014/\\,;:\u060c\u061b])\s*", r"\1", t)
+    t=re.sub(r"\s+", " ", t).strip().casefold()
+    return t
+
+def _flat_drift(a,b):
+    """True when the two lines are word for word the same except that one word lost (or gained) its last
+    letter: a photograph of a printed line does that, and it is not a difference in what the label says.
+    Never for a word carrying a digit, and never for a short word where one letter is a different word."""
+    x,y=_flat(a).split(" "),_flat(b).split(" ")
+    if len(x)!=len(y): return False
+    seen=False
+    for p,q in zip(x,y):
+        if p==q: continue
+        if re.search(r"\d",p) or re.search(r"\d",q): return False
+        if not (p.isalpha() and q.isalpha()): return False
+        if len(p)==len(q)+1 and p.startswith(q): pass
+        elif len(q)==len(p)+1 and q.startswith(p): pass
+        else: return False
+        if min(len(p),len(q))<5: return False
+        seen=True
+    return seen
+
 def _value_cmp(a,b):
     """('same',note) the two readings say the same thing | ('material',reason) something a human must judge | ('no',None)."""
     a2,b2=_strip_pfx2(a),_strip_pfx2(b)
     if norm(a2)==norm(b2) or (_loose(a2) and _loose(a2)==_loose(b2)): return "same",""
+    if _flat(a2)==_flat(b2): return "same",""          # accents, ligatures, spacing around punctuation
+    if _flat_drift(a2,b2): return "same",""            # a word that lost its last letter in the photo
     ta,tb=_toks(a2),_toks(b2)
     if ta and ta==tb: return "same","same words in a different order"
     if ta and tb and len(ta)==len(tb):
