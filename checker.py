@@ -782,6 +782,20 @@ def compare(spec,lab):
     _orig=spec                     # his own notes must land on the spec the caller holds, not on the copy
     spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
     globals()["_DOC_LANGS"]=_doc_langs(lab)
+    # A reference may carry the same field twice, once per language (a French "Information de stockage" row
+    # and an English "Storage information" row). Both name one field, so the two must not each expand into a
+    # row for every language: that is what left one language of the pair matched and the other orphaned with
+    # "the reference has no line in this language" while the reference plainly had it.
+    _canon_langs={}; _emitted=set()
+    try:
+        for _f,_en,_ar in spec["fields"]:
+            _ck=_ckey(_f) or _fkey(_f)
+            for _slot,_val in (("en",_en),("ar",_ar)):
+                if _val and str(_val).strip():
+                    try: _canon_langs.setdefault(_ck,set()).add(_label_lang(_val,_slot,globals().get("_DOC_LANGS")))
+                    except Exception: pass
+    except Exception:
+        _canon_langs={}
     for f,en,ar in spec["fields"]:
         # The label decides which languages this field is compared in: the reference is only read in a
         # language the label already prints, so a language that appears only in the reference never enters
@@ -817,7 +831,13 @@ def compare(spec,lab):
             _pairs=[]
         if not _pairs:
             _pairs=[("en",en,None,None,f),("ar",ar,None,None,f)]
+        _ck=_ckey(f) or _fkey(f)
         for lang,sv,_lv0,_lc0,*_rest in _pairs:
+            if sv is None and lang in (_canon_langs.get(_ck) or ()):
+                continue                       # another row of the same field carries this language
+            if (_ck,lang) in _emitted:
+                continue                       # this field and language are already in the table
+            _emitted.add((_ck,lang))
             if sv is None:
                 _line_name=_rest[0] if _rest else f
                 rows.append(dict(field=_line_name,lang=lang,spec="—",label=_lv0 or "—",status="Missing",
