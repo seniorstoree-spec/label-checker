@@ -2185,7 +2185,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         _rl+=" · "+("قراءة قديمة" if L0=="ar" else "an older reading")
     try:
         import checker as _ck
-        _rl+=" · "+("قواعد "+str(_ck.RULE_VERSION)+" · قراءة "+str(_meta.get("pipeline") or "?"))
+        _pl=str(_meta.get("pipeline") or "")
+        _rl+=" · "+("قواعد "+str(_ck.RULE_VERSION))+((" · قراءة "+_pl) if _pl and _pl!="unknown" else "")
     except Exception: pass
     rules_note=""
     if _READ_META.get("stale"):
