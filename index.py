@@ -918,8 +918,7 @@ def sr_html(srows):
         if _rl: tag=('<span class=lang>'+ " / ".join(_lname(z,L) for z in _rl[:2]) +'</span> ')+tag
         o+='<tr><td>%s</td><td class=ltr>%s</td><td class=rtl>%s</td><td>%s</td></tr>'%(html.escape(tfield(x.get("field") or "",L)),html.escape(x.get("en") or ""),html.escape(x.get("ar") or ""),tag)
     return o+"</table>"
-REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <small style="color:#ffd54f;font-weight:700">{{B}}</small> &nbsp;
-<form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
+REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><h3 style="margin:0 0 6px">{{T("p_read")}}</h3><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
@@ -2068,18 +2067,29 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     issues=[r for r in issues if r not in _photo]
     photo_note=""
     if _photo:
-        _pf=[]
+        _by={"blind":[],"ink":[],"dis":[]}
+        for r in _photo:
+            _nt=r.get("note") or ""
+            _k="ink" if "not complete in the photo" in _nt else ("dis" if "do not agree" in _nt else "blind")
+            _n=tfield(r["field"],L0)
+            if _n not in _by[_k]: _by[_k].append(_n)
+        _sep="، " if L0=="ar" else ", "
+        _lines=[]
+        if _by["blind"]:
+            _lines.append(("السطر ده مش مقروء في الصورة: " if L0=="ar" else "This line cannot be read in the photo: ")+_sep.join(_by["blind"]))
+        if _by["ink"]:
+            _lines.append(("في كلمة ناقصة في الصورة هنا: " if L0=="ar" else "A word is not complete in the photo here: ")+_sep.join(_by["ink"]))
+        if _by["dis"]:
+            _lines.append(("السطر ده اتقرأ بشكلين مختلفين: " if L0=="ar" else "This line was read two different ways: ")+_sep.join(_by["dis"]))
+        _fix=("قرّب الكاميرا على السطر ده وصوّره لوحده في نور عادي من غير فلاش." if L0=="ar"
+              else "Move the camera closer to that line and photograph it on its own, in plain light without flash.")
+        photo_note=('<div class=warn style="border-inline-start:6px solid #6a1b9a;margin:0 0 14px">'
+                    +"<br>".join(_lines)+"<br>"+_fix+'</div>')
+        _allf=[]
         for r in _photo:
             _n=tfield(r["field"],L0)
-            if _n not in _pf: _pf.append(_n)
-        _list="، ".join(_pf)
-        photo_note=('<div class=warn style="border-inline-start:6px solid #6a1b9a;margin:0 0 14px">'
-                    +("<b>الصورة مش واضحة كفاية.</b> السطور دي مش مقروءة: "+_list
-                      +". دي مش مشكلة في الملصق. قرّب الكاميرا، خلّي الملصق مالي الكادر، وصوّر تاني في نور عادي من غير فلاش."
-                      if L0=="ar" else
-                      "<b>The photo is not clear enough.</b> These lines could not be read: "+_list
-                      +". This is not a problem with the label. Move closer, fill the frame with the label, and take the photo again in plain light without flash.")
-                    +'</div>')
+            if _n not in _allf: _allf.append(_n)
+        cnt["Unreadable"]=len(_allf)
     _lab_only=[r for r in issues if r["status"]=="Missing" and (r.get("spec") or "\u2014")=="\u2014"]
     issues=[r for r in issues if r not in _lab_only]
     _sev={"Different":0,"Missing":2}
