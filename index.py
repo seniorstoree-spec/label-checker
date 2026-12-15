@@ -7,6 +7,8 @@ import sticker
 import anyfields
 app=Flask(__name__)
 BUILD=os.environ.get("APP_BUILD","2026-12-14a")
+PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
+                        # a stored reading from another pipeline is stale evidence and is read again, never re-judged.
 @app.after_request
 def _nocache(r):
     try:
@@ -674,6 +676,21 @@ def read_spec_image(path):
     spec_store(path,rows)
     rows,c,w,h=_cap_rows(rows,path)
     return _spec_from_rows(rows)
+@app.errorhandler(Exception)
+def _safe_page(e):
+    """The backstop: stored data that cannot be read degrades to a plain page, never a 500 with a stack."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException): return e
+    try:
+        import traceback; traceback.print_exc()
+    except Exception: pass
+    L=lang()
+    msg=("حصلت مشكلة في قراءة البيانات، والصفحة دي مش متاحة دلوقتي. جرّب تاني بعد شوية."
+         if L=="ar" else "Something went wrong reading the stored data. This page is not available right now; try again in a moment.")
+    home=("فحص جديد" if L=="ar" else "New check")
+    return ("<html dir=%s><meta charset=utf-8><body style='font-family:system-ui;padding:40px;max-width:640px;margin:auto'>"
+            "<h3>%s</h3><p><a href='/'>%s</a></p></body></html>")%("rtl" if L=="ar" else "ltr",msg,home), 500
+
 @app.route("/spec_read",methods=["POST"])
 def spec_read():
     d=tempfile.mkdtemp()
@@ -921,7 +938,7 @@ def sr_html(srows):
 REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta name=viewport content="width=device-width"><style>{{css|safe}}</style><header class=noprint><a class="sw noprint" href="/lang?l={{OL}}">{{OLN}}</a><b>{{T("title")}}</b> <form method=post action=/export style="display:inline"><input type=hidden name=rows value="{{rj}}"><input type=hidden name=ui value="{{L}}"><button style="background:#2e7d32">{{T("export")}}</button></form>
 <button style="background:#555" onclick="print()">{{T("print")}}</button> <a class=btn style="background:#555" href=/>{{T("new")}}</a></header><main>
 <div class=top><div class=card><h3 style="margin:0 0 6px">{{T("p_read")}}</h3><small>{{T("uploaded")}}</small><br>{{img|safe}}</div><div style="flex:1;min-width:320px"><div class="card sum"><b>{{n_issue}} {{T("of")}} {{n}} {{T("need")}}</b> &nbsp;<small>{{T("reader")}}: {{reader}}</small><br><br>
-{% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
+{% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{{rules_note|safe}}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
 
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}{% if smn %}<div class=warn>{{smn}}</div>{% endif %}</div>
 {{photo_note|safe}}{% if issues %}<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}{% endif %}{{fold_match|safe}}{{label_only_note|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("p_ref")}}</h3><p class=note style="margin:0 0 6px">{{srt}}</p>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}{{ownnotes|safe}}{{langwarn|safe}}{{legend|safe}}{% if read_fail %}{{rfail|safe}}{% endif %}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
@@ -1882,24 +1899,54 @@ def spec_store(path,rows,total=0):
         import storage
         storage.put(_spec_key(path),json.dumps({"rows":rows,"total":total},ensure_ascii=False).encode("utf-8"),"application/json")
     except Exception: pass
-def _cached_read(path,spec,cache_bust=""):
-    """Read a label image once per file content, so checking the same photo twice gives the same reading."""
+def _rc_key(path,spec,cache_bust=""):
+    """Where one reading of one photo under one reader configuration lives. The reader configuration is
+    part of the key, so a different provider or model never silently reuses another one's reading."""
+    sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
+    return "rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")+str(cache_bust)).encode()).hexdigest()[:12])
+def _cached_read_ex(path,spec,cache_bust=""):
+    """Read a label image once per file content, and return the reading with the record that says when it
+    was taken, which pipeline read it and which rule version last judged it. The reading is evidence; the
+    verdict is always worked out fresh from it, so no stored verdict can outlive the rules."""
     import storage
     key=None
     try:
-        sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
-        key="rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")+str(cache_bust)).encode()).hexdigest()[:12])
+        key=_rc_key(path,spec,cache_bust)
         raw=storage.get(key)
         if raw:
             d=json.loads(raw.decode("utf-8"))
-            d["reader"]=(d.get("reader") or "")+" (same reading as last time this file was checked)"
-            return d
+            if isinstance(d,dict) and d.get("reading") is not None:
+                lab=d.get("reading") or {}
+                meta=dict(d.get("_rec") or {})
+                if meta.get("pipeline") not in (None,"","unknown") and meta.get("pipeline")!=PIPELINE_VERSION:
+                    # Read by another pipeline: that is not evidence for these rules, so read again.
+                    meta=None
+                else:
+                    lab["reader"]=(lab.get("reader") or "")+" (same reading as last time this file was checked)"
+                    return lab,meta
+            else:
+                # A reading stored before records existed. It keeps serving, and the page shows its age.
+                d["reader"]=(d.get("reader") or "")+" (same reading as last time this file was checked)"
+                return d,{"captured_at":0,"pipeline":"unknown","rule_version_judged":"unknown","legacy":True}
     except Exception: key=None
     lab=hosted.read_hosted(path,spec)
     if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+    meta={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
     if key:
-        try: storage.put(key,json.dumps(lab,ensure_ascii=False).encode("utf-8"),"application/json")
+        try: storage.put(key,json.dumps({"_rec":meta,"reading":lab},ensure_ascii=False).encode("utf-8"),"application/json")
         except Exception: pass
+    return lab,meta
+def _mark_judged(path,spec,cache_bust,meta,lab):
+    """Remember which rule version judged this reading, so the page can say when a verdict was worked out
+    under older rules. Only the record is rewritten; the reading itself never changes."""
+    try:
+        import storage
+        meta=dict(meta or {}); meta["rule_version_judged"]=__import__("checker").RULE_VERSION
+        storage.put(_rc_key(path,spec,cache_bust),json.dumps({"_rec":meta,"reading":lab or {}},ensure_ascii=False).encode("utf-8"),"application/json")
+    except Exception: pass
+def _cached_read(path,spec,cache_bust=""):
+    """The reading only, for the callers that do not show its age."""
+    lab,meta=_cached_read_ex(path,spec,cache_bust)
     return lab
 def _rwtext(code,L):
     if code=="unclosed_bracket":
@@ -1911,12 +1958,13 @@ def _rwtext(code,L):
         _,a,b=code.split(":")
         return ("المواصفة تسرد %s مكونًا والملصق يسرد %s"%(a,b)) if L=="ar" else ("the reference lists %s ingredients and the label lists %s"%(a,b))
     return code
+_READ_META={}
 def _read_plain_label(path,spec,closeups=()):
     """Target the printed lines independently without giving the photo reader the reference answers."""
     from checker import PLAIN_FIELD_ORDER, compare_plain_photo
     reader_spec={"plain_photo":True,"fields":[(name,"","") for name in PLAIN_FIELD_ORDER],"ingredients":[]}
     original=_upright(path)
-    lab=_cached_read(original,reader_spec,cache_bust="plain-photo-v1-original")
+    lab,_rmeta=_cached_read_ex(original,reader_spec,cache_bust="plain-photo-v1-original")
     rows=compare_plain_photo(spec,lab)
     # If the photo did not produce a clean line, try a second rendering. Re-read an apparent
     # difference before calling it different; an uncertain side can never prove a difference.
@@ -1935,6 +1983,16 @@ def _read_plain_label(path,spec,closeups=()):
                 if not any(r["status"]=="Inconclusive" for r in rows): break
             except (hosted.RateWait,hosted.Busy): break
             except Exception: continue
+    _rv=(_rmeta or {}).get("rule_version_judged")
+    _now=__import__("checker").RULE_VERSION
+    # Shown to him only when the record says a known, older rule version judged it. A record that predates
+    # this scheme has no version, so the verdicts on the page are simply current: nothing to explain.
+    _stale=bool(_rv) and _rv not in ("unknown",) and _rv!=_now
+    _READ_META["plain"]=_rmeta; _READ_META["stale"]=_stale
+    if _rmeta is not None and _rv!=_now:
+        # The verdicts on this page were just worked out under the current rules. Record that, so the
+        # line explaining the change is shown once and the record never keeps an older rule version.
+        _mark_judged(original,reader_spec,"plain-photo-v1-original",_rmeta,lab)
     return lab,rows
 
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0,stk=None):
@@ -2111,7 +2169,15 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                          +'</p>')
     _unc=[r for r in rows if r.get("field")=="Ingredients" and r["status"]=="Unreadable" and "confidence" in (r.get("note") or "")]
     if _unc: rows=[dict(r,note=r.get("note") or "",fix=r.get("fix") or "") for r in rows]
-    pp=_fold(_photo_panel(rows,lab,L0),T("p_read",L0)) if kind=="image" else ""
+    _meta=_READ_META.get("plain") or {}
+    _ver=""
+    try:
+        import checker as _ck
+        _pl=str(_meta.get("pipeline") or "")
+        # Version strings are ours, not his: they live inside the collapsed technical detail, never in the header.
+        _ver=("قواعد "+str(_ck.RULE_VERSION))+((" · قراءة "+_pl) if _pl and _pl!="unknown" else "")
+    except Exception: pass
+    pp=_fold(_photo_panel(rows,lab,L0)+('<p class=note style="margin:8px 0 0;color:#777">'+html.escape(_ver)+'</p>' if _ver else ""),T("p_read",L0)) if kind=="image" else ""
     try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
     except Exception: cu=""
     try:
@@ -2131,9 +2197,23 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _mix=any(r.get("status")=="Languages" for r in rows)
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
+    _rl=_reader_line(lab["reader"],L0)
+    _ca=_meta.get("captured_at") or 0
+    if _ca:
+        try: _rl+=" · "+("القراءة من " if L0=="ar" else "read on ")+time.strftime("%d/%m/%Y %H:%M",time.localtime(_ca))
+        except Exception: pass
+    elif _meta and "same reading as last time" in (lab.get("reader") or "").lower():
+        # A reading stored before records existed: its age is unknown, so say that rather than nothing.
+        _rl+=" · "+("قراءة قديمة" if L0=="ar" else "an older reading")
+    rules_note=""
+    if _READ_META.get("stale"):
+        rules_note=('<p class=note style="margin:8px 0 0;color:#8a5a00">'
+                    +("الحكم ده اتحسب بقواعد أقدم، واتحدث دلوقتي." if L0=="ar"
+                      else "This verdict was worked out under older rules and has just been updated.")
+                    +'</p>')
     _FOUR=("Match","Different","Missing","Unreadable")
     _cd={k:cnt.get(k,0) for k in _FOUR}
-    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],_cd[k]) for k in _FOUR],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],_cd[k]) for k in _FOUR],rules_note=rules_note,reader=_rl,ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass

@@ -153,7 +153,7 @@ def register(app, d):
     def sidebar_html(active=""):
         try: idx = storage.load_index()
         except Exception: return "<p class=nores>storage unavailable</p>"
-        prods = sorted(idx["products"], key=lambda p: p["name"].lower())
+        prods = sorted(idx.get("products") or [], key=lambda p: (p.get("name") or "").lower())
         names = list(idx.get("depts") or [])
         for p in prods:
             if p.get("dept") and p["dept"] not in names: names.append(p["dept"])
@@ -168,7 +168,7 @@ def register(app, d):
     def get_product(pid):
         for fresh in (True,):          # never a cached index: a check right after a save must see the save
             idx = storage.load_index(fresh=fresh)
-            for p in idx["products"]:
+            for p in (idx.get("products") or []):
                 if p["id"] == pid: return idx, p
         abort(404)
     def furl(path): return "/f/" + path
@@ -351,7 +351,7 @@ def register(app, d):
         mrows = [{"field": "", "en": "", "ar": "", "conf": 1.0} for _ in range(3)]
         cur = (request.args.get("dept") or "").strip()
         if cur not in depts: cur = ""
-        prods = sorted(idx["products"], key=lambda p: p["name"].lower())
+        prods = sorted(idx.get("products") or [], key=lambda p: (p.get("name") or "").lower())
         groups = [{"name": n, "items": [p for p in prods if p.get("dept") == n]} for n in depts]
         body = R("""<div class=card id=depts><h2 style="margin-top:0">{{lt('depts')}}</h2><small>{{lt('dept_first')}}</small>
 <form method=post action=/dept/add style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input type=text name=dname required maxlength=80 placeholder="{{lt('dept_name')}}" style="flex:1;min-width:200px"><button>{{lt('dept_add')}}</button></form>
@@ -374,7 +374,7 @@ def register(app, d):
 
     def _depts(idx):
         names = list(idx.get("depts") or [])
-        for p in idx["products"]:
+        for p in (idx.get("products") or []):
             if p.get("dept") and p["dept"] not in names: names.append(p["dept"])
         return names
 
