@@ -242,7 +242,7 @@ def _evidence_pass(rows,lab,L=None):
 # typed it. Only the label changes: the value, the matching and the comparison all keep his own name.
 _FN_AR={"productname":"الاسم","product":"الاسم","ingredients":"المكونات","ingredient":"المكونات",
 "allergens":"مسببات الحساسية","allergen":"مسببات الحساسية","standard":"المواصفة","standardno":"المواصفة","specification":"المواصفة",
-"origin":"بلد المنشأ","countryoforigin":"بلد المنشأ","madein":"بلد المنشأ",
+"printedcode":"الكود المطبوع","exclusivity":"الحصرية","othertext":"نص إضافي","origin":"بلد المنشأ","countryoforigin":"بلد المنشأ","madein":"بلد المنشأ",
 "shelflife":"مدة الصلاحية","piecesperbox":"عدد القطع","pieces":"عدد القطع","barcode":"الباركود","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
 "priceperkg":"سعر الكيلو","total":"الإجمالي","weight":"الوزن","brand":"المحل / العلامة",
 "productiondate":"تاريخ الإنتاج","expirydate":"تاريخ الانتهاء","expiry":"تاريخ الانتهاء","expirationdate":"تاريخ الانتهاء",
@@ -279,6 +279,13 @@ _NP=[
 (r"^the two reads of this line disagree, so it is not reported as a difference$",lambda m,L=None:"القراءتين للسطر ده مختلفين، فمش بيتحسب فرق"),
 (r"^a separator is missing or added: the reference has (\d+), the label has (\d+)$",lambda m,L=None:f"فاصل ناقص أو زائد: المواصفات فيها {m.group(1)}، والملصق فيه {m.group(2)}"),
 (r"^the E-number differs: (.*)$",lambda m,L=None:"رقم الـE مختلف: "+m.group(1)),
+(r"^the reader combined this line with another field$",lambda m,L=None:"القارئ جمع السطر ده مع بند تاني"),
+(r"^text on the photo did not fit a comparison field$",lambda m,L=None:"النص ده ظاهر في الصورة، والقارئ ما قدرش يربطه ببند للمقارنة"),
+(r"^there is a possible print gap within a word$",lambda m,L=None:"في فراغ محتمل جوّه كلمة في الطباعة"),
+(r"^the label line could not be read clearly$",lambda m,L=None:"السطر ما اتقراش بوضوح من الملصق"),
+(r"^the readings of this line do not agree$",lambda m,L=None:"قراءتا السطر مش متفقتين"),
+(r"^the reference ends in the middle of the tax number$",lambda m,L=None:"النص المرجعي بيقف في نص الرقم الضريبي"),
+(r"^the difference was not confirmed by a second read$",lambda m,L=None:"القراءة التانية ما أكدتش الفرق"),
 (r"^the comparison could not run on this line$",lambda m,L=None:"المقارنة ما اشتغلتش على السطر ده"),
 
 
@@ -1891,15 +1898,48 @@ def _rwtext(code,L):
         _,a,b=code.split(":")
         return ("المواصفة تسرد %s مكونًا والملصق يسرد %s"%(a,b)) if L=="ar" else ("the reference lists %s ingredients and the label lists %s"%(a,b))
     return code
+def _read_plain_label(path,spec,closeups=()):
+    """Target the printed lines independently without giving the photo reader the reference answers."""
+    from checker import PLAIN_FIELD_ORDER, compare_plain_photo
+    reader_spec={"plain_photo":True,"fields":[(name,"","") for name in PLAIN_FIELD_ORDER],"ingredients":[]}
+    original=_upright(path)
+    lab=_cached_read(original,reader_spec,cache_bust="plain-photo-v1-original")
+    rows=compare_plain_photo(spec,lab)
+    # If the photo did not produce a clean line, try a second rendering. Re-read an apparent
+    # difference before calling it different; an uncertain side can never prove a difference.
+    if os.environ.get("AGREE","1")=="1" and any(r["status"] in ("Inconclusive","Unreadable") for r in rows):
+        alt=_prep_route(original,"conditioned")
+        views=[p for p in closeups if p.lower().endswith(_IMG_EXT)]
+        views+=[alt]*3 if alt else []
+        views=[p for p in views if _sha(p)!=_sha(original)][:3]
+        other=[]
+        for attempt,view in enumerate(views,1):
+            try:
+                other.append(_cached_read(_upright(view),reader_spec,cache_bust="plain-photo-v1-second-%d"%attempt))
+                rows=compare_plain_photo(spec,lab,other)
+                if not any(r["status"]=="Inconclusive" for r in rows): break
+            except (hosted.RateWait,hosted.Busy): break
+            except Exception: continue
+    return lab,rows
+
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0,stk=None):
-    if pre:
+    if pre and not spec.get("plain_reference"):
         kind,payload="image",""; lab=pre.get("lab") or {}; limg=pre.get("img") or ""
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
         try: lab=anyfields.split_blocks(lab)
         except Exception: pass
     else:
+        pre=None
         kind,payload=label_input(label_path)
-    if pre:
+    plain_rows=None
+    if kind=="image" and spec.get("plain_reference") and not same_file:
+        source=payload or label_path
+        lab,plain_rows=_read_plain_label(source,spec,(extra or {}).get("photo_closeups",()))
+        shown=_upright(source)
+        data=base64.b64encode(open(shown,"rb").read()).decode()
+        mime="image/png" if shown.endswith(".png") else "image/jpeg"
+        limg=f'<img src="data:{mime};base64,{data}">'
+    elif pre:
         pass
     elif kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec,small_w=small_w)
@@ -1932,8 +1972,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         spec["unclear_fields"],spec["unclear_vals"]=uf,uv
     _L=lang()
     _ov=1.0 if same_file else _text_overlap(spec,lab)
-    rows=compare(spec,lab)
-    if stk:
+    rows=plain_rows if plain_rows is not None else compare(spec,lab)
+    if stk and plain_rows is None:
         try:
             _gen=any((d or {}).get("kind")=="generic" for d in stk.values())
             rows=(anyfields.g_fold if _gen else sticker.fold_rows)(rows,spec,lab,stk,_L)
@@ -1943,7 +1983,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     # Whatever produced these rows (a fold, a sticker sheet, or plain compare on a text label), the language
     # rule and the strict letter-for-letter comparison decide the last word on every row.
     try:
-        rows=anyfields.finalize(rows,spec,lab,_L)
+        if plain_rows is None: rows=anyfields.finalize(rows,spec,lab,_L)
     except Exception:
         rows=[dict(r,status="Unreadable",note="the comparison could not run on this line",fix="") for r in rows] if rows else rows
     # A difference is never reported from one read. Verify candidate Differences with up to three fresh reads.
@@ -2174,6 +2214,9 @@ def check():
             stk={"spec":_g[0],"label":_g[1]}
         for _k in ("spec","label"):
             if paths[_k].lower().endswith(_IMG_EXT) and not stk.get(_k):
+                if _k=="label" and paths.get("spec","").lower().endswith(".txt"):
+                    from checker import plain_reference_rows
+                    if plain_reference_rows(open(paths["spec"],encoding="utf-8-sig").read()): continue
                 try: stk[_k]=sticker.side_cached(paths[_k], extra_paths[0] if (_k=="label" and extra_paths) else None)
                 except (hosted.RateWait,hosted.Busy): raise
                 except Exception: stk[_k]=None
@@ -2199,7 +2242,7 @@ def check():
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
         same=_same_file(sa,la) or _same_picture(sa,la)
         pre=None
-        if extra_paths and not stk.get("label"):
+        if extra_paths and not stk.get("label") and not spec.get("plain_reference"):
             lab0=_cached_read(paths["label"],spec)
             if _empty_reading(lab0): raise RuntimeError(T("lab_empty"))
             _got=1
@@ -2231,7 +2274,7 @@ def check():
             except Exception: _limg=""
             pre={"lab":lab0,"img":_limg}
         try:
-            out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),same_file=same,spec_path=paths["spec"],names=nm,pre=pre,small_w=_lw or 0,stk=stk)
+            out=run_report(paths["label"],spec,srows,sdata_for(paths,srows),extra={"photo_closeups":extra_paths},same_file=same,spec_path=paths["spec"],names=nm,pre=pre,small_w=_lw or 0,stk=stk)
         except RuntimeError as _empty:
             if _small and str(_empty)==T("lab_empty"):
                 return _err_page(T("sm_h"),T("sm_p").replace("{w}",str(_lw)),[T("sm_b1"),T("sm_b2"),T("sm_b3")]),200
