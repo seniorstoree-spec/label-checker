@@ -169,7 +169,7 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"ناقص على الملصق","Unreadable":"مش واضح في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"مش متأكد","Review":"بصّ عليه","Languages":"لغتان مختلفتان"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"مش موجود في اللابل","Unreadable":"مش مقروء في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"مش مقروء في الصورة","Review":"مش مقروء في الصورة","Languages":"لغتان مختلفتان"}
 ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review","Languages":"Different languages"}
 def st_disp(k,L=None):
     L=L or lang()
@@ -926,7 +926,7 @@ REP="""<!doctype html><html lang="{{L}}" dir="{{D}}"><meta charset=utf-8><meta n
 {% for lab,col,c in cnt %}<span style="background:{{col}}">{{lab}}: {{c}}</span>{% endfor %}{% if ev %}<div style="margin-top:9px;font-size:13px;font-weight:600;color:#333">{{ev}}</div>{% endif %}
 
 {% if ul %}<div class=warn>{{ul}}</div>{% endif %}{% if us %}<div class=warn>{{us}}</div>{% endif %}{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}{% if smn %}<div class=warn>{{smn}}</div>{% endif %}</div>
-{% if issues %}<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}{% endif %}{{fold_match|safe}}{{label_only_note|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("p_ref")}}</h3><p class=note style="margin:0 0 6px">{{srt}}</p>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}{{ownnotes|safe}}{{langwarn|safe}}{{legend|safe}}{% if read_fail %}{{rfail|safe}}{% endif %}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
+{{photo_note|safe}}{% if issues %}<h3>{{T("attn")}}</h3>{{tbl(issues,L,True)|safe}}{% endif %}{{fold_match|safe}}{{label_only_note|safe}}</div></div>{% if refs %}<div class=card style="margin-top:16px"><h3>{{T("lib_ref")}} {{pname}}</h3><div class=top>{% for u in refs %}<img src="{{u}}">{% endfor %}</div></div>{% endif %}{% if srows %}<div class=card style="margin-top:16px"><h3>{{T("p_ref")}}</h3><p class=note style="margin:0 0 6px">{{srt}}</p>{% if lr %}<div class=warn style="background:#b71c1c;color:#fff;font-weight:700">{{lr}}</div>{% endif %}<div class=top>{% if sdata %}<div><small>{{T("sr_img")}}</small><br><img src="{{sdata}}"></div>{% endif %}<div style="flex:1;min-width:320px">{{sr|safe}}</div></div></div>{% endif %}{% if mtext %}<div class=card style="margin-top:16px"><h3>{{T("man_ref_t")}}</h3><pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.7;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px">{{mtext}}</pre></div>{% endif %}{{ownnotes|safe}}{{langwarn|safe}}{{legend|safe}}{% if read_fail %}{{rfail|safe}}{% endif %}<script>(function(){const f=document.getElementById('cuf');if(!f)return;
 f.addEventListener('submit',async e=>{e.preventDefault();const inp=document.getElementById('cuin'),btn=document.getElementById('cub');const file=inp&&inp.files&&inp.files[0];if(!file)return;btn.disabled=true;
 const fd=new FormData(f);let sent=0;
 try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
@@ -2063,6 +2063,22 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
     cnt["Review"]=sum(1 for r in rows if r.get("review") or r["status"]=="Review")
     issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
+    _photo=[r for r in issues if r["status"] in ("Review","Unreadable","Inconclusive","Languages")]
+    issues=[r for r in issues if r not in _photo]
+    photo_note=""
+    if _photo:
+        _pf=[]
+        for r in _photo:
+            _n=tfield(r["field"],L0)
+            if _n not in _pf: _pf.append(_n)
+        _list="، ".join(_pf)
+        photo_note=('<div class=warn style="border-inline-start:6px solid #6a1b9a;margin:0 0 14px">'
+                    +("<b>الصورة مش واضحة كفاية.</b> السطور دي مش مقروءة: "+_list
+                      +". دي مش مشكلة في الملصق. قرّب الكاميرا، خلّي الملصق مالي الكادر، وصوّر تاني في نور عادي من غير فلاش."
+                      if L0=="ar" else
+                      "<b>The photo is not clear enough.</b> These lines could not be read: "+_list
+                      +". This is not a problem with the label. Move closer, fill the frame with the label, and take the photo again in plain light without flash.")
+                    +'</div>')
     _lab_only=[r for r in issues if r["status"]=="Missing" and (r.get("spec") or "\u2014")=="\u2014"]
     issues=[r for r in issues if r not in _lab_only]
     _sev={"Different":0,"Missing":2}
@@ -2101,7 +2117,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _mix=any(r.get("status")=="Languages" for r in rows)
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
-    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],cnt.get(k,0)) for k in COL if k!="Reference" or cnt.get(k,0)],reader=_reader_line(lab["reader"],L0),ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass
