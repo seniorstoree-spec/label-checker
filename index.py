@@ -281,7 +281,10 @@ _NP=[
 (r"^the E-number differs: (.*)$",lambda m,L=None:"رقم الـE مختلف: "+m.group(1)),
 (r"^the reader combined this line with another field$",lambda m,L=None:"القارئ جمع السطر ده مع بند تاني"),
 (r"^text on the photo did not fit a comparison field$",lambda m,L=None:"النص ده ظاهر في الصورة، والقارئ ما قدرش يربطه ببند للمقارنة"),
-(r"^there is a possible print gap within a word$",lambda m,L=None:"في فراغ محتمل جوّه كلمة في الطباعة"),
+(r"^the words and numbers are the same; only a punctuation mark differs: (.*)$",lambda m,L=None:"الكلام والأرقام زي بعض؛ اللي مختلف علامة ترقيم بس: "+m.group(1).replace("(nothing)","مش ظاهر")),
+(r"^the words are the same; only a space differs: (.*)$",lambda m,L=None:"الكلام زي بعض؛ اللي مختلف مسافة بس: "+m.group(1).replace("(nothing)","مش ظاهر")),
+(r"^the difference: (.*)$",lambda m,L=None:"الفرق: "+m.group(1).replace("(nothing)","غير موجود")),
+(r"^a word in this line is not complete in the photo, so the printed text cannot be confirmed$",lambda m,L=None:"في كلمة في السطر ده ناقصة في الصورة، فمش ممكن نتأكد المطبوع إيه"),
 (r"^the label line could not be read clearly$",lambda m,L=None:"السطر ما اتقراش بوضوح من الملصق"),
 (r"^the readings of this line do not agree$",lambda m,L=None:"قراءتا السطر مش متفقتين"),
 (r"^the reference ends in the middle of the tax number$",lambda m,L=None:"النص المرجعي بيقف في نص الرقم الضريبي"),
@@ -1907,7 +1910,7 @@ def _read_plain_label(path,spec,closeups=()):
     rows=compare_plain_photo(spec,lab)
     # If the photo did not produce a clean line, try a second rendering. Re-read an apparent
     # difference before calling it different; an uncertain side can never prove a difference.
-    if os.environ.get("AGREE","1")=="1" and any(r["status"] in ("Inconclusive","Unreadable") for r in rows):
+    if os.environ.get("AGREE","1")=="1" and any(r["status"] in ("Inconclusive","Unreadable","Review") for r in rows):
         alt=_prep_route(original,"conditioned")
         views=[p for p in closeups if p.lower().endswith(_IMG_EXT)]
         views+=[alt]*3 if alt else []
