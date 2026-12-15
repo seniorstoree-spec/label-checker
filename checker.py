@@ -440,12 +440,15 @@ def _is_pieces_value(t):
     if re.search(_PIECES_RE,t,re.I): return True
     return bool(re.match(r"^\s*\(?\s*\d+\s*(?:\u0642\u0637\u0639\u0647|\u0642\u0637\u0639\u0629|\u062d\u0628\u0647|\u062d\u0628\u0629|pcs|pieces?)\b",t,re.I))
 _CANON=[("name",["الاسم","اسم","product name","name","product","الصنف"]),
- ("ingredients",["المكونات","مكونات","ingredients","ingredient"]),
+ ("ingredients",["المكونات","مكونات","ingredients","ingredient","ingrédients","ingrédient"]),
  ("allergens",["مسببات الحساسية","مسببات الحساسيه","الحساسية","allergens","allergen"]),
  ("net",["الوزن الصافي","الوزن الصافى","وزن صافي","الوزن","net weight","net wt","weight"]),
  ("mfg",["تاريخ الانتاج","تاريخ الإنتاج","تاريخ التصنيع","manufacturing date","production date","mfg date","mfg","dom"]),
  ("exp",["تاريخ الانتهاء","تاريخ انتهاء الصلاحية","expiry date","expiration date","best before","exp date","exp"]),
- ("shelf",["مدة الصلاحية","مده الصلاحيه","الصلاحية","shelf life","shelf","validity"]),
+ ("shelf",["مدة الصلاحية","مده الصلاحيه","الصلاحية","shelf life","shelf","validity","valid","valable","validité"]),
+ ("storage",["storage","storage information","stockage","information de stockage","conservation","conditions de conservation"]),
+ ("origin",["بلد المنشأ","بلد المنشا","المنشأ","origin","country of origin","made in","fabriqué en","fabrique en","origine"]),
+ ("pieces",["عدد القطع","عدد القطع داخل العبوة","pieces per box","pieces","pcs per box","count","pièces","piece"]),
  ("barcode",["الباركود","باركود","barcode","bar code","ean","gtin"]),
  ("pieces",["عدد القطع","عدد القطع داخل العبوة","pieces per box","pieces","pcs per box","count"]),
  ("standard",["المواصفة","المواصفه","standard","specification","standard no"]),
@@ -536,26 +539,41 @@ def _field_rows(rows,free=False):
         if not line: continue
         if not free:
             out.append([line]+[""]*(max(len(r),1)-1)); continue
-        head=line.split(":",1)[0]
-        if ":" in line and len(head)<=45 and "(" not in head:
-            out.append([head.strip(),line.split(":",1)[1].strip()]); continue
-        if len(line)<=24 and _is_ing(line): section="Ingredient"; out.append(["Ingredient",""]); continue
-        if len(line)<=24 and re.search(r"يحتوي|يحتوى|allergen",line): section="Allergens"; out.append(["Allergens",""]); continue
-        n+=1; nm="Line %d"%n
-        if re.search(r"يحتوي|يحتوى|allergen",line): nm="Allergens"
-        elif re.search(r"م\s*\.?\s*ق\s*\.?\s*م|EOS|\bstandard\b|مواصفة|قياسي",line,re.I) or re.match(r"^\s*\d{3,4}\s*/",line): nm="Standard"
-        elif re.search(r"صنع\s*(في|فى)|منتج\s*(في|فى)|made in|product of|origin",line,re.I): nm="Origin"
-        elif section: nm=section
-        elif n==1: nm="Product name"
-        out.append([nm,line])
+        # A line may be bilingual, separated by a slash. Split only when each side is independently
+        # classifiable as a different language; keep each printed line separate and unmodified.
+        halves=re.split(r"\s+\/\s+",line,maxsplit=1)
+        if len(halves)==2:
+            import langkit as _lkpair
+            sublines=halves if _lkpair.lang_of(halves[0])!=_lkpair.lang_of(halves[1]) else [line]
+        else: sublines=[line]
+        for subline in sublines:
+            subline=subline.strip()
+            head=subline.split(":",1)[0]
+            if ":" in subline and len(head)<=45 and "(" not in head:
+                out.append([head.strip(),subline.split(":",1)[1].strip()]); continue
+            n+=1
+            import langkit as _lkline
+            lang=_lkline.lang_of(subline)
+            if _is_ing(head) or re.search(r"\bingr[eé]dients?\b",subline,re.I): nm="Ingredients"
+            elif re.search(r"يحتوي|يحتوى|allergen",subline,re.I): nm="Allergens"
+            elif re.search(r"م\s*\.?\s*ق\s*\.?\s*م|EOS|\bstandard\b|مواصفة|قياسي|\bnorme\b",subline,re.I) or re.match(r"^\s*\d{3,4}\s*/",subline): nm="Standard"
+            elif re.search(r"صنع\s*(في|فى)|منتج\s*(في|فى)|made in|product of|origin|fabriqu[eé] en|\borigine\b",subline,re.I): nm="Origin"
+            elif re.search(r"\bstorage\b|\bstockage\b|\bconservation\b",subline,re.I): nm="Storage information" if lang=="en" else "Information de stockage"
+            elif re.search(r"\bvalid\b|\bvalable\b|\bshelf life\b|\bvalidity\b",subline,re.I): nm="Validity" if lang=="en" else "Validité"
+            elif re.search(r"\bpieces?\b|\bpi[eè]ces?\b|\bpcs\b",subline,re.I): nm="Pieces" if lang=="en" else "Pièces"
+            elif section: nm=section
+            elif n==1: nm="Product name"
+            else: nm="Line %d"%n
+            out.append([nm,subline])
     fin=[]
     for row in out:                       # one ingredient list, however many lines carried it
         nm=row[0]; val=row[1] if len(row)>1 else ""
         if len(row)<=2 and _is_ing(nm):
-            for x in fin:
-                if len(x)<=2 and _is_ing(x[0]):
-                    if val: x[1]=((x[1]+" ، "+val) if x[1] else val)
-                    break
+            import langkit as _lking
+            lang=_lking.lang_of(val or "")
+            prior=next((x for x in fin if len(x)<=2 and _is_ing(x[0]) and _lking.lang_of(x[1] or "")==lang),None)
+            if prior is not None:
+                if val: prior[1]=((prior[1]+" ، "+val) if prior[1] else val)
             else: fin.append([nm,val])
         else: fin.append(row)
     return fin
@@ -598,9 +616,14 @@ def parse_label_file(path):
         if not f or not (en or ar): continue
         en,ar=_script_value(en,ar)
         if _is_ing(f):
-            if en: ing["en"]+=split_ing(en)
-            if ar: ing["ar"]+=split_ing(ar)
+            for value in (en,ar):
+                if not value: continue
+                import langkit as _lkv
+                language=_lkv.lang_of(value)
+                slot=language if language in ("ar","fr") else "en"
+                ing.setdefault(slot,[]).extend(split_ing(value))
             continue
+        if en and not ar and __import__("langkit").lang_of(en)=="fr": en,ar="",en
         cur=fields.get(f)
         if cur is None: fields[f]={"en":(en,1.0),"ar":(ar,1.0)}
         else:
@@ -613,7 +636,7 @@ def parse_label_file(path):
                 n=2
                 while (f+" "+str(n)) in fields: n+=1
                 fields[f+" "+str(n)]={"en":(en,1.0),"ar":(ar,1.0)}
-    if not fields and not ing["en"] and not ing["ar"]: raise EmptyExtract("label")
+    if not fields and not any(ing.values()): raise EmptyExtract("label")
     return {"fields":fields,"ingredients":ing,"text":_full,"reader":"قراءة مباشرة من الملف / direct file read (nothing guessed)"}
 _UNIT_WORDS={"\u0634\u0647\u0648\u0631":"month","\u0634\u0647\u0631":"month","\u0627\u0634\u0647\u0631":"month","\u0623\u0634\u0647\u0631":"month","month":"month","months":"month",
 "\u064a\u0648\u0645":"day","\u0627\u064a\u0627\u0645":"day","\u0623\u064a\u0627\u0645":"day","day":"day","days":"day",
@@ -766,32 +789,39 @@ def compare(spec,lab):
         # each side only ever meets text in its own language.
         _pairs=[]
         try:
-            _lfd=_lab_field(lab,f) or {}
             _docs=_DOC_LANGS if "_DOC_LANGS" in globals() else []
-            _sides=[]
-            for _slot in ("en","ar"):
-                _v,_c=_lfd.get(_slot,(None,0.0))
-                if _v: _sides.append((_slot,_v,_c))
-            if _sides:
-                _seenl=set()
-                for _slot,_v,_c in _sides:
+            _target=_ckey(f)
+            _candidates=[]
+            for _name,_values in ((lab or {}).get("fields") or {}).items():
+                if not isinstance(_values,dict): continue
+                if _name==f or _fkey(_name)==_fkey(f) or (_target and _ckey(_name)==_target):
+                    _candidates.append((_name,_values))
+            _seenl=set()
+            for _name,_lfd in _candidates:
+                for _slot in ("en","ar"):
+                    _cell=_lfd.get(_slot) or (None,0.0)
+                    _v,_c=_cell if isinstance(_cell,(tuple,list)) else (_cell,1.0)
+                    if not _v: continue
                     _dl=_label_lang(_v,_slot,_docs)
                     if _dl in _seenl: continue
                     _seenl.add(_dl)
-                    if _dl=="ar": _sv=ar
-                    elif _dl=="en": _sv=en
-                    else:
-                        _sv=None
+                    _sv=None
+                    for _cand in (en,ar):
+                        if _cand and _dl in str(_label_lang(_cand,None,_docs)).split("/"):
+                            _sv=_cand; break
+                    if _dl not in ("ar","en"):
                         for _cand in (en,ar):
-                            if _cand and _dl in str(_label_lang(_cand,None,_docs)).split("/"): _sv=_cand; break
-                    _pairs.append((_dl,_sv,_v,_c))
+                            if _cand and __import__("langkit").lang_of(_cand)==_dl: _sv=_cand; break
+                    _pairs.append((_dl,_sv,_v,_c,_name))
         except Exception:
             _pairs=[]
         if not _pairs:
-            _pairs=[("en",en,None,None),("ar",ar,None,None)]
-        for lang,sv,_lv0,_lc0 in _pairs:
+            _pairs=[("en",en,None,None,f),("ar",ar,None,None,f)]
+        for lang,sv,_lv0,_lc0,*_rest in _pairs:
             if sv is None:
-                rows.append(dict(field=f,lang=lang,spec="\u2014",label=_lv0 or "\u2014",status="Languages",note="",fix=""))
+                _line_name=_rest[0] if _rest else f
+                rows.append(dict(field=_line_name,lang=lang,spec="—",label=_lv0 or "—",status="Missing",
+                                 note="only on the label: the reference has no line in this language",fix="",conf=_lc0))
                 continue
             sv=strip_pfx(sv)
             if not sv: continue
@@ -875,13 +905,13 @@ def compare(spec,lab):
     o=_lab_field(lab,next((f for f,_,_ in spec["fields"] if "origin" in f.lower() or "منشأ" in f),""))
     if o.get("en") and o.get("ar") and o["ar"][1] is not None and o["ar"][1]>=.6 and o["en"][1]>=.6 and o["en"][0] and o["ar"][0]:
         e="egypt" in o["en"][0].lower(); a="مصر" in o["ar"][0]
-        if e!=a:
+        if e!=a and __import__("langkit").lang_of(o["ar"][0])=="ar":
             for r in rows:
-                if "origin" in r["field"].lower(): r["note"]=f"English and Arabic origin lines disagree (EN: {o['en'][0]}, AR: {o['ar'][0]})"
+                if "origin" in r["field"].lower() and r.get("lang")=="ar": r["note"]=f"English and Arabic origin lines disagree (EN: {o['en'][0]}, AR: {o['ar'][0]})"
     pairs=spec["ingredients"]
     if pairs:
-        _lab_langs=[_l for _l in ("en","ar") if any((x or "").strip() for x in (lab["ingredients"].get(_l) or []))]
-        for lang in ("en","ar"):
+        _lab_langs=[_l for _l in ("en","ar","fr") if any((x or "").strip() for x in (lab["ingredients"].get(_l) or []))]
+        for lang in ("en","ar","fr"):
             s_parts=[(p.get(lang) or "").strip() for p in pairs if (p.get(lang) or "").strip()]
             if not s_parts: continue
             if _lab_langs and lang not in _lab_langs: continue     # the label does not print this language

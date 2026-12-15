@@ -103,8 +103,8 @@ TX={
 "hosted":("Hosted vision model","نموذج رؤية مستضاف"),
 "ev_ok":("Ingredients: two reads by the same reader, and only the words both produced were compared · every other field: one reading","المكونات: قراءتين لنفس القارئ، واتقارن بس الكلام اللي اتفقوا عليه · باقي الحقول: قراءة واحدة"),
 "ev_one":("Ingredients: one reading only, so a difference on this line would not be confirmed - a line whose two sides read the same stands as compared · every other field: one reading","المكونات: قراءة واحدة بس، فأي فرق على السطر ده مش هيتأكد — والسطر اللي طرفيه بيقولوا نفس الكلام بيتقارن عادي · باقي الحقول: قراءة واحدة"),
-"inc_absent":("The second reading of the ingredients did not come back, so this line is not confirmed. The words above come from one reading.","القراءة التانية للمكونات مش رجعت، فالسطر ده مش مؤكد. الكلمات اللي فوق من قراءة واحدة."),
-"inc_thin":("The second reading of the ingredients came back too thin to count as a second opinion, so this line is not confirmed.","القراءة التانية للمكونات رجعت ناقصة إنها تتحسب رأي تاني، فالسطر ده مش مؤكد."),
+"inc_absent":("The second reading failed three times, so this line is not confirmed. The words above come from one reading.","القراءة التانية فشلت ٣ مرات، فالسطر ده غير حاسم. الكلمات اللي فوق من قراءة واحدة."),
+"inc_thin":("The second reading failed three times, so this line is not confirmed. The words above come from one reading.","القراءة التانية فشلت ٣ مرات، فالسطر ده غير حاسم. الكلمات اللي فوق من قراءة واحدة."),
 "one_read_note":("This line rests on one reading: the second reading of this photo did not come back. The two sides read the same, so there is no difference here to confirm.","السطر ده قائم على قراءة واحدة: القراءة التانية للصورة مش رجعت. الطرفين بيقولوا نفس الكلام، فمفيش فرق هنا محتاج تأكيد."),
 "ev1":("one reading","قراءة واحدة"),
 "ev2":("two readings","قراءتين"),
@@ -1079,7 +1079,7 @@ def _read_score(lab):
     nw=sum(len((x or "").split()) for x in ing)
     return nf*20+nw
 READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
-def _read_once(path,spec):
+def _read_once(path,spec,cache_bust=""):
     """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
     routes=_prep(path)
     want=request.args.get("route") or request.form.get("route")
@@ -1091,7 +1091,7 @@ def _read_once(path,spec):
     best=None; best_score=-1; best_name=""; last=None
     for name,rp in routes:
         if best is not None and time.time()-t0>18: break
-        try: lab=_cached_read(rp,spec)
+        try: lab=_cached_read(rp,spec,cache_bust=(str(cache_bust)+":"+name if cache_bust else ""))
         except Exception as e:
             last=e; continue
         sc=_read_score(lab)
@@ -1597,13 +1597,28 @@ def _read_best(path,spec,small_w=0):
     # opinion at native size, and a word survives only when both produced it. Measured on his carton: 45 words
     # agreed, 43 right. The warped copy is never a vote - it shares the reader's bias.
     if os.environ.get("AGREE","1")=="1":
+        last_state={"state":"absent","why":"no copy"}
         try:
             alt=_prep_route(path,"conditioned")
             if alt:
-                lab2=_cached_read(alt,spec)
-                lab=_agree_merge(lab,lab2)
-            else: lab["second_read"]={"state":"absent","why":"no copy"}
-        except Exception: lab["second_read"]={"state":"absent","why":"read failed"}
+                for attempt in range(1,4):
+                    try:
+                        lab2=_cached_read(alt,spec,cache_bust="agree_retry_%d"%attempt)
+                        candidate=_agree_merge(dict(lab),lab2)
+                        state=(candidate.get("second_read") or {}).get("state") or "absent"
+                        if state=="ok":
+                            candidate["second_read"]["attempts"]=attempt
+                            lab=candidate
+                            break
+                        last_state=candidate.get("second_read") or {"state":"absent"}
+                    except Exception as exc:
+                        last_state={"state":"absent","why":type(exc).__name__}
+                else:
+                    lab["second_read"]={"state":"failed_three","attempts":3,"last_state":last_state.get("state","absent")}
+            else:
+                lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent"}
+        except Exception as exc:
+            lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent","why":type(exc).__name__}
     return lab
 
 def _photo_panel(rows,lab,L):
@@ -1839,13 +1854,13 @@ def spec_store(path,rows,total=0):
         import storage
         storage.put(_spec_key(path),json.dumps({"rows":rows,"total":total},ensure_ascii=False).encode("utf-8"),"application/json")
     except Exception: pass
-def _cached_read(path,spec):
+def _cached_read(path,spec,cache_bust=""):
     """Read a label image once per file content, so checking the same photo twice gives the same reading."""
     import storage
     key=None
     try:
         sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
-        key="rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")).encode()).hexdigest()[:12])
+        key="rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")+str(cache_bust)).encode()).hexdigest()[:12])
         raw=storage.get(key)
         if raw:
             d=json.loads(raw.decode("utf-8"))
@@ -1923,35 +1938,37 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         rows=anyfields.finalize(rows,spec,lab,_L)
     except Exception:
         rows=[dict(r,status="Unreadable",note="the comparison could not run on this line",fix="") for r in rows] if rows else rows
-    # A difference is never reported from one read. Every row that came out different is read a second time
-    # from the same photo; when the two reads disagree with each other, the line is unread, not different.
+    # A difference is never reported from one read. Verify candidate Differences with up to three fresh reads.
     try:
         _sec=[r for r in rows if r.get("needs_second") and r.get("status")=="Different"]
         if _sec and kind=="image" and label_path:
             import langkit as _lkss
-            _lab2=_read_once(_upright(label_path),spec)
-            _l2=anyfields.g_lab_of(_lab2) if _lab2 else {}
-            _f2=(_l2 or {}).get("fields") or {}
-            _c2=(_l2 or {}).get("canon") or {}
+            _confirmed=set()
+            for _attempt in range(1,4):
+                try: _lab2=_read_once(_upright(label_path),spec,cache_bust="difference_retry_%d"%_attempt)
+                except Exception: continue
+                _l2=anyfields.g_lab_of(_lab2) if _lab2 else {}
+                _f2=(_l2 or {}).get("fields") or {}; _c2=(_l2 or {}).get("canon") or {}
+                for r in _sec:
+                    if id(r) in _confirmed: continue
+                    _nm=next((_n for _n in _f2 if anyfields._nname(_n)==anyfields._nname(r.get("field") or "")),None)
+                    if not _nm:
+                        _cc=(spec.get("canon") or {}).get(r.get("field") or "")
+                        if _cc: _nm=next((_n for _n,_cn in _c2.items() if _cn==_cc),None)
+                    if not _nm: continue
+                    _v2=(_f2.get(_nm) or {}).get("en") or (_f2.get(_nm) or {}).get("ar") or (None,0)
+                    _v2=_v2[0] if isinstance(_v2,tuple) else _v2
+                    if _v2 and _lkss.norm(_v2)==_lkss.norm(r.get("label") or ""):
+                        r.pop("needs_second",None); _confirmed.add(id(r))
             for r in _sec:
-                _nm=None
-                for _n,_v in _f2.items():
-                    if anyfields._nname(_n)==anyfields._nname(r.get("field") or ""): _nm=_n; break
-                if not _nm:
-                    _cc=(spec.get("canon") or {}).get(r.get("field") or "")
-                    if _cc:
-                        for _n,_cn in _c2.items():
-                            if _cn==_cc: _nm=_n; break
-                if not _nm: continue
-                _v2=(_f2.get(_nm) or {}).get("en") or (_f2.get(_nm) or {}).get("ar") or (None,0)
-                _v2=_v2[0] if isinstance(_v2,tuple) else _v2
-                if not _v2: continue
-                if _lkss.norm(_v2) != _lkss.norm(r.get("label") or ""):
-                    r.update(status="Unreadable", note="the two reads of this line disagree, so it is not reported as a difference", fix="Take a closer photo of this line")
-                else:
-                    r.pop("needs_second", None)
+                if id(r) not in _confirmed:
+                    r.update(status="Inconclusive",note="The second read failed three times, so this line is not confirmed.",fix="")
+                    r.pop("hl_ref",None); r.pop("hl_lab",None); r.pop("needs_second",None)
     except Exception:
-        pass
+        for r in rows:
+            if r.get("needs_second"):
+                r.update(status="Inconclusive",note="The second read failed three times, so this line is not confirmed.",fix="")
+                r.pop("needs_second",None)
     # Text similarity is never proof that the two uploads are one document. Only the file check and the
     # picture-identity check above may skip the comparison; when the words look alike the page says so
     # neutrally and the comparison stays visible.
