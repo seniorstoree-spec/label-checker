@@ -1969,9 +1969,12 @@ def _read_plain_label(path,spec,closeups=()):
             except (hosted.RateWait,hosted.Busy): break
             except Exception: continue
     _rv=(_rmeta or {}).get("rule_version_judged")
-    _stale=bool(_rv) and _rv not in ("unknown",) and _rv!=__import__("checker").RULE_VERSION
+    _now=__import__("checker").RULE_VERSION
+    # Shown to him only when the record says a known, older rule version judged it. A record that predates
+    # this scheme has no version, so the verdicts on the page are simply current: nothing to explain.
+    _stale=bool(_rv) and _rv not in ("unknown",) and _rv!=_now
     _READ_META["plain"]=_rmeta; _READ_META["stale"]=_stale
-    if _stale:
+    if _rmeta is not None and _rv!=_now:
         # The verdicts on this page were just worked out under the current rules. Record that, so the
         # line explaining the change is shown once and the record never keeps an older rule version.
         _mark_judged(original,reader_spec,"plain-photo-v1-original",_rmeta,lab)
@@ -2177,6 +2180,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     if _ca:
         try: _rl+=" · "+("القراءة من " if L0=="ar" else "read on ")+time.strftime("%d/%m/%Y %H:%M",time.localtime(_ca))
         except Exception: pass
+    elif _meta and "same reading as last time" in (lab.get("reader") or "").lower():
+        # A reading stored before records existed: its age is unknown, so say that rather than nothing.
+        _rl+=" · "+("قراءة قديمة" if L0=="ar" else "an older reading")
     try:
         import checker as _ck
         _rl+=" · "+("قواعد "+str(_ck.RULE_VERSION)+" · قراءة "+str(_meta.get("pipeline") or "?"))
