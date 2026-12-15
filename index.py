@@ -2154,7 +2154,15 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                          +'</p>')
     _unc=[r for r in rows if r.get("field")=="Ingredients" and r["status"]=="Unreadable" and "confidence" in (r.get("note") or "")]
     if _unc: rows=[dict(r,note=r.get("note") or "",fix=r.get("fix") or "") for r in rows]
-    pp=_fold(_photo_panel(rows,lab,L0),T("p_read",L0)) if kind=="image" else ""
+    _meta=_READ_META.get("plain") or {}
+    _ver=""
+    try:
+        import checker as _ck
+        _pl=str(_meta.get("pipeline") or "")
+        # Version strings are ours, not his: they live inside the collapsed technical detail, never in the header.
+        _ver=("قواعد "+str(_ck.RULE_VERSION))+((" · قراءة "+_pl) if _pl and _pl!="unknown" else "")
+    except Exception: pass
+    pp=_fold(_photo_panel(rows,lab,L0)+('<p class=note style="margin:8px 0 0;color:#777">'+html.escape(_ver)+'</p>' if _ver else ""),T("p_read",L0)) if kind=="image" else ""
     try: cu=_cu_card(spec,lab,names,L0) if (kind=="image" and not pre) else ""
     except Exception: cu=""
     try:
@@ -2175,7 +2183,6 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
     _rl=_reader_line(lab["reader"],L0)
-    _meta=_READ_META.get("plain") or {}
     _ca=_meta.get("captured_at") or 0
     if _ca:
         try: _rl+=" · "+("القراءة من " if L0=="ar" else "read on ")+time.strftime("%d/%m/%Y %H:%M",time.localtime(_ca))
@@ -2183,11 +2190,6 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     elif _meta and "same reading as last time" in (lab.get("reader") or "").lower():
         # A reading stored before records existed: its age is unknown, so say that rather than nothing.
         _rl+=" · "+("قراءة قديمة" if L0=="ar" else "an older reading")
-    try:
-        import checker as _ck
-        _pl=str(_meta.get("pipeline") or "")
-        _rl+=" · "+("قواعد "+str(_ck.RULE_VERSION))+((" · قراءة "+_pl) if _pl and _pl!="unknown" else "")
-    except Exception: pass
     rules_note=""
     if _READ_META.get("stale"):
         rules_note=('<p class=note style="margin:8px 0 0;color:#8a5a00">'
