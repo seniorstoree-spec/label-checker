@@ -102,9 +102,10 @@ TX={
 "nokey_p":("Nothing is wrong with your label. This copy cannot read a photo until a reader key is added to it. The main app reads photos normally.","مفيش أي مشكلة في الملصق بتاعك. النسخة دي مش بتقرا صور لحد ما يتضاف لها مفتاح قارئ. النسخة الأساسية بتقرا الصور عادي."),
 "hosted":("Hosted vision model","نموذج رؤية مستضاف"),
 "ev_ok":("Ingredients: two reads by the same reader, and only the words both produced were compared · every other field: one reading","المكونات: قراءتين لنفس القارئ، واتقارن بس الكلام اللي اتفقوا عليه · باقي الحقول: قراءة واحدة"),
-"ev_one":("Ingredients: not confirmed, the second reading is missing or too thin · every other field: one reading","المكونات: غير حاسم، القراءة التانية مش رجعت أو مش كفاية · باقي الحقول: قراءة واحدة"),
+"ev_one":("Ingredients: one reading only, so a difference on this line would not be confirmed - a line whose two sides read the same stands as compared · every other field: one reading","المكونات: قراءة واحدة بس، فأي فرق على السطر ده مش هيتأكد — والسطر اللي طرفيه بيقولوا نفس الكلام بيتقارن عادي · باقي الحقول: قراءة واحدة"),
 "inc_absent":("The second reading of the ingredients did not come back, so this line is not confirmed. The words above come from one reading.","القراءة التانية للمكونات مش رجعت، فالسطر ده مش مؤكد. الكلمات اللي فوق من قراءة واحدة."),
 "inc_thin":("The second reading of the ingredients came back too thin to count as a second opinion, so this line is not confirmed.","القراءة التانية للمكونات رجعت ناقصة إنها تتحسب رأي تاني، فالسطر ده مش مؤكد."),
+"one_read_note":("This line rests on one reading: the second reading of this photo did not come back. The two sides read the same, so there is no difference here to confirm.","السطر ده قائم على قراءة واحدة: القراءة التانية للصورة مش رجعت. الطرفين بيقولوا نفس الكلام، فمفيش فرق هنا محتاج تأكيد."),
 "ev1":("one reading","قراءة واحدة"),
 "ev2":("two readings","قراءتين"),
 "sm_same":("The two files read as {p}% the same words. That is not proof they are the same file, so the comparison below is shown as it is.","الملفين فيهم نفس الكلام تقريبًا ({p}٪). ده مش دليل إنهم نفس الملف، فالمقارنة تحت ظاهرة زي ما هي."),
@@ -199,26 +200,40 @@ def _reader_line(rd,L=None):
     if "same file as the spec" in low: bits.append("نفس صورة المواصفة")
     if "close-up" in low or "قريبة" in rd: bits.append("قراءة قريبة إضافية")
     return " · ".join(bits)
+def _is_ing_row(r):
+    """Is this row the ingredients line? Recognised by what the row is, not by the exact English or Arabic
+    spelling of its name: the same printed line read in French and in English has to get the same treatment.
+    Before this, a row named "Ingredients" was held to the two-reading rule while its French twin, named
+    "Ingrédients", was not - so one language of one printed line was a match and the other was left unconfirmed."""
+    try:
+        from checker import _is_ing as _ck_is_ing
+        return bool(_ck_is_ing(r.get("field") or ""))
+    except Exception:
+        return (r.get("field") or "") in ("Ingredients","المكونات")
 def _evidence_pass(rows,lab,L=None):
-    """Which rows rest on two independent readings and which on one. The ingredients line is the only line two
-    readings cover. When the second reading is missing, empty or too thin to stand as a second opinion, the
-    ingredients comparison is not confirmed: it is marked inconclusive, never left as a silent pass or a silent
-    difference. Every other field is read once, and now says so."""
+    """Which rows rest on two independent readings and which on one. The ingredients line is the one line two
+    readings cover, in every language it is printed in. When the second reading is missing, empty or too thin
+    to stand as a second opinion, an ingredients row that carries a difference is not confirmed: it is marked
+    inconclusive, never left as a silent difference. A row whose two sides read the same is not turned into a
+    non-verdict: nothing was guessed, it stands as compared, and it says which reading it rests on. Every other
+    field is read once, and now says so."""
     L=L or lang()
     st=(lab or {}).get("second_read") or {}
     state=st.get("state") or "absent"
-    ing=("Ingredients","المكونات")
     out=[]
     for r in rows:
         r=dict(r)
-        if r.get("field") in ing:
+        if _is_ing_row(r):
             if state=="ok": r["ev"]="double"
             else:
                 r["ev"]="single"
-                if r.get("status")!="Unreadable":
-                    r["status"]="Inconclusive"
-                    r["note"]=T("inc_thin" if state=="thin" else "inc_absent",L)
-                    r["fix"]=""; r.pop("hl_ref",None); r.pop("hl_lab",None)
+                if r.get("status") in ("Different","Missing","Unreadable"):
+                    if r.get("status")!="Unreadable":
+                        r["status"]="Inconclusive"
+                        r["note"]=T("inc_thin" if state=="thin" else "inc_absent",L)
+                        r["fix"]=""; r.pop("hl_ref",None); r.pop("hl_lab",None)
+                elif not r.get("note"):
+                    r["note"]=T("one_read_note",L)
         else: r["ev"]="single"
         if r.get("status") not in ("Match","Reference","Spelling") or r.get("review_words"): r["review"]=True
         out.append(r)
