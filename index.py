@@ -2068,11 +2068,13 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     photo_note=""
     if _photo:
         _by={"blind":[],"ink":[],"dis":[]}
+        _seen=[]
         for r in _photo:
             _nt=r.get("note") or ""
             _k="ink" if "not complete in the photo" in _nt else ("dis" if "do not agree" in _nt else "blind")
             _n=tfield(r["field"],L0)
-            if _n not in _by[_k]: _by[_k].append(_n)
+            if _n in _seen: continue
+            _seen.append(_n); _by[_k].append(_n)
         _sep="، " if L0=="ar" else ", "
         _lines=[]
         if _by["blind"]:
@@ -2092,6 +2094,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         cnt["Unreadable"]=len(_allf)
     _lab_only=[r for r in issues if r["status"]=="Missing" and (r.get("spec") or "\u2014")=="\u2014"]
     issues=[r for r in issues if r not in _lab_only]
+    if _lab_only: cnt["Missing"]=max(0,cnt.get("Missing",0)-len(_lab_only))
     _sev={"Different":0,"Missing":2}
     issues.sort(key=lambda r:_sev.get(r["status"],1))
     _matches=[r for r in rows if r["status"]=="Match"]
