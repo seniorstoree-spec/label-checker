@@ -523,7 +523,13 @@ def _value_cmp(a,b):
     ta,tb=_toks(a2),_toks(b2)
     if ta and ta==tb: return "same","same words in a different order"
     if ta and tb and len(ta)==len(tb):
-        if all(x==y or difflib.SequenceMatcher(None,x,y).ratio()>=0.8 for x,y in zip(ta,tb)):
+        # A word may be spelled slightly differently; a number may not. A digit that is added, dropped or
+        # changed is a different value, never spelling noise.
+        def _tok_same(x,y):
+            if x==y: return True
+            if re.search(r"\d",x) or re.search(r"\d",y): return False
+            return difflib.SequenceMatcher(None,x,y).ratio()>=0.8
+        if all(_tok_same(x,y) for x,y in zip(ta,tb)):
             return "same","same ingredient, spelled slightly differently on the label"
     # nothing in common: two different things, not a wording difference (checked before codes and numbers,
     # so an unrelated line is never described as an E-number or number difference)
