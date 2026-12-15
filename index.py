@@ -125,6 +125,7 @@ TX={
 "rb_p2":("Both picture readers are paused until their free quota comes back, so this is not about your picture and nothing was lost. Uploading the spec as Excel, CSV or PDF skips the readers completely.","قارئين الصور الاتنين واقفين لحد ما حصتهم المجانية ترجع، فالمشكلة مش في صورتك ومفيش حاجة ضاعت. لو رفعت المواصفات كملف Excel أو CSV أو PDF بتتقرا من غير أي قارئ خالص."),
 "rb_p":("Reading pictures is paused until the free quota comes back. This is not about your picture.","قراءة الصور واقفة لحد ما حصة القارئ المجاني ترجع. المشكلة مش في صورتك."),
 "rb_back":("It comes back in about {m} minutes.","يرجع بعد حوالي {m} دقيقة."),
+"rb_day_unknown":("The daily budget is spent, and the reader did not say when it comes back. It is not a wait of a minute: it comes back on the provider's daily reset, and uploading the spec as Excel, CSV or PDF works now.","الحصة اليومية خلصت، والقارئ ما قالش امتى ترجع بالظبط. مش استنى دقيقة: بترجع مع تجديد الحصة اليومية عند المزوّد، ورفع المواصفات كملف Excel أو CSV أو PDF بيشتغل دلوقتي."),
 "rb_b1":("Upload the spec as Excel, CSV or PDF now: no reader at all, and the result is exact.","ارفع المواصفات كملف Excel أو CSV أو PDF دلوقتي: من غير قارئ خالص، والنتيجة مضبوطة."),
 "rb_b2":("Or try again once the quota is back.","أو جرّب تاني لما الحصة ترجع."),
 "again":("Try again","جرّب تاني"),
@@ -693,7 +694,10 @@ def spec_read():
                 return json.dumps({"rows":crows,"more":False,"total":ctotal or len(crows)},ensure_ascii=False),200,{"Content-Type":"application/json"}
         try:
             rows,more,total=read_spec_pass(pth,int(request.form.get("done") or 0),[str(x) for x in last][:2],max(2,min(12,int(request.form.get("limit") or 10))),nowait=True)
-        except hosted.RateWait as w: return json.dumps({"wait":w.secs,"why":hosted.LAST_LIMIT,"reset":hosted.LAST_RESET}),200,{"Content-Type":"application/json"}
+        except hosted.RateWait as w:
+                _r=float(hosted.LAST_RESET or 0)
+                if hosted.LAST_LIMIT=="day" and _r<3600: _r=0   # a minute hint is not the daily reset
+                return json.dumps({"wait":w.secs,"why":hosted.LAST_LIMIT,"reset":_r}),200,{"Content-Type":"application/json"}
         except ValueError as e:
             if str(e)=="SHRINK": return json.dumps({"shrink":True}),200,{"Content-Type":"application/json"}
             return json.dumps({"error":str(e)[:300]},ensure_ascii=False),400,{"Content-Type":"application/json"}
@@ -1619,7 +1623,7 @@ def _read_best(path,spec,small_w=0):
         try:
             alt=_prep_route(path,"conditioned")
             if alt:
-                for attempt in range(1,4):
+                for attempt in range(1,3):
                     try:
                         lab2=_cached_read(alt,spec,cache_bust="agree_retry_%d"%attempt)
                         candidate=_agree_merge(dict(lab),lab2)
@@ -1910,11 +1914,13 @@ def _read_plain_label(path,spec,closeups=()):
     rows=compare_plain_photo(spec,lab)
     # If the photo did not produce a clean line, try a second rendering. Re-read an apparent
     # difference before calling it different; an uncertain side can never prove a difference.
-    if os.environ.get("AGREE","1")=="1" and any(r["status"] in ("Inconclusive","Unreadable","Review") for r in rows):
+    # A second pass costs another picture read, so it is only spent on a line that could not be read or
+    # is unconfirmed. A line that merely needs his eye is not a reason to read the photo again.
+    if os.environ.get("AGREE","1")=="1" and any(r["status"] in ("Inconclusive","Unreadable") for r in rows):
         alt=_prep_route(original,"conditioned")
         views=[p for p in closeups if p.lower().endswith(_IMG_EXT)]
-        views+=[alt]*3 if alt else []
-        views=[p for p in views if _sha(p)!=_sha(original)][:3]
+        views+=[alt]*2 if alt else []
+        views=[p for p in views if _sha(p)!=_sha(original)][:2]
         other=[]
         for attempt,view in enumerate(views,1):
             try:
@@ -2096,9 +2102,17 @@ def _no_text_page(slot,name=""):
 def _spec_empty_page():
     return _err_page(T("sp_none_h"),T("sp_none_p"),[T("sp_none_b1"),T("sp_none_b2"),T("sp_none_b3")])
 def _reader_busy_page(secs=0):
-    try: m=max(1,int(round(float(secs or 0)/60.0)))
-    except Exception: m=0
-    extra=T("rb_back").replace("{m}",str(m)) if m else ""
+    """When the daily budget is what ran out, a per-minute retry hint from the provider is not the reset:
+    say the budget is spent and, when the provider did not give a day-scale time, say the time is unknown."""
+    try: secs=float(secs or 0)
+    except Exception: secs=0.0
+    day=(getattr(hosted,"LAST_LIMIT","")=="day")
+    if day and secs<3600:
+        extra=T("rb_day_unknown")
+    else:
+        try: m=max(1,int(round(secs/60.0))) if secs else 0
+        except Exception: m=0
+        extra=T("rb_back").replace("{m}",str(m)) if m else ""
     two=len(hosted.providers())>1
     h=T("rb_h2") if two else T("rb_h"); p=T("rb_p2") if two else T("rb_p")
     return _err_page(h,p,[T("rb_b1"),T("rb_b2")],extra=extra)
