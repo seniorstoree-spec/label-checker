@@ -175,6 +175,13 @@ def register(app, d):
     def save_upload(f, d_):
         ext = os.path.splitext(f.filename or "")[1].lower() or ".bin"
         p = f"{d_}/{secrets.token_hex(3)}{ext}"; f.save(p); return p
+    def current_reference_rows(spec):
+        """Rebuild a known full-text format for display and checking, without rewriting the saved entry."""
+        from checker import plain_reference_rows
+        if spec.get("src")=="manual" and spec.get("text"):
+            rows=plain_reference_rows(spec["text"])
+            if rows: return rows,True
+        return spec.get("rows") or [],False
     def rows_to_spec(rows):
         scal, ing = [], []
         for x in rows:
@@ -223,6 +230,9 @@ def register(app, d):
         return []
     def read_box(text):
         """What he pastes is read the way an uploaded sheet is read. If the reader is unavailable, the plain parse still saves everything."""
+        from checker import plain_reference_rows
+        known=plain_reference_rows(text)
+        if known: return known
         try:
             rows = read_spec_text(text)
             if rows: return rows
@@ -416,6 +426,9 @@ def register(app, d):
     @app.route("/p/<pid>")
     def product(pid):
         idx, p = get_product(pid); spec = p.get("spec")
+        if spec:
+            rows,known=current_reference_rows(spec)
+            if known: spec={**spec,"rows":rows}     # display only; no save
         mrows = (spec.get("rows") if spec and spec.get("rows") else [{"field": "", "en": "", "ar": "", "conf": 1.0} for _ in range(3)])
         smsg = ""
         _sv = (request.args.get("saved") or "").strip()
@@ -561,10 +574,12 @@ def register(app, d):
             if used_new:
                 pass                        # the spec uploaded for this check is the one compared; the saved reference is not mixed in
             elif p.get("spec") and (p["spec"].get("rows") or p["spec"].get("text")):
-                s = p["spec"]; spec = rows_to_spec(s["rows"] or [])
-                if s["src"] == "image": srows = s["rows"]; sdata = furl(s["file"])
+                from checker import plain_reference_spec
+                s=p["spec"]; rows,known=current_reference_rows(s)
+                spec=plain_reference_spec(rows) if known else rows_to_spec(rows)
+                if s["src"] == "image": srows = rows; sdata = furl(s["file"])
                 elif s["src"] == "manual":
-                    srows = s["rows"] or None; sdata = ""; mtext = s.get("text") or ""; srt = lt("man_raw")
+                    srows = rows or None; sdata = ""; mtext = s.get("text") or ""; srt = lt("man_raw")
             elif p.get("spec"): return err(lt("unread"), "/p/" + pid, pid)
             else: return err(lt("no_spec_err"), "/p/" + pid, pid)
             extra = {"refs": [furl(l["path"]) for l in p["labels"] if l.get("kind", "image") == "image"], "pname": p["name"], "mtext": mtext, "srt": srt}
