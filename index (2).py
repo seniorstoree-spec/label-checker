@@ -271,6 +271,7 @@ _NP=[
 (r"^Take the photo again: fill the frame with the label, straight on, no flash$",lambda m,L=None:"صوّر تاني: املا الكادر بالملصق، عموديًا عليه، ومن غير فلاش"),
 (r"^Take the photo again: fill the frame with the label, no flash$",lambda m,L=None:"صوّر تاني: املا الكادر بالملصق، ومن غير فلاش"),
 (r"^Some words in the ingredients line could not be read with confidence[^$]*$",lambda m,L=None:"في كلمات في سطر المكونات مش مقروءة بثقة، ومش هحسبها فرق ولا هخمّنها"),
+(r"^the two readings of this line differ - one reading: (.*?), the other: (.*)$",lambda m,L=None:"قراءتين للسطر ده مختلفين - قراءة: "+m.group(1)+"، والقراءة التانية: "+m.group(2)),
 (r"^the label line could not be read, so it was not compared$",lambda m,L=None:"سطر الملصق لم يُقرأ، فلم تتم مقارنته"),
 (r"^the spec line could not be read clearly, so it was not compared$",lambda m,L=None:"سطر المواصفات لم يُقرأ بوضوح، فلم تتم مقارنته"),
 (r"^Upload the label again, or a sharper photo of this line$",lambda m,L=None:"ارفع الملصق مرة أخرى، أو صورة أوضح لهذا السطر"),
@@ -713,7 +714,6 @@ def spec_read():
             rows,more,total=read_spec_pass(pth,int(request.form.get("done") or 0),[str(x) for x in last][:2],max(2,min(12,int(request.form.get("limit") or 10))),nowait=True)
         except hosted.RateWait as w:
                 _r=float(hosted.LAST_RESET or 0)
-                if hosted.LAST_LIMIT=="day" and _r<3600: _r=0   # a minute hint is not the daily reset
                 return json.dumps({"wait":w.secs,"why":hosted.LAST_LIMIT,"reset":_r}),200,{"Content-Type":"application/json"}
         except ValueError as e:
             if str(e)=="SHRINK": return json.dumps({"shrink":True}),200,{"Content-Type":"application/json"}
@@ -1027,6 +1027,21 @@ def _upright(path):
         return out
     except Exception:
         return path
+_T={}
+def _tick(name,t0):
+    """Record how long one stage took, in memory only."""
+    try: _T[name]=round(time.time()-t0,2)
+    except Exception: pass
+
+def _finish_cond(im,base):
+    """The rest of the conditioning, shared by a fresh scan and a stored angle."""
+    from PIL import Image, ImageOps, ImageFilter, ImageChops
+    bg=im.filter(ImageFilter.GaussianBlur(radius=max(8,min(im.size)//24)))
+    flat=ImageChops.subtract(im,bg,scale=1.0,offset=128)
+    flat=ImageOps.autocontrast(flat,cutoff=1)
+    sh=flat.filter(ImageFilter.UnsharpMask(radius=1.6,percent=150,threshold=3))
+    p=base+"_cond.jpg"; sh.save(p,quality=92); return p
+
 def _cond(path):
     """The conditioning stage: find the text block, straighten it, pull the faded print out of the paper,
     sharpen for small type and enlarge it. A phone photo of a carton is taken at an angle, lit badly and
@@ -1046,7 +1061,8 @@ def _cond(path):
                 pad=int(max(bw,bh)*0.02)
                 im=im.crop((max(0,bb[0]-pad),max(0,bb[1]-pad),min(w,bb[2]+pad),min(h,bb[3]+pad)))
         # 2. deskew: the roll that makes the rows of print line up, with a confidence so a level photo is left alone
-        small=im.copy(); small.thumbnail((1000,1000),Image.LANCZOS)
+        small=im.copy(); small.thumbnail((320,320),Image.LANCZOS)   # the angle is a coarse estimate: 320px is plenty
+        # and the scan costs a Python pixel loop per angle, so it runs once per photo, not once per check
         mask=small.point(lambda v: 255 if v<140 else 0)
         mw,mh=mask.size
         mask=mask.crop((int(mw*0.02),int(mh*0.02),int(mw*0.98),int(mh*0.98)))
@@ -1065,6 +1081,18 @@ def _cond(path):
                 a+=step
             out.sort(reverse=True)
             return out
+        _cache_key="angle/%s.json"%_sha(path)
+        try:
+            import storage as _st
+            _raw=_st.get(_cache_key)
+            if _raw:
+                _d=json.loads(_raw.decode("utf-8"))
+                _ang=float(_d.get("angle") or 0.0)
+                if abs(_ang)>=0.5:
+                    im=im.rotate(_ang,resample=Image.BICUBIC,expand=True,fillcolor=255)
+                return ("conditioned",_finish_cond(im,base),_ang,float(_d.get("conf") or 0.0))
+        except Exception:
+            pass
         coarse=_scan(-6.0,6.0,1.0)
         bang=coarse[0][1]
         fine=_scan(max(-6.0,bang-1.0),min(6.0,bang+1.0),0.25)
@@ -1074,6 +1102,11 @@ def _cond(path):
         deskew=bang if (abs(bang)>=0.5 and conf>=0.5) else 0.0
         if abs(deskew)>=0.5:
             im=im.rotate(deskew,resample=Image.BICUBIC,expand=True,fillcolor=255)
+        try:
+            import storage as _st
+            _st.put("angle/%s.json"%_sha(path), json.dumps({"angle":deskew,"conf":round(conf,2)}).encode("utf-8"), "application/json")
+        except Exception:
+            pass
         # 3. local contrast (CLAHE in spirit): divide out the lighting, then stretch
         bg=im.filter(ImageFilter.GaussianBlur(radius=max(8,min(im.size)//24)))
         from PIL import ImageChops
@@ -1120,7 +1153,9 @@ def _read_score(lab):
 READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
 def _read_once(path,spec,cache_bust=""):
     """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
+    _tp=time.time()
     routes=_prep(path)
+    _tick("prep",_tp)
     want=request.args.get("route") or request.form.get("route")
     if want not in (None,""):
         try: routes=[routes[int(want)]]
@@ -1169,6 +1204,41 @@ def _bot_strip(path,level=1):
             c=ImageOps.equalize(c).filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=4,percent=220,threshold=1))
         p="%s_bot%d.jpg"%(base,level); c.save(p,quality=92); return p
     except Exception: return None
+
+def _num_digits(v):
+    return _re.sub(r"\D","",str(v or ""))
+
+def _numeric_fields(spec):
+    """The fields whose reference value carries a number: a date, a weight, a registration number. These are
+    the ones a reader can hand back straight from the spec it was shown, so they need a reading taken without
+    the reference in front of it."""
+    out=[]
+    for f,en,ar in ((spec or {}).get("fields") or []):
+        if _re.search(r"\d", str(en or "")+str(ar or "")): out.append(f)
+    return out
+
+def _numeric_witness(lab,spec):
+    """A number that came back as the spec's own value is only a reading if something read the line without
+    the reference in front of it. The foot strip already does that - its spec has the foot and the numeric
+    values blanked - so no extra photo read is needed: what that strip produced is the witness.
+    A number nobody read spec-free is not evidence, so it is dropped rather than compared."""
+    nf=_numeric_fields(spec)
+    if not nf or not (lab or {}).get("num_free_seen"): return lab
+    free=(lab or {}).get("num_free") or {}
+    fields=lab.setdefault("fields",{})
+    specval=dict((f,(en or ar or "")) for f,en,ar in ((spec or {}).get("fields") or []))
+    for f in nf:
+        cur=fields.get(f) or {}
+        val=next(((cur[l][0],float(cur[l][1] or 0)) for l in ("en","ar") if (cur.get(l) or (None,0))[0]), ("",0.0))
+        if not val[0] or _num_digits(val[0])!=_num_digits(specval.get(f)): continue   # differs from the spec: no echo to guard against
+        w=free.get(f)
+        if w and _num_digits(w)!=_num_digits(specval.get(f)):
+            continue                                        # the strip read it differently: the merge already used that
+        for l in ("en","ar"):
+            if (cur.get(l) or (None,0))[0]:
+                cur[l]=(cur[l][0],0.3)                      # the only reading of this number came from the spec
+        fields[f]=cur
+    return lab
 
 def _strip_spec(spec):
     """The same fields, with the foot values blanked: the reader must read the print, not the sheet."""
@@ -1343,9 +1413,18 @@ def _merge_lab(lab,lab2,spec,same_block=False,prefer_extra=False):
                 _a=" ".join(str((fin.get(l) or ("",))[0] or "") for l in ("en","ar"))
                 _b=" ".join(str((got.get(l) or ("",))[0] or "") for l in ("en","ar"))
                 if not _same_text(_a,_b):
+                    # Two reads of the same line that do not agree are not a verdict, and they are not a
+                    # failed read either: the line was read twice and the two readings differ. Keep the
+                    # text, record the other reading, and let the row say exactly that. Calling a line
+                    # the reader produced "unreadable" is what tells him to re-shoot a label it read.
+                    # Keep the confidence cap as well: a line two reads disagree about can never come out
+                    # of the comparison as a Match or a Different, because the cap sends it down the
+                    # "not a reading" path. The row is then rewritten as Review with both readings, so it
+                    # is shown as what it is instead of asking him to re-shoot a label that was read.
                     for l in ("en","ar"):
                         if (fin.get(l) or (None,0))[0]:
                             fin[l]=(fin[l][0],min(float(fin[l][1] or 0),0.35))
+                    out.setdefault("disagree",{})[f]=_b
                     out["fields"][f]=fin
         except Exception: pass
     return out
@@ -1564,6 +1643,50 @@ def _crop_card(path,L="ar",warp=False,refused=None):
     h+='</div>'
     return h
 
+_NPOOL=None
+def _echo_suspects(lab,spec):
+    """The numeric fields whose reading is the spec's own value, digit for digit. That is the only shape an
+    echo takes, so it is the only thing that pays for a second look."""
+    specval=dict((f,(en or ar or "")) for f,en,ar in ((spec or {}).get("fields") or []))
+    out=[]
+    for f in _numeric_fields(spec):
+        cur=((lab or {}).get("fields") or {}).get(f) or {}
+        val=next((cur[l][0] for l in ("en","ar") if (cur.get(l) or (None,0))[0]), "")
+        d=_num_digits(val); sv=_num_digits(specval.get(f))
+        if d and sv and d==sv: out.append(f)
+    return out
+
+def _free_spec(spec,sus):
+    """The whole sheet, with the numbers in question taken out of it: the field names still tell the reader
+    which line to look for, and there is no reference value left for it to hand back."""
+    S=set(sus)
+    return {"fields":[(f,("" if f in S else en),("" if f in S else ar)) for f,en,ar in ((spec or {}).get("fields") or [])],
+            "ingredients":(spec or {}).get("ingredients") or []}
+
+def _apply_numfree(lab,spec,sus,free):
+    """A number that matches the spec is a reading only when a pass without that number in front of the
+    reader produced it. Anything the free pass produced is evidence; a number it did not produce is not
+    proven, and is shown as unread rather than counted as a match."""
+    specval=dict((f,(en or ar or "")) for f,en,ar in ((spec or {}).get("fields") or []))
+    fields=lab.setdefault("fields",{})
+    ff=(free or {}).get("fields") or {}
+    for f in _numeric_fields(spec):
+        cur=fields.get(f) or {}
+        val=next((cur[l][0] for l in ("en","ar") if (cur.get(l) or (None,0))[0]), "")
+        if not val: continue
+        if _num_digits(val)!=_num_digits(specval.get(f)): continue      # differs from the spec: no echo to guard against
+        got=ff.get(f) or {}
+        nv={}
+        for l in ("en","ar"):
+            if (got.get(l) or (None,0))[0]: nv[l]=(got[l][0],max(0.6,min(1.0,float(got[l][1] or 0))))
+        if nv: fields[f]=nv                                              # read with no reference to copy: that is the reading
+        else:
+            for l in ("en","ar"):
+                if (cur.get(l) or (None,0))[0]: cur[l]=(cur[l][0],0.3)   # nothing read it spec-free: not evidence
+            fields[f]=cur
+    lab["numbers_free"]=True
+    return lab
+
 def _read_best(path,spec,small_w=0):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
@@ -1571,7 +1694,18 @@ def _read_best(path,spec,small_w=0):
     phone photo. A provider hiccup never ends the check: the first read is retried inside hosted, and a
     band that fails leaves the reading already in hand standing."""
     t0=time.time(); reads=1
+    _tr=time.time()
     lab=_read_once(path,spec)
+    _tick("first_read",_tr)
+    _nfut=None
+    try:
+        _sus=_echo_suspects(lab,spec)
+        if _sus:
+            global _NPOOL
+            import concurrent.futures as _cf3
+            if _NPOOL is None: _NPOOL=_cf3.ThreadPoolExecutor(max_workers=1)
+            _nfut=(_NPOOL.submit(_cached_read,_upright(path),_free_spec(spec,_sus),cache_bust="numfree-v3"),_sus)
+    except Exception: _nfut=None
     alts={"ar":list(_ings_of(lab,"ar")),"en":list(_ings_of(lab,"en"))}
     try: miss=_missing_from_spec(lab,spec)
     except Exception: miss=0
@@ -1602,6 +1736,7 @@ def _read_best(path,spec,small_w=0):
             except Exception: miss=before
             lab=lab3
             if miss<before: break
+    _tick("bands",t0)
     # the foot of the card gets its own enhanced pass. Always, when the spec asks for a foot line: a whole-frame
     # read of a washed foot is not evidence, and one that answers anyway is answering from the product, not the
     # print. The enlarged strip is the only witness that actually saw that line.
@@ -1635,6 +1770,7 @@ def _read_best(path,spec,small_w=0):
     # Two independent readings must agree. The plain read is the reading; the conditioned copy is a second
     # opinion at native size, and a word survives only when both produced it. Measured on his carton: 45 words
     # agreed, 43 right. The warped copy is never a vote - it shares the reader's bias.
+    _tick("foot",t0)
     if os.environ.get("AGREE","1")=="1":
         last_state={"state":"absent","why":"no copy"}
         try:
@@ -1658,6 +1794,17 @@ def _read_best(path,spec,small_w=0):
                 lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent"}
         except Exception as exc:
             lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent","why":type(exc).__name__}
+    if _nfut:
+        fut,sus=_nfut
+        try:
+            free=fut.result(timeout=READ_TIMEOUT*1.5)
+        except Exception as ex:
+            # The witness read is the only thing standing between a copied number and a match. If it could
+            # not run at all, the check cannot be finished honestly: say the reader is busy and when it is
+            # back, instead of showing a page of lines as unread that the photo actually shows.
+            raise hosted.Busy(hosted.busy_msg()) from ex
+        lab=_apply_numfree(lab,spec,sus,free)
+    _tick("agree_and_total",t0)
     return lab
 
 def _fold(html_body,title):
@@ -1904,6 +2051,21 @@ def _rc_key(path,spec,cache_bust=""):
     part of the key, so a different provider or model never silently reuses another one's reading."""
     sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
     return "rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")+str(cache_bust)).encode()).hexdigest()[:12])
+READ_TIMEOUT=float(os.environ.get("READ_TIMEOUT","20") or "20")   # seconds one provider call may take
+_POOL=None
+def _read_with_timeout(path,spec):
+    """One provider call, bounded. A read that has not answered inside READ_TIMEOUT is abandoned and the
+    caller moves on to the next route or provider, so a slow reader can never hang a whole check: this is
+    what let a single photo read run for over a minute this afternoon."""
+    global _POOL
+    import concurrent.futures as _cf
+    if _POOL is None: _POOL=_cf.ThreadPoolExecutor(max_workers=2)
+    fut=_POOL.submit(hosted.read_hosted,path,spec)
+    try:
+        return fut.result(timeout=READ_TIMEOUT)
+    except _cf.TimeoutError:
+        raise RuntimeError("read timed out after %ss" % int(READ_TIMEOUT))
+
 def _cached_read_ex(path,spec,cache_bust=""):
     """Read a label image once per file content, and return the reading with the record that says when it
     was taken, which pipeline read it and which rule version last judged it. The reading is evidence; the
@@ -1929,7 +2091,7 @@ def _cached_read_ex(path,spec,cache_bust=""):
                 d["reader"]=(d.get("reader") or "")+" (same reading as last time this file was checked)"
                 return d,{"captured_at":0,"pipeline":"unknown","rule_version_judged":"unknown","legacy":True}
     except Exception: key=None
-    lab=hosted.read_hosted(path,spec)
+    lab=_read_with_timeout(path,spec)
     if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
     meta={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
     if key:
@@ -1995,6 +2157,47 @@ def _read_plain_label(path,spec,closeups=()):
         _mark_judged(original,reader_spec,"plain-photo-v1-original",_rmeta,lab)
     return lab,rows
 
+def _mark_disagree(rows,lab):
+    """A line the app read twice with two different results is shown as what it is: two readings of one
+    line, for his eye. It is never a failed read (that asks him to re-shoot a label the app already read)
+    and never a verdict taken from one of the two readings, so it is never a Match or a Different."""
+    dis=(lab or {}).get("disagree") or {}
+    if not dis: return rows
+    def _k(x):
+        return _re.sub(r"[^a-z0-9\u0600-\u06ff]+","",str(x or "").lower())
+    byk=dict((_k(f),v) for f,v in dis.items())
+    for r in rows or []:
+        other=dis.get(r.get("field")) or byk.get(_k(r.get("field")))
+        if not other: continue
+        mine=(r.get("label") or "").strip()
+        if mine in ("","\u2014"): mine=""
+        parts=[x.strip() for x in (mine,str(other)) if x and x.strip()]
+        if len(parts)<2 or _same_text(parts[0],parts[1]): continue
+        r["status"]="Review"
+        r["note"]="the two readings of this line differ - one reading: %s, the other: %s" % (parts[0],parts[1])
+        r["fix"]=""
+        if not mine: r["label"]=parts[0]
+    return rows
+
+def _dedupe_result_rows(rows):
+    """One line, one row. A field that came back twice - once compared against the spec value, once as a
+    stray line carrying no reference value at all - is still one field: the row with nothing to compare
+    against is dropped when a comparable row for the same field exists."""
+    def _empty(v): return (v or "").strip() in ("","\u2014","-")
+    out=[]; have={}
+    for r in rows or []:
+        f=r.get("field"); sv=r.get("spec")
+        key=(f,r.get("lang"))
+        if key in have:
+            i=have[key]
+            if _empty(sv) and not _empty(out[i].get("spec")): continue
+            if not _empty(sv) and _empty(out[i].get("spec")): out[i]=r; continue
+            continue
+        if _empty(sv) and r.get("status") in ("Missing","Unreadable"):
+            if any(x.get("field")==f and not _empty(x.get("spec")) for x in out): continue
+        have[key]=len(out); out.append(r)
+    return out
+
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0,stk=None):
     if pre and not spec.get("plain_reference"):
         kind,payload="image",""; lab=pre.get("lab") or {}; limg=pre.get("img") or ""
@@ -2046,6 +2249,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _L=lang()
     _ov=1.0 if same_file else _text_overlap(spec,lab)
     rows=plain_rows if plain_rows is not None else compare(spec,lab)
+    if plain_rows is None:
+        rows=_dedupe_result_rows(_mark_disagree(rows,lab))
     if stk and plain_rows is None:
         try:
             _gen=any((d or {}).get("kind")=="generic" for d in stk.values())
@@ -2269,12 +2474,16 @@ def _reader_busy_page(secs=0):
     try: secs=float(secs or 0)
     except Exception: secs=0.0
     day=(getattr(hosted,"LAST_LIMIT","")=="day")
-    if day and secs<3600:
+    if secs>0:
+        # The provider said when its budget comes back. Say it, whatever its size: a daily limit that frees
+        # in eight minutes is still the time he can check again.
+        try: m=max(1,int(round(secs/60.0)))
+        except Exception: m=1
+        extra=T("rb_back").replace("{m}",str(m))
+    elif day:
         extra=T("rb_day_unknown")
     else:
-        try: m=max(1,int(round(secs/60.0))) if secs else 0
-        except Exception: m=0
-        extra=T("rb_back").replace("{m}",str(m)) if m else ""
+        extra=""
     two=len(hosted.providers())>1
     h=T("rb_h2") if two else T("rb_h"); p=T("rb_p2") if two else T("rb_p")
     return _err_page(h,p,[T("rb_b1"),T("rb_b2")],extra=extra)
