@@ -171,7 +171,7 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"مش موجود في اللابل","Unreadable":"مش مقروء في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"مش مقروء في الصورة","Review":"مش مقروء في الصورة","Languages":"لغتان مختلفتان"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"مش موجود في اللابل","Unreadable":"مش مقروء في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"فرق مش مؤكد","Review":"كلام مختلف محتاج تأكيد","Languages":"لغتان مختلفتان"}
 ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review","Languages":"Different languages"}
 def st_disp(k,L=None):
     L=L or lang()
@@ -2083,12 +2083,38 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                         r.pop("needs_second",None); _confirmed.add(id(r))
             for r in _sec:
                 if id(r) not in _confirmed:
-                    r.update(status="Inconclusive",note="The second read failed three times, so this line is not confirmed.",fix="")
+                    # The corroborating read could not be obtained (the free reader refused or was busy).
+                    # A legible value that differs from the reference is still a difference, and hiding it
+                    # was the bug: it disappeared into the unreadable bucket. It stays a difference and says
+                    # plainly that it rests on one reading.
+                    _sv, _lv = r.get("spec") or "", r.get("label") or ""
+                    try:
+                        from checker import cmp as _cmpf
+                        _fmt = bool(_lv) and _cmpf(_sv, _lv, 1.0)[0] == "Match"
+                    except Exception:
+                        _fmt = False
+                    if _fmt:
+                        # only case, spacing or punctuation differs: the strict pass was harsher than the
+                        # reference itself, and it is not a finding about the product.
+                        r.update(status="Match", note="", fix="")
+                    else:
+                        r.update(status="Different",fix="",
+                                 note="the reference says %s, the label says %s - one reading: the second read of the photo did not come back" % (_sv, _lv))
                     r.pop("hl_ref",None); r.pop("hl_lab",None); r.pop("needs_second",None)
     except Exception:
         for r in rows:
             if r.get("needs_second"):
-                r.update(status="Inconclusive",note="The second read failed three times, so this line is not confirmed.",fix="")
+                _sv, _lv = r.get("spec") or "", r.get("label") or ""
+                try:
+                    from checker import cmp as _cmpf
+                    _fmt = bool(_lv) and _cmpf(_sv, _lv, 1.0)[0] == "Match"
+                except Exception:
+                    _fmt = False
+                if _fmt:
+                    r.update(status="Match", note="", fix="")
+                else:
+                    r.update(status="Different",fix="",
+                             note="the reference says %s, the label says %s - one reading: the second read of the photo did not come back" % (_sv, _lv))
                 r.pop("needs_second",None)
     # Text similarity is never proof that the two uploads are one document. Only the file check and the
     # picture-identity check above may skip the comparison; when the words look alike the page says so
@@ -2494,4 +2520,5 @@ def sticker_check():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
+
 

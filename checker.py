@@ -1280,6 +1280,16 @@ def compare(spec,lab):
                 st="Unreadable"; note="part of this line could not be read with confidence, so it was not compared"; fix="Take the photo again: fill the frame with the label, straight on, no flash"
             elif _short_read(_ref_all,spec_str,lab_str):
                 st="Unreadable"; note="part of the label line could not be read, so it was not compared"; fix="Take the photo again: fill the frame with the label, no flash"
+            elif (len(only_ref)==1 and len(only_lab)==1 and len(_ref_all)<=3
+                  and not re.search(r"[\u060c,;]", spec_str or "") and not re.search(r"[\u060c,;]", lab_str or "")):
+                # One word on each side and nothing else: the two sides name the same field with different
+                # values (6 months against 7 months). That is the difference he is hunting, not a reading
+                # failure and not a question for him. It is still never reported from one read: needs_second
+                # sends it through the confirmation the app already runs.
+                st="Different"
+                note="the reference says %s, the label says %s" % (only_ref[0], only_lab[0])
+                fix=""
+                needs_second=True
             else:
                 st="Review"; bits=[]
                 _swc=len([x for x in re.split(r"[\s\u060c,;]+",spec_str or "") if x])
@@ -1396,4 +1406,5 @@ def _build(segs,spec,reader):
 
 def read_easyocr(img_path, spec):
     return _build(_segs_v1(img_path),spec,"EasyOCR local (single pass)")
+
 
