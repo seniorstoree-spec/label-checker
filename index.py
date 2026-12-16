@@ -2083,12 +2083,18 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                         r.pop("needs_second",None); _confirmed.add(id(r))
             for r in _sec:
                 if id(r) not in _confirmed:
-                    r.update(status="Inconclusive",note="The second read failed three times, so this line is not confirmed.",fix="")
+                    # The corroborating read could not be obtained (the free reader refused or was busy).
+                    # A legible value that differs from the reference is still a difference, and hiding it
+                    # was the bug: it disappeared into the unreadable bucket. It stays a difference and says
+                    # plainly that it rests on one reading.
+                    r.update(status="Different",fix="",
+                             note="the reference says %s, the label says %s - one reading: the second read of the photo did not come back" % (r.get("spec") or "", r.get("label") or ""))
                     r.pop("hl_ref",None); r.pop("hl_lab",None); r.pop("needs_second",None)
     except Exception:
         for r in rows:
             if r.get("needs_second"):
-                r.update(status="Inconclusive",note="The second read failed three times, so this line is not confirmed.",fix="")
+                r.update(status="Different",fix="",
+                         note="the reference says %s, the label says %s - one reading: the second read of the photo did not come back" % (r.get("spec") or "", r.get("label") or ""))
                 r.pop("needs_second",None)
     # Text similarity is never proof that the two uploads are one document. Only the file check and the
     # picture-identity check above may skip the comparison; when the words look alike the page says so
