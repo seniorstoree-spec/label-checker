@@ -655,6 +655,7 @@ def read_spec_image(path):
         crows,c,w,h=_cap_rows(crows,path)
         return _spec_from_rows(crows)
     rows,seen,done,last,limit=[],set(),0,None,10
+    complete=False
     for _ in range(16):
         try: new,more,total=read_spec_pass(path,done,last,limit)
         except ValueError as e:
@@ -667,7 +668,15 @@ def read_spec_image(path):
             k=(x["field"],x["en"],x["ar"])
             if k not in seen: seen.add(k); rows.append(x); added+=1
         done=len(rows); last=[x["field"] for x in rows[-2:]]
-        if not more or not added: break
+        if not more:
+            complete=True; break
+        if not added:
+            if limit>2:
+                limit=max(2,limit//2)
+                continue
+            raise ValueError("تعذرت متابعة بقية صفوف المواصفات بعد إعادة المحاولة. استخدم صورة أوضح أو ملف Excel/CSV/PDF. / OCR stopped making progress before the spec table was complete; use a sharper image or Excel/CSV/PDF.")
+    if not complete:
+        raise ValueError("لم تكتمل قراءة كل صفوف المواصفات. استخدم صورة أوضح أو ملف Excel/CSV/PDF. / The spec table was not fully read; use a sharper image or Excel/CSV/PDF.")
     rows=_dedupe_rows(rows)
     try:
         alt=_read_any_rows(path)
@@ -677,6 +686,23 @@ def read_spec_image(path):
     spec_store(path,rows)
     rows,c,w,h=_cap_rows(rows,path)
     return _spec_from_rows(rows)
+
+SPEC_PHOTO_FALLBACK_MIN_ROWS=int(os.environ.get("SPEC_PHOTO_FALLBACK_MIN_ROWS","8") or "8")
+def _spec_photo_fallback(path,current_spec):
+    """A generic OCR result with only a few rows may have truncated a dense spec table.
+    Try the paginated table reader, but replace the current result only when it recovers
+    substantially more rows; otherwise preserve the original conservative read."""
+    current_count=len(current_spec.get("fields") or [])+len(current_spec.get("ingredients") or [])
+    if current_count>=SPEC_PHOTO_FALLBACK_MIN_ROWS:
+        return current_spec,None
+    try:
+        table_spec,table_rows=read_spec_image(path)
+    except Exception:
+        return current_spec,None
+    if len(table_rows or [])>=max(SPEC_PHOTO_FALLBACK_MIN_ROWS,current_count+2):
+        return table_spec,table_rows
+    return current_spec,None
+
 @app.errorhandler(Exception)
 def _safe_page(e):
     """The backstop: stored data that cannot be read degrades to a plain page, never a 500 with a stack."""
@@ -778,18 +804,18 @@ if(!src){src=await new Promise(r=>{const u=URL.createObjectURL(file);const im=ne
 if(!src){if(file.size>1500000){alert({{T('badimg')|tojson}});return false;}return true;}
 const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;const k=Math.min(1,(maxpx||2000)/Math.max(w0,h0));
 const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);const g2=c.getContext('2d');g2.fillStyle='#fff';g2.fillRect(0,0,c.width,c.height);g2.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.94);if(blob&&blob.size>2400000)blob=await enc(0.88);if(blob&&blob.size>2800000)blob=await enc(0.82);if(blob&&blob.size>3200000)blob=await enc(0.76);if(blob&&blob.size>2200000)blob=await enc(0.68);
 if(blob){fd.set(nm,blob,nm+'.jpg');addSent(blob);}return true;}
 const keepOrig=x=>!!x&&((x.type||'').indexOf('image/')!==0||x.size<=1200000);let sent=0;const addSent=x=>{if(x&&x.size)sent+=x.size;};
 try{const sp0=document.getElementById('sp').files[0],lb0=document.getElementById('lab').files[0];if(sp0&&keepOrig(sp0)){fd.set('spec_orig',sp0,sp0.name||'spec');addSent(sp0);}if(lb0&&keepOrig(lb0)){fd.set('label_orig',lb0,lb0.name||'label');addSent(lb0);}}catch(x){}
-const okL=await shrink(document.getElementById('lab'),'label',2000),okS=await shrink(document.getElementById('sp'),'spec',2000);
+const okL=await shrink(document.getElementById('lab'),'label',2600),okS=await shrink(document.getElementById('sp'),'spec',3200);
 if(!okL||!okS){document.getElementById('b').disabled=false;s.textContent='';return;}
-for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getElementById(ci);if(c&&c.files&&c.files[0]){try{if(keepOrig(c.files[0])){fd.set(nm+'_orig',c.files[0],c.files[0].name||nm);addSent(c.files[0]);}}catch(x){}await shrink(c,nm,2000);}}
+for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getElementById(ci);if(c&&c.files&&c.files[0]){try{if(keepOrig(c.files[0])){fd.set(nm+'_orig',c.files[0],c.files[0].name||nm);addSent(c.files[0]);}}catch(x){}await shrink(c,nm,nm==='spec'?3200:2600);}}
 async function shrinkTo(file,nm){if(!file)return;try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
-if(!src)return;const k=Math.min(1,2000/Math.max(src.width,src.height));const c=document.createElement('canvas');c.width=Math.round(src.width*k);c.height=Math.round(src.height*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);if(blob){fd.append(nm,blob,nm+'.jpg');addSent(blob);}}catch(x){}}
+if(!src)return;const k=Math.min(1,2600/Math.max(src.width,src.height));const c=document.createElement('canvas');c.width=Math.round(src.width*k);c.height=Math.round(src.height*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.94);if(blob&&blob.size>2400000)blob=await enc(0.88);if(blob&&blob.size>2800000)blob=await enc(0.82);if(blob&&blob.size>3200000)blob=await enc(0.76);if(blob&&blob.size>2200000)blob=await enc(0.68);if(blob){fd.append(nm,blob,nm+'.jpg');addSent(blob);}}catch(x){}}
 try{fd.delete('label_extra');const le=document.getElementById('lbe');if(le&&le.files&&le.files.length){for(const f2 of Array.from(le.files).slice(0,4)){await shrinkTo(f2,'label_extra');}}}catch(x){}
-const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
+const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);document.getElementById('b').disabled=false;s.textContent='';return;}}
 if(sent>4200000){alert({{T('toobig')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}
 const r=await fetch('/check',{method:'POST',body:fd});if(r.status==413){alert({{T('toobig')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}const t=await r.text();document.open();document.write(t);document.close();});
 </script></div></div>"""
@@ -948,7 +974,7 @@ const fd=new FormData(f);let sent=0;
 try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
 if(!src){src=await new Promise(r=>{const u=URL.createObjectURL(file);const im=new Image();im.onload=()=>{URL.revokeObjectURL(u);r(im);};im.onerror=()=>{URL.revokeObjectURL(u);r(null);};im.src=u;});}
 if(src){const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;const k=Math.min(1,2000/Math.max(w0,h0));const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.94);if(blob&&blob.size>2400000)blob=await enc(0.88);if(blob&&blob.size>2800000)blob=await enc(0.82);if(blob&&blob.size>3200000)blob=await enc(0.76);if(blob&&blob.size>2200000)blob=await enc(0.68);
 if(blob){fd.set('closeup',blob,'closeup.jpg');sent=blob.size;}}else{sent=file.size;}
 }catch(x){sent=file.size;}
 if(sent>4200000){alert({{T('toobig')|tojson}});btn.disabled=false;return;}
@@ -2463,7 +2489,9 @@ def check():
                 except Exception: stk[_k]=None
         if paths["spec"].lower().endswith(_IMG_EXT) and stk.get("spec"):
             _sr,_su=(anyfields.g_spec_of if stk["spec"].get("kind")=="generic" else sticker.spec_of)(stk["spec"])
-            spec,_so=_spec_from_rows(_sr); spec["unclear_fields"]=_su; srows=None
+            spec,_so=_spec_from_rows(_sr)
+            spec,srows=_spec_photo_fallback(paths["spec"],spec)
+            if srows is None: spec["unclear_fields"]=_su
         elif paths["spec"].lower().endswith(_IMG_EXT):
             _why,_w,_h=_clarity(paths["spec"])
             if _why: return _err_page(*_rej(_why,"spec",_w)),400

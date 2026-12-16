@@ -13,7 +13,7 @@ Transcribe EVERY labelled data item printed on it, whatever it is, using the nam
 Give each free-text line its own item too, under the name printed for it (for example المكونات or Ingredients), with the whole printed line as its value.
 A printed line that has no "label: value" split (for example "72 pieces", "Fabrique en Egypte", "Al-Abd Company for Investment") still has a value: put the WHOLE printed line in value, and put in name the field it is (pieces, origin, manufacturer, storage, and so on). Never return a line you can read with a null value, and never split one printed line into a name and a separate one-word item.
 The photo may be printed in ANY language and ANY script (Arabic, Latin, Greek, Cyrillic, Hebrew, Chinese, Japanese, Korean, Thai, Devanagari and so on). Read it in the language and script it is printed in and copy the characters as printed: never translate a field name or a value into another language, never transliterate it into Latin letters, and never answer in a different script than the photo uses. Digits as printed.
-A label usually carries six to ten printed data lines. List every one of them, including the lines at the very bottom (pieces or quantity, manufacturer name and address, tax or registration numbers, legal wording). Do not stop after the first few lines and do not merge two printed lines into one item.
+The image can be a dense specification sheet or table with any number of rows. Never assume a fixed row count. List every visible data line in reading order, including all rows at the top, middle and bottom; do not stop after the first few fields and do not merge two printed lines into one item.
 Rules: copy exactly what is printed, digits as printed. Never invent a field. Never fill in a value the photo does not show. Never merge two different printed values into one item. If a value is not clearly readable, set it to null.
 For every item also give:
 - "canon": one code from this fixed list that says what the item is, in English, so the same field can be recognised on a sheet written in another language: product_name, brand, net_weight, gross_weight, weight, price_per_kg, total, pieces, ingredients, allergens, storage, manufacturer, origin, production_date, expiry_date, barcode, tax_number, address, instructions, nutrition, standard, notes, other. Use "other" when nothing fits, and never invent a code outside the list.
@@ -116,20 +116,26 @@ def g_read(path, closeup=None):
     a = _ask(_crop(im, box, 1500, "plain"), P_FIELDS, 1400)
     b = _ask(_crop(im, box, 1900, "sharp"), P_FIELDS, 1400)
     rows = g_merge(a, b)
-    # A label that comes back with only a few lines was read only in part: the bottom of the sticker (pieces,
-    # manufacturer, legal line) is the part usually dropped. Read the lower half once more and add what it found.
-    if len([r for r in rows if r["status"] == "ok"]) < 5:
-        try:
-            x0, y0, x1, y1 = box
-            low = (x0, y0 + int((y1 - y0) * 0.45), x1, y1)
-            c = _ask(_crop(im, low, 1800, "sharp"), P_FIELDS, 1400)
-            extra = g_merge(b, c)
-            known = set(_nname(r["name"]) for r in rows)
-            for r in extra:
-                if r["status"] == "ok" and _nname(r["name"]) not in known:
-                    rows.append(r); known.add(_nname(r["name"]))
-        except Exception:
-            pass
+    # A short full-frame result on a tall/dense photo often means the reader skipped
+    # rows. Read two overlapping regions twice each; only add rows whose name and
+    # value agree across both independently processed crops.
+    if len([r for r in rows if r["status"] == "ok"]) < 8:
+        x0, y0, x1, y1 = box
+        known = set(_nname(r["name"]) for r in rows)
+        for lo, hi in ((0.34, 0.76), (0.56, 1.0)):
+            try:
+                ylo = y0 + int((y1 - y0) * lo)
+                yhi = y0 + int((y1 - y0) * hi)
+                region = (x0, ylo, x1, max(ylo + 1, yhi))
+                c1 = _ask(_crop(im, region, 1800, "plain"), P_FIELDS, 1400)
+                c2 = _ask(_crop(im, region, 2000, "sharp"), P_FIELDS, 1400)
+                extra = g_merge(c1, c2)
+                for r in extra:
+                    k = _nname(r.get("name"))
+                    if r.get("status") == "ok" and k and k not in known:
+                        rows.append(r); known.add(k)
+            except Exception:
+                continue
     if closeup:
         try:
             ci = ImageOps.exif_transpose(Image.open(closeup)).convert("RGB")

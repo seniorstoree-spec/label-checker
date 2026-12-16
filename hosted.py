@@ -239,7 +239,7 @@ def _parse(rm, spec, p, suffix):
 
 SPEC_JS = r"""
 async function specPre(blob, st, hdr){
-  var ar=document.documentElement.lang==='ar', rows=[], seen={}, total=0, lim=10, t0=Date.now();
+  var ar=document.documentElement.lang==='ar', rows=[], seen={}, total=0, lim=10, t0=Date.now(), stalled=0, complete=false;
   function say(m){ if(st) st.textContent=m; }
   function el(){ return Math.round((Date.now()-t0)/1000); }
   function fmt(s){ s=Math.max(1,Math.round(s||0)); var h=Math.floor(s/3600), m=Math.round((s%3600)/60);
@@ -269,9 +269,14 @@ async function specPre(blob, st, hdr){
     var added=0;
     var jr=(j.rows||[]).slice(); if(rows.length&&jr.length&&jr[0].field===rows[rows.length-1].field) jr.shift();
     jr.forEach(function(x){ var k=x.field+'|'+x.en+'|'+x.ar; if(!seen[k]){ seen[k]=1; rows.push(x); added++; } });
-    if(!j.more) break;
-    if(!added) break;
+    if(!j.more){ complete=true; break; }
+    if(!added){
+      if(stalled<2 && lim>2){ stalled++; lim=Math.max(2,Math.floor(lim/2)); continue; }
+      throw new Error(ar?'توقفت قراءة الجدول قبل نهايته. لم تتم المقارنة حتى لا نعتمد مواصفات ناقصة؛ جرّب صورة أوضح أو ملف Excel/CSV/PDF.':'The table read stopped before its end. Comparison was halted to avoid using an incomplete spec; try a sharper image or Excel/CSV/PDF.');
+    }
+    stalled=0;
   }
+  if(!complete) throw new Error(ar?'لم تكتمل قراءة جدول المواصفات. لم تتم المقارنة حتى لا نعتمد صفوفًا ناقصة؛ جرّب صورة أوضح أو ملف Excel/CSV/PDF.':'The spec table could not be fully read. Comparison was halted to avoid relying on missing rows; try a sharper image or Excel/CSV/PDF.');
   if(total && total-rows.length >= 2){
     if(!confirm(ar?('تم قراءة '+rows.length+' صف من حوالي '+total+'. ممكن صفوف ناقصة. تكمل؟'):('Read '+rows.length+' of about '+total+' rows. Some may be missing. Continue?'))) throw new Error(ar?'اتلغى. صوّر الجدول أوضح أو ارفعه Excel.':'Cancelled. Use a sharper photo or upload Excel.');
   }
@@ -279,4 +284,3 @@ async function specPre(blob, st, hdr){
   return rows;
 }
 """
-

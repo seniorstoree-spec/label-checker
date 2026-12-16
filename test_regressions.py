@@ -52,6 +52,51 @@ class ExtractionRegressionTests(unittest.TestCase):
         self.assertNotIn("_DOC_LANGS", checker.__dict__)
 
 
+class OcrCompletenessTests(unittest.TestCase):
+    def test_g_read_adds_region_rows_only_when_both_reads_agree(self):
+        from PIL import Image
+        import anyfields
+
+        def result(*names):
+            return {"fields": [{"name": name, "value": "value-" + name, "canon": "other"}
+                               for name in names]}
+
+        replies = [result("base"), result("base"),
+                   result("agreed", "single"), result("agreed"),
+                   result(), result()]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "label.png")
+            Image.new("RGB", (100, 100), "white").save(path)
+            with patch.object(anyfields, "_ask", side_effect=replies), \
+                 patch.object(anyfields, "_crop", return_value=object()), \
+                 patch.object(anyfields, "_full_box", return_value=(0, 0, 100, 100)), \
+                 patch.object(anyfields, "judge_g", side_effect=lambda rows: rows):
+                rows = anyfields.g_read(path)
+        names = {row["name"] for row in rows}
+        self.assertIn("base", names)
+        self.assertIn("agreed", names)
+        self.assertNotIn("single", names)
+
+    def test_spec_reader_rejects_pagination_that_stops_making_progress(self):
+        import index as app
+        repeated = [{"field": "Row 1", "en": "value", "ar": "", "conf": 1.0}]
+        with app.app.test_request_context("/check"), \
+             patch.object(app, "spec_cached", return_value=(None, 0)), \
+             patch.object(app, "read_spec_pass", return_value=(repeated, True, 20)):
+            with self.assertRaisesRegex(ValueError, "stopped making progress|تعذرت متابعة"):
+                app.read_spec_image("unused.jpg")
+
+    def test_photo_fallback_uses_table_reader_only_when_it_recovers_more_rows(self):
+        import index as app
+        current = {"fields": [("Row %d" % i, "v", "") for i in range(2)], "ingredients": []}
+        table = {"fields": [("Row %d" % i, "v", "") for i in range(9)], "ingredients": []}
+        recovered = [{"field": "Row %d" % i, "en": "v", "ar": ""} for i in range(9)]
+        with patch.object(app, "read_spec_image", return_value=(table, recovered)):
+            spec, rows = app._spec_photo_fallback("spec.jpg", current)
+        self.assertIs(spec, table)
+        self.assertEqual(rows, recovered)
+
+
 class ImageRegressionTests(unittest.TestCase):
     def test_prep_builds_only_the_requested_route(self):
         from PIL import Image
