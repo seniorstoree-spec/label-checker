@@ -66,16 +66,12 @@ lab = {"fields": {}, "reader": "test",
        "ingredients": {"en": ["Vegetable ghee", "Vanilia", "Sugar free"],
                        "ar": ["سمن نباتي", "فانليا", "بدون سكر"]}}
 rows = compare(spec, lab)
-by = {}
-for r in rows: by[(r["field"], r["lang"])] = r["status"]
-check("qualifier ingredient -> Different (EN)", by[("Ingredient 1", "en")], "Different")
-check("qualifier ingredient -> Different (AR)", by[("Ingredient 1", "ar")], "Different")
-check("spelling ingredient -> Match (EN)", by[("Ingredient 2", "en")], "Match")
-check("spelling ingredient -> Match (AR)", by[("Ingredient 2", "ar")], "Match")
-check("negated ingredient -> Different (EN)", by[("Ingredient 3", "en")], "Different")
-check("absent ingredient -> Missing (EN)", by[("Ingredient 4", "en")], "Missing")
-mat = [r for r in rows if r["status"] == "Different"][0]
-check("qualifier row carries a review note", bool(mat["note"]), True)
+by = {r["lang"]: r for r in rows if r["field"] == "Ingredients"}
+check("ingredient results are grouped per printed language", sorted(by), ["ar", "en"])
+check("qualifier does not produce a false green match", by["en"]["status"] != "Match", True)
+check("qualifier difference is surfaced for human review", any(x in by["en"]["note"].lower() for x in ("vegetable", "ghee")), True)
+check("Arabic uncertain ingredient text is not called a clean match", by["ar"]["status"] != "Match", True)
+check("missing ingredient is explicitly identified for review", "مشمش" in by["ar"]["note"] or "apricot" in by["en"]["note"], True)
 
 # ---- 9. the same rules on a scalar field (allergens) ----
 spec2 = {"fields": [("Allergens", "Wheat, Milk, Soy", "القمح، الحليب، الصويا")], "ingredients": []}

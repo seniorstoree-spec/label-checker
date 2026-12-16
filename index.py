@@ -1760,15 +1760,15 @@ def _same_picture(a,b,n=512,blk=8,limit=8.0,limit_rot=10.0):
     try:
         if not (a.lower().endswith(_IMG_EXT) and b.lower().endswith(_IMG_EXT)): return False
         from PIL import Image
-        ia,ib=Image.open(a),Image.open(b)
-        if ia.size==ib.size and _same_grid(a,b,n,blk,limit): return True
-        if ib.size==(ia.size[1],ia.size[0]) or ib.size==ia.size:
-            base=os.path.splitext(b)[0]
-            for k,rot in (("r90",Image.ROTATE_90),("r270",Image.ROTATE_270),("r180",Image.ROTATE_180)):
-                try:
-                    t="%s_%s.png"%(base,k); ib.transpose(rot).save(t)
-                    if _same_grid(a,t,n,blk,limit_rot): return True
-                except Exception: pass
+        with Image.open(a) as ia, Image.open(b) as ib:
+            if ia.size==ib.size and _same_grid(a,b,n,blk,limit): return True
+            if ib.size==(ia.size[1],ia.size[0]) or ib.size==ia.size:
+                base=os.path.splitext(b)[0]
+                for k,rot in (("r90",Image.ROTATE_90),("r270",Image.ROTATE_270),("r180",Image.ROTATE_180)):
+                    try:
+                        t="%s_%s.png"%(base,k); ib.transpose(rot).save(t)
+                        if _same_grid(a,t,n,blk,limit_rot): return True
+                    except Exception: pass
         return False
     except Exception: return False
 def _thumb(path,w=300):
