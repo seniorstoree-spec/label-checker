@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import checker
 
@@ -52,6 +53,31 @@ class ExtractionRegressionTests(unittest.TestCase):
 
 
 class ImageRegressionTests(unittest.TestCase):
+    def test_prep_builds_only_the_requested_route(self):
+        from PIL import Image
+        import index as app
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sample.png")
+            Image.new("RGB", (80, 120), "white").save(path)
+            routes = app._prep(path, [1])
+            self.assertEqual([name for name, _ in routes], ["as-is"])
+            self.assertFalse(os.path.exists(os.path.join(tmp, "sample_r1.jpg")))
+
+    def test_read_once_prepares_fallback_only_when_first_read_is_short(self):
+        import index as app
+        for scores, expected_routes in (([999], [[0]]), ([0, 0], [[0], [1]])):
+            seen = []
+            def prep(path, route_indices):
+                seen.append(route_indices)
+                return [("route%d" % route_indices[0], path)]
+            reading = {"fields": {}, "ingredients": {"ar": [], "en": []}, "reader": "test"}
+            with patch.object(app, "_prep", side_effect=prep), \
+                 patch.object(app, "_cached_read", return_value=reading), \
+                 patch.object(app, "_read_score", side_effect=scores):
+                with app.app.test_request_context("/"):
+                    app._read_once("unused.png", {})
+            self.assertEqual(seen, expected_routes)
+
     def test_same_image_comparison_uses_temporary_inputs(self):
         from PIL import Image, ImageDraw
         import index as app

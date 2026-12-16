@@ -1088,29 +1088,53 @@ def _cond(path):
     except Exception:
         return None
 
-def _prep(path):
-    """The label as the reader should see it: upright first, then cleaned copies that fight what a phone does to print.
-    Returns [(name, path)] in the order they are tried."""
+def _prep(path, route_indices=None, route_name=None):
+    """Build only the requested image route(s); the default routes preserve the original read order."""
     from PIL import Image, ImageOps, ImageFilter
-    up=_upright(path); base=os.path.splitext(path)[0]
-    out=[]
-    try:
-        im=Image.open(up).convert("L")
-        w,h=im.size; m=max(w,h) or 1
-        k=max(1.0,float(UPSCALE_TO)/m)
-        if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
-        im=ImageOps.autocontrast(im,cutoff=2)
-        g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
-        p1=base+"_r1.jpg"; g.save(p1,quality=90); out.insert(0,("gray+upscale+denoise",p1)); out.append(("as-is",up))
-        h2=im.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=3,percent=200,threshold=1))
-        p2=base+"_r2.jpg"; h2.save(p2,quality=90); out.append(("moire-kill",p2))
-        hist=im.histogram(); tot=sum(hist) or 1
-        mean=sum(i*c for i,c in enumerate(hist))/tot
-        b=h2.point(lambda v: 255 if v>mean*0.92 else 0)
-        p3=base+"_r3.jpg"; b.save(p3,quality=90); out.append(("ink-only",p3))
-    except Exception: pass
-    c=_cond(path)
-    if c: out.append((c[0],c[1]))   # the conditioned copy is a second opinion, never the first read
+    names=("gray+upscale+denoise","as-is","moire-kill","ink-only","conditioned")
+    if route_name is not None:
+        route_indices=[names.index(route_name)] if route_name in names else []
+    elif route_indices is None:
+        route_indices=[0,1]
+    route_indices=list(dict.fromkeys(i for i in route_indices if isinstance(i,int) and 0<=i<len(names)))
+    up=_upright(path); base=os.path.splitext(path)[0]; out=[]
+    # The deskew/contrast pipeline is intentionally absent from the normal first pass.
+    # Create the shared grayscale image only for routes that actually need it.
+    im=None
+    if any(i in (0,2,3) for i in route_indices):
+        try:
+            im=Image.open(up).convert("L")
+            w,h=im.size; m=max(w,h) or 1
+            k=max(1.0,float(UPSCALE_TO)/m)
+            if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
+            im=ImageOps.autocontrast(im,cutoff=2)
+        except Exception:
+            im=None
+    for i in route_indices:
+        if i==1:
+            out.append((names[i],up))
+            continue
+        if i==4:
+            c=_cond(path)
+            if c: out.append((c[0],c[1]))
+            continue
+        if im is None: continue
+        try:
+            if i==0:
+                g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
+                p=base+"_r1.jpg"; g.save(p,quality=90)
+            else:
+                h2=im.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=3,percent=200,threshold=1))
+                if i==2:
+                    p=base+"_r2.jpg"; h2.save(p,quality=90)
+                else:
+                    hist=im.histogram(); tot=sum(hist) or 1
+                    mean=sum(n*c for n,c in enumerate(hist))/tot
+                    b=h2.point(lambda v: 255 if v>mean*0.92 else 0)
+                    p=base+"_r3.jpg"; b.save(p,quality=90)
+            out.append((names[i],p))
+        except Exception:
+            continue
     return out
 def _read_score(lab):
     f=(lab or {}).get("fields") or {}
@@ -1121,16 +1145,19 @@ def _read_score(lab):
 READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
 def _read_once(path,spec,cache_bust=""):
     """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
-    routes=_prep(path)
     want=request.args.get("route") or request.form.get("route")
-    if want not in (None,""):
-        try: routes=[routes[int(want)]]
-        except Exception: pass
-    if want in (None,""): routes=routes[:2]
+    try:
+        _requested=int(want) if want not in (None,"") else None
+        route_indices=[_requested] if _requested is not None and 0<=_requested<5 else [0,1]
+    except Exception: route_indices=[0,1]
     t0=time.time()
     best=None; best_score=-1; best_name=""; last=None
-    for name,rp in routes:
+    for route_index in route_indices:
         if best is not None and time.time()-t0>18: break
+        if best_score>=READ_GOOD: break
+        routes=_prep(path,[route_index])
+        if not routes: continue
+        name,rp=routes[0]
         try: lab=_cached_read(rp,spec,cache_bust=(str(cache_bust)+":"+name if cache_bust else ""))
         except Exception as e:
             last=e; continue
@@ -1436,7 +1463,7 @@ def _cu_card(spec,lab,names,L):
 def _prep_route(path,name):
     """The file for one named route from _prep, or None."""
     try:
-        for n,p in _prep(path):
+        for n,p in _prep(path,route_name=name):
             if n==name: return p
     except Exception: pass
     return None
@@ -2417,13 +2444,15 @@ def check():
         # on the side it was given, exactly like a label or a spec sheet: it needs no section of its own.
         stk={}
         _both=all(paths[_k].lower().endswith(_IMG_EXT) for _k in ("spec","label"))
-        _g=None
         if _both:
-            try: _g=(anyfields.g_side_cached(paths["spec"]),anyfields.g_side_cached(paths["label"],extra_paths[0] if extra_paths else None))
-            except (hosted.RateWait,hosted.Busy): raise
-            except Exception: _g=None
-        if _g and anyfields.g_ok_count(_g[0])>=2 and anyfields.g_ok_count(_g[1])>=2:
-            stk={"spec":_g[0],"label":_g[1]}
+            # Classify each upload independently. A failure or non-generic result on
+            # one side must not discard a successful read on the other side.
+            for _k in ("spec","label"):
+                try:
+                    _data=anyfields.g_side_cached(paths[_k],extra_paths[0] if (_k=="label" and extra_paths) else None)
+                except (hosted.RateWait,hosted.Busy): raise
+                except Exception: continue
+                if anyfields.g_ok_count(_data)>=2: stk[_k]=_data
         for _k in ("spec","label"):
             if paths[_k].lower().endswith(_IMG_EXT) and not stk.get(_k):
                 if _k=="label" and paths.get("spec","").lower().endswith(".txt"):
@@ -2553,5 +2582,3 @@ def sticker_check():
 import library
 library.register(app,globals())
 sidebar_save=globals()["save_quick"]; check_product_fn=globals()["check_product"]; depts_of=globals()["depts_of"]
-
-
