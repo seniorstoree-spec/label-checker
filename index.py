@@ -2396,7 +2396,11 @@ def _cached_read_ex(path,spec,cache_bust=""):
     lab=_read_with_timeout(path,spec)
     if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
     try:
-        if _needs_repair(lab,spec) and lab.get("strip_attempted")!="v2" and not spec.get("no_weak_repair"):
+        _az=str(lab.get("reader") or "").startswith("Azure")
+        # Azure Read returns every printed line of the photo in one call, so a strip pass cannot add a line it
+        # did not already have: it only re-reads crops of the same picture. Skipping it is what keeps a check
+        # to one call instead of twenty. A weak Azure reading is reported as weak, never repaired by re-reading.
+        if (not _az) and _needs_repair(lab,spec) and lab.get("strip_attempted")!="v2" and not spec.get("no_weak_repair"):
             lab=_strip_pass(path,spec,lab)
             lab["strip_attempted"]="v2"
             if _reading_is_weak(lab,spec): lab["weak_reading"]=True

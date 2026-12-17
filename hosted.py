@@ -158,28 +158,83 @@ def _azure_lines(img_bytes):
             if t: out.append(t)
     return out
 
+# What a printed label calls each field, so a line finds its own field by what it says, never by what the
+# reference says. Arabic first: that is what his labels print.
+FIELD_WORDS={
+ "product name":["الصنف","اسم المنتج","الاسم التجاري","product name"],
+ "allergens":["مسببات الحساسية","الحساسية","allergen"],
+ "storage":["التخزين","درجة حرارة","storage"],
+ "origin":["إنتاج شركة","بلد المنشأ","صنع فى","صنع في","origin","manufacturer"],
+ "address":["العنوان","المنطقة الصناعية","address"],
+ "registration no":["رقم التسجيل","التسجيل الضريبي","registration"],
+ "production date":["تاريخ الإنتاج","تاريخ الانتاج","production date"],
+ "expiry date":["تاريخ الانتهاء","تاريخ انتهاء","expiry","expiration"],
+ "net weight":["الوزن الصافي","الوزن","net weight","net wt"],
+ "barcode":["باركود","الباركود","barcode"],
+ "shelf life":["صلاحية","shelf life"],
+ "standard":["المواصفات","المواصفة","standard"],
+ "pieces per box":["عدد القطع","قطع في الكرتونة","pieces"],
+ "ingredients":["المكونات","المكونات:"],
+}
+DATE_RE=re.compile(r"\d{4}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{1,2}")
+CODE_RE=re.compile(r"[\d٠-٩]{2,4}\s*[-–]\s*[\d٠-٩]{2,4}\s*[-–]\s*[\d٠-٩]{2,4}")
+def _head(t):
+    """The printed header of a line, when it has one: 'تاريخ الإنتاج : x' -> 'تاريخ الإنتاج'."""
+    m=re.match(r"\s*([^:：]{2,40})[:：]\s*(.*)$",t or "")
+    return (m.group(1).strip(),m.group(2).strip()) if m else ("",(t or "").strip())
+def _field_of(line,names):
+    """Which spec field this printed line belongs to, from the words the line itself prints."""
+    low=(line or "").lower()
+    best=None;bestlen=0
+    for n in names:
+        for w in FIELD_WORDS.get(n.lower().strip(),[n.lower().strip()]):
+            if w and w.lower() in low and len(w)>bestlen:
+                best=n;bestlen=len(w)
+    return best
+def _clean_value(field,value):
+    """The printed value on its own: no header, and for a date or a code only the date or the code."""
+    v=(value or "").strip(" :：-–|")
+    if field.lower() in ("production date","expiry date"):
+        m=DATE_RE.search(v); return m.group(0) if m else v
+    if field.lower() in ("registration no","barcode"):
+        m=CODE_RE.search(v)
+        if m: return m.group(0)
+    return v
 def read_azure(img_path,spec):
-    """The same reading shape the chat readers return, built from Azure's printed lines: one printed line per
-    line, mapped to the reference's fields. A line that cannot be placed keeps its own text and reason."""
+    """Azure's printed lines mapped to the reference's own field names. A line is placed by the words the label
+    prints, never by the reference's values, so the reference can never be echoed back as a reading. A field no
+    line belongs to stays empty and is reported as unread, with the whole printed text kept alongside."""
     lines=_azure_lines(open(img_path,"rb").read())
     text="\n".join(lines)
-    fields={}; ing={"en":[],"ar":[]}
-    try:
-        import checker
-        rows=checker._field_rows([[l] for l in lines],free=True)
-        for r in rows:
-            f=(r[0] or "").strip(); v=(r[1] if len(r)>1 else "").strip()
-            if not f: continue
-            if checker._is_ing(f) or (v and checker._is_ing(v)):
-                for x in re.split(r",|،",v or f):
-                    x=x.strip()
-                    if x: ing["ar" if re.search(r"[\u0600-\u06FF]",x) else "en"].append(x)
-                continue
-            fields[f]={"en":((v or None) if re.search(r"[A-Za-z]",v) else None,0.9),
-                       "ar":((v or None) if re.search(r"[\u0600-\u06FF]",v) else None,0.9)}
-    except Exception as ex:
-        return {"fields":{},"ingredients":ing,"reader":"Azure Vision","text":text,"lines":len(lines),
-                "read_errors":["azure mapping: "+type(ex).__name__+": "+str(ex)[:150]]}
+    names=[f for f,_,_ in (spec.get("fields") or [])] or list(FIELD_WORDS)
+    # the ingredients block is read even when the reference has no row for it: it is printed on the label
+    if not any(str(n).lower()=="ingredients" for n in names): names=names+["Ingredients"]
+    fields={}; ing={"en":[],"ar":[]}; placed={}
+    i=0
+    while i<len(lines):
+        ln=lines[i]; f=_field_of(ln,names)
+        if f and f.lower()=="ingredients":
+            body=[_head(ln)[1] or ln]; j=i+1
+            while j<len(lines) and not _field_of(lines[j],names):
+                body.append(lines[j]); j+=1
+            v=" ".join(x.strip() for x in body if x.strip())
+            for x in re.split(r",|،",v):
+                x=x.strip()
+                if x: ing["ar" if re.search(r"[\u0600-\u06FF]",x) else "en"].append(x)
+            i=j; continue
+        if f and f.lower() not in placed:
+            head,tail=_head(ln)
+            val=_clean_value(f,tail or ln)
+            # a printed value that is only the header itself is not a value
+            if val and val.strip()!=head.strip() and len(val.strip())>1:
+                placed[f.lower()]=(f,val)
+            i+=1; continue
+        i+=1
+    for f,val in placed.values():
+        ar=bool(re.search(r"[\u0600-\u06FF]",val)); lat=bool(re.search(r"[A-Za-z]",val))
+        num=bool(DATE_RE.search(val) or CODE_RE.search(val)) and not (ar or lat)
+        if num or (ar and not lat): fields[f]={"en":((val,0.95) if (num or lat) else (None,0)),"ar":(val,0.95)}
+        else: fields[f]={"en":(val,0.95),"ar":((val,0.95) if num else (None,0))}
     return {"fields":fields,"ingredients":ing,"reader":"Azure Vision · %d printed lines"%len(lines),
             "lines":len(lines),"text":text}
 
