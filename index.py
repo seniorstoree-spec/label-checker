@@ -2372,7 +2372,11 @@ def _needs_repair(lab,spec):
     deliver at all: those are exactly the lines the per-line pass is for."""
     try:
         if _reading_is_weak(lab,spec): return True
-        return _missing_from_spec(lab,spec)>0
+        f=(lab or {}).get("fields") or {}
+        for name,_e,_a in (spec.get("fields") or []):
+            v=f.get(name) or {}
+            if not any((v.get(l) or (None,0))[0] for l in ("en","ar")): return True
+        return False
     except Exception:
         return False
 
