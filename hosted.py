@@ -358,3 +358,67 @@ async function specPre(blob, st, hdr){
   return rows;
 }
 """
+
+
+# ---------------- a spec sheet photo, read with the same reader ----------------
+def _has_ar(s): return bool(re.search(r"[\u0600-\u06FF]",s or ""))
+def _has_lat(s): return bool(re.search(r"[A-Za-z]",s or ""))
+def _hdr_norm(s):
+    return re.sub(r"[^\w\u0600-\u06FF]+","",(s or "")).strip().lower()
+_HDR={}
+for _k,_ws in FIELD_WORDS.items():
+    _HDR[_hdr_norm(_k)]=_k
+    for _w in _ws: _HDR[_hdr_norm(_w)]=_k
+def field_of_header(text, loose=False):
+    """The field a printed header names, from the words the sheet prints. None when it names no field.
+    A header is matched exactly: a printed value that happens to contain a header word ("إنتاج شركة العبد...")
+    is a value, not a new field, or the row it belongs to would be lost."""
+    k=_hdr_norm(text)
+    if not k: return None
+    if k in _HDR: return _HDR[k]
+    if loose:
+        for h,canon in _HDR.items():
+            if len(h)>2 and (k.startswith(h) or k.endswith(h)): return canon
+    return None
+def _fill_row(row,vals):
+    for v in (vals or []):
+        v=(v or "").strip()
+        if not v: continue
+        if _has_ar(v): row["ar"]=(row["ar"]+" "+v).strip()
+        elif _has_lat(v): row["en"]=(row["en"]+" "+v).strip()
+        else:
+            if not row["en"] and not row["ar"]: row["en"]=v; row["ar"]=v
+            elif row["en"]==row["ar"]: pass                      # the same code printed once for both columns
+            elif not row["en"]: row["en"]=v
+            elif not row["ar"]: row["ar"]=v
+def spec_rows_from_lines(lines):
+    """A spec sheet photo as rows of field / english / arabic. A header line starts a row; the lines under it are
+    its values, placed by the script they are printed in. A table printed as columns (header and values on one
+    line) is read the same way. Nothing is invented: a row with no value keeps empty values."""
+    rows=[]
+    for raw in (lines or []):
+        txt=(raw or "").strip()
+        if not txt: continue
+        cells=[c.strip() for c in re.split(r"\s{2,}|\t+|\s*\|\s*",txt) if c.strip()]
+        head=None; rest=[]
+        if len(cells)>=2:
+            head=cells[0]; rest=cells[1:]
+        else:
+            m=re.match(r"^\s*([^:：]{2,40})[:：]\s*(.+)$",txt)
+            if m: head,rest=m.group(1),[m.group(2)]
+            else: head=txt
+        canon=field_of_header(head,loose=bool(rest or len(cells)>=2))
+        if canon:
+            rows.append({"field":canon,"en":"","ar":"","conf":0.9})
+            if rest: _fill_row(rows[-1],rest)
+            continue
+        if rows: _fill_row(rows[-1],cells if cells else [txt])
+    return [r for r in rows if (r["en"] or r["ar"])]
+
+def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
+    """A spec sheet photo read with Azure AI Vision: one call, every printed line, mapped to the field names.
+    Returns (rows, more, total) like the table reader it replaces. `more` is always False: one Azure call has
+    the whole sheet, so the caller never pages."""
+    rows=spec_rows_from_lines(_azure_lines(open(path,"rb").read()))
+    if not rows: raise RuntimeError("لم يُقرأ أي صف من صورة المواصفات. صوّر الجدول أوضح أو ارفعه Excel/CSV/PDF.")
+    return rows, False, len(rows)

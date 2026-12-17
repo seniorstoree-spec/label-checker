@@ -414,11 +414,10 @@ def _spec_from_rows(out):
             "canon":{x["field"]:(x.get("canon") or "") for x in out},
             "gloss":{x["field"]:((x.get("en") or "").strip()) for x in out}},out
 def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
-    """A spec sheet photographed on paper used to be read by a chat vision model. That reader is gone: the app
-    has one reader, Azure AI Vision, and it reads label photos. A spec photo is still tried as a written
-    reference (read_spec_any, Azure lines mapped to the reference fields); if that comes back thin, the user is
-    told to upload the spec as a file instead of being given half a sheet."""
-    raise RuntimeError(SPEC_NO_READER)
+    """A spec sheet photographed on paper, read with the same reader as the label: Azure AI Vision returns every
+    printed line in one call, and each line is mapped to the field names it prints. No chat reader, no paging:
+    `more` is always False because one call already has the whole sheet."""
+    return hosted.read_spec_pass(path, done, last, limit, nowait)
 SPEC_TEXT_PROMPT="""You read a food product specification sheet that a quality-control engineer pasted as free text, and you turn the whole paste into structured rows with the columns Field | English | Arabic.
 
 Rules:
