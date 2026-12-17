@@ -174,17 +174,9 @@ def _read(extra, spec, p, suffix):
         if a.get("truncated") or b.get("truncated"): a["truncated"]=True
         return a
 def _read_one(extra, spec, p, suffix):
-    """Read, then re-read once any field the model returned empty in both languages (same prompt, same path)."""
-    out=_read(extra,spec,p,suffix)
-    if spec.get("plain_photo"): return out  # optional fields do not justify another whole-image request
-    miss=[x for x in spec["fields"] if not any((out["fields"].get(x[0],{}).get(l) or (None,0))[0] for l in ("en","ar"))]
-    if miss and (len(miss)<len(spec["fields"]) or len(spec["fields"])==1):
-        try:
-            r2=_read(extra,{**spec,"fields":miss},p,suffix)
-            for k,v in r2["fields"].items():
-                if any((v.get(l) or (None,0))[0] for l in ("en","ar")): out["fields"][k]=v
-        except Exception: pass
-    return out
+    """One read. A field the model returned empty is left empty for the per-line repair pass, which reads that
+    printed line on its own: a second whole-photo request costs a call and rarely finds what the first missed."""
+    return _read(extra,spec,p,suffix)
 def _read_full(extra, spec, p=None, suffix=""):
     """One key until it reports its budget is spent, then the next, then the busy page with the time it comes
     back. A transient failure is retried once on the same key; a 429 never is - that key is done for now and
@@ -217,7 +209,8 @@ def _azure_lines(img_bytes):
     import urllib.request
     ep=(os.environ.get("AZURE_VISION_ENDPOINT") or "").strip().rstrip("/")
     key=(os.environ.get("AZURE_VISION_KEY") or "").strip()
-    if not ep or not key: raise RuntimeError("No Azure endpoint or key configured")
+    if not ep or not key:
+        raise RuntimeError("Azure Vision is not configured: AZURE_VISION_ENDPOINT and AZURE_VISION_KEY are missing")
     if not ep.startswith("http"): ep="https://"+ep
     url=ep+"/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read"
     req=urllib.request.Request(url,data=img_bytes,method="POST",
@@ -234,11 +227,7 @@ def _azure_lines(img_bytes):
 def read_azure(img_path,spec):
     """The same reading shape the chat readers return, built from Azure's printed lines: one printed line per
     line, mapped to the reference's fields. A line that cannot be placed keeps its own text and reason."""
-    try:
-        lines=_azure_lines(open(img_path,"rb").read())
-    except Exception as ex:
-        return {"fields":{},"ingredients":{"en":[],"ar":[]},"reader":"Azure Vision",
-                "read_errors":["azure: "+type(ex).__name__+": "+str(ex)[:150]]}
+    lines=_azure_lines(open(img_path,"rb").read())
     text="\n".join(lines)
     fields={}; ing={"en":[],"ar":[]}
     try:
