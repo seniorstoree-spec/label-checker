@@ -1987,7 +1987,7 @@ def _read_best(path,spec,small_w=0,orig=None):
     lab=_read_once(path,spec)
     _tick("first_read",_tr)
     try:
-        if (not lab.get("line_read")) and (request.args.get("strip")=="1" or ((_reading_is_merged(lab,spec) or _needs_repair(lab,spec)) and not lab.get("strip_attempted"))):
+        if (not lab.get("line_read")) and (request.args.get("strip")=="1" or ((_reading_is_merged(lab,spec) or _needs_repair(lab,spec)) and lab.get("strip_attempted")!="v2")):
             lab=_strip_pass(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception as ex: _note_error(lab,"strip",ex)
@@ -2396,9 +2396,9 @@ def _cached_read_ex(path,spec,cache_bust=""):
                     # is worked out fresh from it, and the page says it was judged under older rules.
                     meta["stale"]=True
                 try:
-                    if _needs_repair(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
+                    if _needs_repair(lab,spec) and lab.get("strip_attempted")!="v2" and not spec.get("no_weak_repair"):
                         lab=_strip_pass(path,spec,lab)
-                        lab["strip_attempted"]=True
+                        lab["strip_attempted"]="v2"
                         if _reading_is_weak(lab,spec): lab["weak_reading"]=True
                         try: storage.put(key,json.dumps({"_rec":meta,"reading":lab},ensure_ascii=False).encode("utf-8"),"application/json")
                         except Exception as ex: _note_error(lab,"store",ex)
@@ -2416,9 +2416,9 @@ def _cached_read_ex(path,spec,cache_bust=""):
     lab=_read_with_timeout(path,spec)
     if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
     try:
-        if _needs_repair(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
+        if _needs_repair(lab,spec) and lab.get("strip_attempted")!="v2" and not spec.get("no_weak_repair"):
             lab=_strip_pass(path,spec,lab)
-            lab["strip_attempted"]=True
+            lab["strip_attempted"]="v2"
             if _reading_is_weak(lab,spec): lab["weak_reading"]=True
     except (hosted.RateWait,hosted.Busy): raise
     except Exception: pass
