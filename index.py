@@ -1844,7 +1844,7 @@ def _strip_crop(path,box,im,tag):
     try:
         a,z=box
         c=im.crop((0,max(0,a-3),im.width,min(im.height,z+3)))
-        out=os.path.join(tempfile.gettempdir(),"strip_%s_%d.png"%(tag,hashlib.md5(open(path,"rb").read()).hexdigest()[:8]))
+        out=os.path.join(tempfile.gettempdir(),"strip_%s_%s.png"%(tag,hashlib.md5(open(path,"rb").read()).hexdigest()[:8]))
         c.save(out); return out
     except Exception as ex:
         _CROP_ERR.append(type(ex).__name__+": "+str(ex)[:100])
