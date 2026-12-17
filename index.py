@@ -1293,7 +1293,7 @@ def _numeric_witness(lab,spec):
 def _strip_spec(spec):
     """The same fields, with the foot values blanked: the reader must read the print, not the sheet."""
     out={"fields":[(f,("" if _foot_field(f) else en),("" if _foot_field(f) else ar)) for f,en,ar in (spec.get("fields") or [])],
-         "ingredients":spec.get("ingredients") or []}
+         "ingredients":spec.get("ingredients") or [],"no_weak_repair":True}
     return out
 
 _FOOT_KW=("address","manufacturer","factory","maker","distributor","supplier","vendor","العنوان","عنوان","المصنع","مصنع")
@@ -1874,7 +1874,7 @@ def _strip_pass(path,spec,lab):
         missing=[f for f,_e,_a in (spec.get("fields") or [])
                  if not any(((fields.get(f) or {}).get(l) or (None,0))[0] for l in ("en","ar"))]
         if not missing: return lab
-        sub={"fields":[(f,"","") for f in missing],"ingredients":[],"plain_photo":True}
+        sub={"fields":[(f,"","") for f in missing],"ingredients":[],"plain_photo":True,"no_weak_repair":True}
         done=0; tried=0
         for i,b in enumerate(boxes):
             if not missing: break
@@ -1911,7 +1911,8 @@ def _read_best(path,spec,small_w=0):
     lab=_read_once(path,spec)
     _tick("first_read",_tr)
     try:
-        if _reading_is_merged(lab,spec) or (request.args.get("strip")=="1"): lab=_strip_pass(path,spec,lab)
+        if request.args.get("strip")=="1" or (_reading_is_merged(lab,spec) and not lab.get("strip_attempted")):
+            lab=_strip_pass(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception: pass
     _nfut=None
@@ -2265,6 +2266,20 @@ def _read_with_timeout(path,spec):
     except _cf.TimeoutError:
         raise RuntimeError("read timed out after %ss" % int(READ_TIMEOUT))
 
+def _reading_is_weak(lab,spec):
+    """A reading not worth keeping as the final answer for a photo: the reader handed back blocks instead of
+    printed lines, or it filled less than half of the reference's fields. A photo read badly once must not be
+    frozen into the store, or every later check of that photo inherits the same bad reading."""
+    try:
+        if _reading_is_merged(lab,spec): return True
+        fields=spec.get("fields") or []
+        if not fields: return False
+        have=sum(1 for f,_e,_a in fields
+                 if any((((lab or {}).get("fields") or {}).get(f) or {}).get(l) or (None,0) for l in ("en","ar")))
+        return have*2<len(fields)
+    except Exception:
+        return False
+
 def _cached_read_ex(path,spec,cache_bust=""):
     """Read a label image once per file content, and return the reading with the record that says when it
     was taken, which pipeline read it and which rule version last judged it. The reading is evidence; the
@@ -2284,6 +2299,15 @@ def _cached_read_ex(path,spec,cache_bust=""):
                     # stands: a deploy must not change the reading of a photo that has not changed. The verdict
                     # is worked out fresh from it, and the page says it was judged under older rules.
                     meta["stale"]=True
+                try:
+                    if _reading_is_weak(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
+                        lab=_strip_pass(path,spec,lab)
+                        lab["strip_attempted"]=True
+                        if _reading_is_weak(lab,spec): lab["weak_reading"]=True
+                        try: storage.put(key,json.dumps({"_rec":meta,"reading":lab},ensure_ascii=False).encode("utf-8"),"application/json")
+                        except Exception: pass
+                except (hosted.RateWait,hosted.Busy): raise
+                except Exception: pass
                 lab["reader"]=(lab.get("reader") or "")+" (same reading as last time this file was checked)"
                 return lab,meta
             else:
@@ -2295,6 +2319,13 @@ def _cached_read_ex(path,spec,cache_bust=""):
     except Exception: pass
     lab=_read_with_timeout(path,spec)
     if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+    try:
+        if _reading_is_weak(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
+            lab=_strip_pass(path,spec,lab)
+            lab["strip_attempted"]=True
+            if _reading_is_weak(lab,spec): lab["weak_reading"]=True
+    except (hosted.RateWait,hosted.Busy): raise
+    except Exception: pass
     meta={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
     if key:
         try: storage.put(key,json.dumps({"_rec":meta,"reading":lab},ensure_ascii=False).encode("utf-8"),"application/json")
