@@ -3004,7 +3004,9 @@ def _closeup_check():
 def check():
     try:
         _rq=(request.args.get("reader") or request.form.get("reader") or "").strip().lower()
-        if _rq in getattr(hosted,"PROVIDERS",{}): hosted.FORCE_READER=_rq
+        # the reader choice belongs to this request only: a warm instance must never keep serving the last
+        # caller's reader, so it is set to that reader or cleared on every check
+        hosted.FORCE_READER=_rq if _rq in getattr(hosted,"PROVIDERS",{}) else ""
     except Exception: pass
     if request.form.get("cu_state"):
         return _closeup_check()
