@@ -3014,6 +3014,8 @@ def _closeup_check():
 
 @app.route("/check",methods=["POST"])
 def check():
+    try: _PROBE["calls"]=0            # the count is per check, not per warm instance
+    except Exception: pass
     try:
         _rq=(request.args.get("reader") or request.form.get("reader") or "").strip().lower()
         # the reader choice belongs to this request only: a warm instance must never keep serving the last
