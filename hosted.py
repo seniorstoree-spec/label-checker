@@ -139,12 +139,16 @@ def busy_msg():
             ". / The reader service is rate-limited"+(f"; try again {reset_text(False)}" if t else "; wait a minute")+".")
 PLAIN_PHOTO_PROMPT="""Transcribe the printed photo as data, character by character in its original language, without translating or correcting. Never fill in a blurred, faint, broken, or absent letter, digit, accent, punctuation mark, or space. Mark unreadable characters with ? and give that cell confidence below 0.6. Null means no such field was observed. Return only JSON like {"fields":{"Example field":{"en":{"text":null,"conf":0},"ar":{"text":null,"conf":0}}}}. Within fields, use exactly these field names in place of Example field: %s. Each field maps to {"en":{"text":string or null,"conf":number},"ar":{"text":string or null,"conf":number}}. In this specific English/French format, ar is the French slot, not Arabic. Read each French or English field separately. Only use Other text, en, to preserve any additional printed words that do not fit a named field, in their own language; if none is present return null there. For a shared neutral item (the product title if printed once, the printed code, or a bilingual exclusivity line with one shared value), put the text once in en and leave ar null. Keep the full exclusivity line including its printed header. Ingredients and storage values omit their headings and colons; copy the entire value and every internal comma, including across physical line wraps. Manufacturer starts with the company name and ends with the last printed tax digit and its punctuation. Never copy subsequent shelf life, package counts or exclusivity into Manufacturer. Shelf Life is the full statement beginning Valable or Valid for, even if the printing is broken. Pieces per box separates the two languages at the slash. Origin contains only the country statement in each language, with its final punctuation, no following code. Printed code is the separate BC string with any slash and dash; do not treat it as a production date. Copy what is visible, even if it does not make sense."""
 
+LINE_RULES=(" This photo is ONE printed line of a label, cut out of the card. Output one line only, for the one "
+            "printed line you see. Never merge two printed lines into one and never split one printed line. Keep the "
+            "printed reading order. If the line cannot be read, return its field empty with confidence 0 instead of "
+            "leaving it out. Do not summarise, do not paraphrase, and do not skip a repeated or a short line.")
 def _ask(spec, extra, p):
     url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
     plain=bool(spec.get("plain_photo"))
     fl=", ".join(f for f,_,_ in spec["fields"]) if plain else "; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
     body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(MAX_OUT,6000) if plain else MAX_OUT,
-          "messages":[{"role":"user","content":[{"type":"text","text":(PLAIN_PHOTO_PROMPT if plain else PROMPT)%fl}]+extra}]}
+          "messages":[{"role":"user","content":[{"type":"text","text":(((PLAIN_PHOTO_PROMPT if plain else PROMPT)%fl)+(LINE_RULES if spec.get("line_mode") else ""))}]+extra}]}
     if p=="groq": body["reasoning_effort"]="none"
     ch=_post(url,os.environ[keyenv],body,p)["choices"][0]
     if (ch.get("finish_reason") or "")=="length": raise TooLarge("reply was cut off at max_tokens")
