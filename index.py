@@ -1875,11 +1875,13 @@ def _strip_pass(path,spec,lab):
                  if not any(((fields.get(f) or {}).get(l) or (None,0))[0] for l in ("en","ar"))]
         if not missing: return lab
         sub={"fields":[(f,"","") for f in missing],"ingredients":[],"plain_photo":True}
-        done=0
+        done=0; tried=0
         for i,b in enumerate(boxes):
             if not missing: break
+            if tried>=8: break                     # a merged photo must not cost one call per printed line
             crop=_strip_crop(path,b,im,tag)
             if not crop: continue
+            tried+=1
             try:
                 l2=_cached_read(crop,dict(sub,fields=[(f,"","") for f in missing]),cache_bust="strip_v1_%d"%i)
             except (hosted.RateWait,hosted.Busy): raise
@@ -1892,6 +1894,7 @@ def _strip_pass(path,spec,lab):
                     fields[f]={"en":(val,0.85),"ar":(val,0.85)}
                     missing.remove(f); done+=1
         lab["strip_pass"]=done
+        lab["strip_tried"]=tried
         lab["strip_lines"]=len(boxes)
         return lab
     except (hosted.RateWait,hosted.Busy): raise
@@ -2738,6 +2741,10 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     rows=_mark_rows(rows); issues=_mark_rows(issues)
     _rl=_reader_line(lab["reader"],L0)
     try: _rl=_rl+" · "+_build_mark()+" · calls=%d"%(_PROBE.get("calls",0),)
+    except Exception: pass
+    try:
+        if lab.get("strip_lines"):
+            _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
     except Exception: pass
     _ca=_meta.get("captured_at") or 0
     if _ca:
