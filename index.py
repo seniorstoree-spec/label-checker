@@ -1905,7 +1905,9 @@ def _lines_read(path,spec,max_lines=18):
     request per line, and the reading is assembled from those line reads. A line that cannot be read leaves its
     field empty with the reason on its own row; no whole-page read decides the comparison."""
     boxes,im=_line_boxes(path)
-    if len(boxes)<4 or im is None: return None
+    if len(boxes)<4 or im is None:
+        return {"fields":{},"ingredients":{"en":[],"ar":[]},"lines":len(boxes),
+                "read_errors":["lines: the line detector found %d lines in this photo"%len(boxes)]}
     tag=str(abs(hash(tuple(boxes))))[:6]
     fields={}; ing={"en":[],"ar":[]}; errs=[]; tried=0
     names=[f for f,_,_ in (spec.get("fields") or [])]
@@ -1943,7 +1945,7 @@ def _lines_cached(path,spec):
     except Exception: pass
     return None
 
-def _read_best(path,spec,small_w=0):
+def _read_best(path,spec,small_w=0,orig=None):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
     same card read in two big overlapping bands keeps it. One read on a sharp photo, up to three on a
@@ -1952,7 +1954,7 @@ def _read_best(path,spec,small_w=0):
     t0=time.time(); reads=1
     _ln=_lines_cached(path,spec)
     if _ln is None:
-        try: _ln=_lines_read(path,spec)
+        try: _ln=_lines_read(orig or path,spec)
         except (hosted.RateWait,hosted.Busy): raise
         except Exception as ex: _note_error({},"lines",ex); _ln=None
         if _ln and _ln.get("fields"):
@@ -1962,12 +1964,19 @@ def _read_best(path,spec,small_w=0):
                 _meta={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
                 _stg.put(_rc_key(path,spec,""),json.dumps({"_rec":_meta,"reading":_ln},ensure_ascii=False).encode("utf-8"),"application/json")
             except Exception as ex: _note_error(_ln,"store",ex)
+    _lnote=None
     if _ln and _ln.get("fields"):
         lab=_ln
     else:
+        _lnote=_ln
         _tr=time.time()
         lab=_read_once(path,spec)
         _tick("first_read",_tr)
+    if _lnote:
+        try:
+            if _lnote.get("lines") is not None: lab["lines"]=_lnote.get("lines")
+            for _e in (_lnote.get("read_errors") or []): lab.setdefault("read_errors",[]).append(_e)
+        except Exception: pass
     try:
         if (not lab.get("line_read")) and (request.args.get("strip")=="1" or (_reading_is_merged(lab,spec) and not lab.get("strip_attempted"))):
             lab=_strip_pass(path,spec,lab)
@@ -2592,7 +2601,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     elif pre:
         pass
     elif kind=="image":
-        lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec,small_w=small_w)
+        lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec,small_w=small_w,orig=label_path)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
         try: lab=anyfields.split_blocks(lab)      # a read that came back as blobs: one printed line, one field
         except Exception: pass
