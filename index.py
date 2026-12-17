@@ -1887,7 +1887,9 @@ def _line_fix(path,spec,lab):
     except Exception as ex:
         dbg.append("err=%s"%type(ex).__name__); return lab
     finally:
-        try: lab["reader"]=(lab.get("reader") or "")+" · lines:"+" ".join(dbg)
+        try:
+            lab["reader"]=(lab.get("reader") or "")+" · lines:"+" ".join(dbg)
+            _PROBE["dbg"]=" ".join(dbg)[:120]
         except Exception: pass
 
 _PROBE={"rb":0,"lf":0}
@@ -2692,7 +2694,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
     _rl=_reader_line(lab["reader"],L0)
-    try: _rl=_rl+" · "+_build_mark()+" · rb=%d lf=%d"%(_PROBE.get("rb",0),_PROBE.get("lf",0))
+    try: _rl=_rl+" · "+_build_mark()+" · rb=%d lf=%d %s"%(_PROBE.get("rb",0),_PROBE.get("lf",0),_PROBE.get("dbg",""))
     except Exception: pass
     _ca=_meta.get("captured_at") or 0
     if _ca:
