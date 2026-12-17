@@ -1815,6 +1815,8 @@ def _line_suspects(lab,spec):
     into the next line (Origin, carrying the factory addresses). Anything else is left alone: a line
     already read correctly never pays for another read."""
     specval=dict((f,(en or ar or "")) for f,en,ar in ((spec or {}).get("fields") or []))
+    try: _num_fields=set(_numeric_fields(spec))
+    except Exception: _num_fields=set()
     out=[]
     for f,en,ar in (spec.get("fields") or []):
         cur=((lab or {}).get("fields") or {}).get(f) or {}
@@ -1822,12 +1824,11 @@ def _line_suspects(lab,spec):
         sv=specval.get(f) or ""
         if not val or not sv: continue
         dv,ds=_num_digits(val),_num_digits(sv)
-        if dv and ds:
-            if dv!=ds: out.append(f)
-            continue
+        if f in _num_fields and dv and ds and dv!=ds:
+            out.append(f); continue
         nv,ns=_flat(val),_flat(sv)
-        if len(ns)-len(nv)>12 and ns.startswith(nv[:max(8,len(nv)-2)]): out.append(f)
-        elif len(nv)-len(ns)>12 and nv.startswith(ns[:max(8,len(ns)-2)]): out.append(f)
+        if len(ns)-len(nv)>=6 and ns.startswith(nv[:max(10,len(nv)-3)]): out.append(f)      # cut short
+        elif len(nv)-len(ns)>=6 and nv.startswith(ns[:min(30,max(10,len(ns)-2))]): out.append(f)   # ran on
     return out[:3]
 
 def _line_fix(path,spec,lab):
@@ -1839,7 +1840,7 @@ def _line_fix(path,spec,lab):
         sheet=_strip_sheet(path)
         if not sheet: return lab
         sub={"fields":[(f,"","") for f in sus],"ingredients":[],"plain_photo":True}
-        got=_cached_read(sheet,sub,cache_bust="lines_v2")
+        got=_cached_read(sheet,sub,cache_bust="lines_v3")
         fields=lab.setdefault("fields",{})
         for f in sus:
             v=(got.get("fields") or {}).get(f) or {}
