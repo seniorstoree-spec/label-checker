@@ -1850,6 +1850,8 @@ def _line_fix(path,spec,lab):
     """Read the lines that came back in the wrong shape from the sheet of cut-out lines, one field at a
     time. Only those lines pay for a read: a line already read correctly is never re-read."""
     dbg=[]
+    try: _PROBE["lf"]+=1
+    except Exception: pass
     try:
         sus=_line_suspects(lab,spec)
         # The dates and the numbers are read from their own strips on every photo, whatever the whole-photo
@@ -1888,7 +1890,9 @@ def _line_fix(path,spec,lab):
         try: lab["reader"]=(lab.get("reader") or "")+" · lines:"+" ".join(dbg)
         except Exception: pass
 
+_PROBE={"rb":0,"lf":0}
 def _read_best(path,spec,small_w=0):
+    _PROBE["rb"]+=1
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
     same card read in two big overlapping bands keeps it. One read on a sharp photo, up to three on a
@@ -2688,7 +2692,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
     _rl=_reader_line(lab["reader"],L0)
-    try: _rl=_rl+" · "+_build_mark()
+    try: _rl=_rl+" · "+_build_mark()+" · rb=%d lf=%d"%(_PROBE.get("rb",0),_PROBE.get("lf",0))
     except Exception: pass
     _ca=_meta.get("captured_at") or 0
     if _ca:
