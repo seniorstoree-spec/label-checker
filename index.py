@@ -1209,7 +1209,7 @@ def _read_once(path,spec,cache_bust=""):
     if want not in (None,""):
         try: routes=[routes[int(want)]]
         except Exception: pass
-    if want in (None,""): routes=routes[:2]
+    if want in (None,""): routes=routes[:1]      # one whole-photo read per check
     t0=time.time()
     best=None; best_score=-1; best_name=""; last=None
     for name,rp in routes:
@@ -1820,7 +1820,7 @@ def _read_best(path,spec,small_w=0):
     spans=CARD_SPANS if dense else TAIL_SPANS
     try: _wnf=_weak_fields(lab,spec,foot_only=False)
     except Exception: _wnf=1
-    if (nw<BAND_TRIGGER_WORDS or _wnf>0 or miss>0) and time.time()-t0<BAND_CAP-20:
+    if os.environ.get("READ_EXTRAS","0")=="1" and (nw<BAND_TRIGGER_WORDS or _wnf>0 or miss>0) and time.time()-t0<BAND_CAP-20:
         for a,b in spans:
             if time.time()-t0>BAND_CAP-14: break      # never start a band that cannot finish in time
             bp=_band(path,a,b)
@@ -1844,7 +1844,7 @@ def _read_best(path,spec,small_w=0):
     # read of a washed foot is not evidence, and one that answers anyway is answering from the product, not the
     # print. The enlarged strip is the only witness that actually saw that line.
     foot=[f for f,_en,_ar in (spec.get("fields") or []) if _foot_field(f)]
-    if foot and time.time()-t0<BAND_CAP-18:
+    if os.environ.get("READ_EXTRAS","0")=="1" and foot and time.time()-t0<BAND_CAP-18:
         for level in (1,2):
             if time.time()-t0>BAND_CAP-12: break
             bp=_bot_strip(path,level)
@@ -1874,7 +1874,7 @@ def _read_best(path,spec,small_w=0):
     # opinion at native size, and a word survives only when both produced it. Measured on his carton: 45 words
     # agreed, 43 right. The warped copy is never a vote - it shares the reader's bias.
     _tick("foot",t0)
-    if os.environ.get("AGREE","1")=="1":
+    if os.environ.get("AGREE","0")=="1":
         last_state={"state":"absent","why":"no copy"}
         try:
             alt=_prep_route(path,"conditioned")
@@ -2587,7 +2587,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
     _rl=_reader_line(lab["reader"],L0)
-    try: _rl=_rl+" · "+_build_mark()
+    try: _rl=_rl+" · "+_build_mark()+" · calls=%d"%getattr(hosted,"CALLS",0)
     except Exception: pass
     _ca=_meta.get("captured_at") or 0
     if _ca:
