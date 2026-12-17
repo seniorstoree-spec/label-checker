@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: label-checker
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /
+    # gunicorn is not in requirements.txt (it was never needed on Vercel), so it is installed here.
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt gunicorn
+    # one worker on purpose: the app keeps per-check state and a reading cache in the process, and more
+    # workers would multiply Azure calls and split that cache. Threads give it room for concurrent requests.
+    startCommand: gunicorn index:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 --graceful-timeout 30
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      # no Supabase on this host: the library lives in a data branch of the repo
+      - key: DATA_BACKEND
+        value: github
+      - key: GH_DATA_REPO
+        value: seniorstoree-spec/label-checker
+      - key: GH_DATA_BRANCH
+        value: data
+      # one reader: Azure AI Vision
+      - key: READER_PROVIDER
+        value: azure
+      - key: AZURE_VISION_ENDPOINT
+        value: https://labelchecker-emk.cognitiveservices.azure.com/
+      # secrets: set through the Render API after the service exists, never in this file
+      - key: AZURE_VISION_KEY
+        sync: false
+      - key: GH_DATA_TOKEN
+        sync: false
