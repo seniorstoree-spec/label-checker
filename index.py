@@ -2399,7 +2399,41 @@ def _ensure_every_field(rows,spec,lab,L):
     except Exception:
         return rows
 
+def _pdf_label_text(path,max_pages=4):
+    """The printed text of a label PDF, line by line, in reading order, one column at a time.
+
+    A PDF carries its own characters: exact, no model, no quota. The only hard part is layout - two or three
+    columns of print whose lines must not be interleaved - so lines are grouped into columns by where they start
+    on the page, and each column is read top to bottom before the next one begins.
+    """
+    import pymupdf
+    out=[]
+    with pymupdf.open(path) as doc:
+        for i,page in enumerate(doc):
+            if i>=max_pages: break
+            lines=[]
+            for b in page.get_text("dict").get("blocks",[]):
+                for ln in b.get("lines",[]):
+                    t="".join(sp.get("text","") for sp in ln.get("spans",[])).strip()
+                    if not t: continue
+                    x0,y0,x1,y1=ln.get("bbox",(0,0,0,0))
+                    lines.append((x0,y0,t))
+            if not lines: continue
+            xs=sorted(x for x,_,_ in lines)
+            gap,cut=0.0,None
+            for a,b2 in zip(xs,xs[1:]):
+                if b2-a>gap: gap,cut=b2-a,(a+b2)/2.0
+            cols=None
+            if cut is not None and gap>=page.rect.width*0.12:
+                left=[l for l in lines if l[0]<cut]; right=[l for l in lines if l[0]>=cut]
+                if left and right and min(len(left),len(right))>1: cols=[left,right]
+            if cols is None: cols=[lines]
+            for col in cols:
+                out.extend(t for _,_,t in sorted(col,key=lambda l:(l[1],l[0])))
+    return "\n".join(out)
+
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0,stk=None):
+    _pdfsrc=None
     if pre and not spec.get("plain_reference"):
         kind,payload="image",""; lab=pre.get("lab") or {}; limg=pre.get("img") or ""
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
@@ -2408,6 +2442,18 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     else:
         pre=None
         kind,payload=label_input(label_path)
+        if kind=="image" and label_path.lower().endswith(".pdf"):
+            # a PDF that carries a real text layer is read from its own characters: exact, and no reader call.
+            # Only a scanned PDF (empty or junk layer) is rendered and read as a picture.
+            _pt=""
+            try: _pt=_pdf_label_text(label_path)
+            except Exception: _pt=""
+            if len(_pt)>=40 and len(_pt.split())>=8:
+                _pdfsrc=label_path
+                try:
+                    _pft=label_path+".txt"; open(_pft,"w",encoding="utf-8").write(_pt); label_path=_pft
+                except Exception: pass
+                kind,payload="text",_pt[:20000]
     plain_rows=None
     if kind=="image" and spec.get("plain_reference") and not same_file:
         source=payload or label_path
@@ -2434,7 +2480,19 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             # a Word/Excel/CSV label has a deterministic reader that keeps the header: read the file, not the model
             try: lab=parse_label_file(label_path)
             except EmptyExtract: lab=None
-            if not lab: lab=hosted.read_hosted_text(payload,spec)
+            except Exception: lab=None
+            if not lab and _pdfsrc:
+                # the text layer gave no field rows: the PDF is a scan, so render the page and read the picture
+                payload=to_image(_pdfsrc)
+                lab=_read_best(payload,spec,small_w=small_w)
+                if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+                try: lab=anyfields.split_blocks(lab)
+                except Exception: pass
+                shown=_upright(payload)
+                data=base64.b64encode(open(shown,"rb").read()).decode()
+                mime="image/png" if shown.endswith(".png") else "image/jpeg"
+                limg=f'<img src="data:{mime};base64,{data}">'
+            elif not lab: lab=hosted.read_hosted_text(payload,spec)
         if isinstance(lab,dict) and payload: lab.setdefault("text",payload)
         limg='<div class="filetile" style="max-width:430px;max-height:320px;overflow:auto;white-space:pre-wrap;text-align:start">'+html.escape(payload[:1500])+'</div>'
     from checker import _loose
