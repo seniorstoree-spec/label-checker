@@ -2432,6 +2432,68 @@ def _pdf_label_text(path,max_pages=4):
                 out.extend(t for _,_,t in sorted(col,key=lambda l:(l[1],l[0])))
     return "\n".join(out)
 
+_ARW=_re.compile(r"[\u0600-\u06FF]")
+def _pdf_table_lines(path, max_pages=3, gap=10.0, band=6.0):
+    import pymupdf
+    out = []
+    with pymupdf.open(path) as doc:
+        for i, page in enumerate(doc):
+            if i >= max_pages: break
+            words = page.get_text("words")
+            if not words: continue
+            rows = {}
+            for w in words:
+                x0, y0, x1, y1, text = w[0], w[1], w[2], w[3], w[4]
+                rows.setdefault(round((y0 + y1) / 2 / band), []).append((x0, x1, text))
+            for key in sorted(rows):
+                ws = sorted(rows[key], key=lambda t: t[0])
+                cells, cur, last = [], [], None
+                for x0, x1, text in ws:
+                    if last is not None and x0 - last > gap:
+                        cells.append(cur); cur = []
+                    cur.append(text); last = x1
+                if cur: cells.append(cur)
+                fixed = []
+                for c in cells:
+                    joined = " ".join(c)
+                    if len(_AR.findall(joined)) * 2 >= len(joined.replace(" ", "")) and len(c) > 1:
+                        joined = " ".join(reversed(c))
+                    fixed.append(joined.strip())
+                if any(fixed): out.append(" | ".join(fixed))
+    return "\n".join(out)
+
+
+def _pdf_table_csv(path,csv_path,max_pages=3):
+    """Rows of a table printed in a PDF, as a CSV the spec reader can take. Returns the row count."""
+    import pymupdf, csv as _csv
+    rows=[]
+    with pymupdf.open(path) as doc:
+        for i,page in enumerate(doc):
+            if i>=max_pages: break
+            words=page.get_text("words")
+            if not words: continue
+            band={}
+            for w in words:
+                band.setdefault(round((w[1]+w[3])/2/6.0),[]).append((w[0],w[2],w[4]))
+            for key in sorted(band):
+                ws=sorted(band[key],key=lambda t:t[0]); cells=[]; cur=[]; last=None
+                for x0,x1,t in ws:
+                    if last is not None and x0-last>10.0: cells.append(cur); cur=[]
+                    cur.append(t); last=x1
+                if cur: cells.append(cur)
+                fixed=[]
+                for c in cells:
+                    j=" ".join(c)
+                    if len(_ARW.findall(j))*2>=len(j.replace(" ","")) and len(c)>1: j=" ".join(reversed(c))
+                    fixed.append(j.strip())
+                if any(fixed): rows.append(fixed)
+    if not rows: return 0
+    with open(csv_path,"w",encoding="utf-8",newline="") as fh:
+        w=_csv.writer(fh)
+        for r in rows: w.writerow((r+["",""])[:3])
+    return len(rows)
+
+
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0,stk=None):
     _pdfsrc=None
     if pre and not spec.get("plain_reference"):
@@ -2912,9 +2974,21 @@ def check():
             try: spec=parse_spec(paths["spec"])
             except ValueError as pe:
                 if "No table found" not in str(pe): raise
-                paths["spec"]=_pdf_to_img(paths["spec"])
-                try: spec,srows=read_spec_image(paths["spec"])
-                except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
+                # No table layout detected: the table may still be there as columns of text. Read it from the
+                # PDF's own words, row by row, before spending a reader call on a picture of it. It is used only
+                # when it yields a real table, so a garbled read falls back to the picture instead of a wrong spec.
+                spec=None
+                try:
+                    _sc=paths["spec"]+".csv"
+                    if _pdf_table_csv(paths["spec"],_sc)>=3:
+                        _cand=parse_spec(_sc)
+                        _fl=[f for f,_,_ in (_cand.get("fields") or []) if f and str(f).strip()]
+                        if len(_fl)>=3: spec=_cand
+                except Exception: spec=None
+                if not spec:
+                    paths["spec"]=_pdf_to_img(paths["spec"])
+                    try: spec,srows=read_spec_image(paths["spec"])
+                    except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
         else: spec=parse_spec(paths["spec"])
         if paths["spec"].lower().endswith(_IMG_EXT):
             spec=_retry_unclear_spec(paths["spec"],spec)      # a photographed table gets the same second look
