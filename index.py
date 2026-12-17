@@ -8,6 +8,7 @@ import anyfields
 app=Flask(__name__)
 BUILD=os.environ.get("APP_BUILD","2026-12-14a")
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
+_PROBE={"calls":0}
 _BUILD_TAG=os.environ.get("APP_BUILD","2026-12-17T10:35")
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
@@ -2198,6 +2199,8 @@ def _cached_read_ex(path,spec,cache_bust=""):
                 d["reader"]=(d.get("reader") or "")+" (same reading as last time this file was checked)"
                 return d,{"captured_at":0,"pipeline":"unknown","rule_version_judged":"unknown","legacy":True}
     except Exception: key=None
+    try: _PROBE["calls"]=_PROBE.get("calls",0)+1
+    except Exception: pass
     lab=_read_with_timeout(path,spec)
     if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
     meta={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
@@ -2587,7 +2590,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
     _rl=_reader_line(lab["reader"],L0)
-    try: _rl=_rl+" · "+_build_mark()+" · calls=%d"%getattr(hosted,"CALLS",0)
+    try: _rl=_rl+" · "+_build_mark()+" · calls=%d"%(_PROBE.get("calls",0),)
     except Exception: pass
     _ca=_meta.get("captured_at") or 0
     if _ca:
