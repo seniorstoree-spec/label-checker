@@ -1838,6 +1838,7 @@ def _line_boxes(path):
     except Exception:
         return [],None
 
+_CROP_ERR=[]
 def _strip_crop(path,box,im,tag):
     """One printed line, cut out of the photo at full resolution, written where the reader can be shown it."""
     try:
@@ -1845,7 +1846,8 @@ def _strip_crop(path,box,im,tag):
         c=im.crop((0,max(0,a-3),im.width,min(im.height,z+3)))
         out=os.path.join(tempfile.gettempdir(),"strip_%s_%d.png"%(tag,hashlib.md5(open(path,"rb").read()).hexdigest()[:8]))
         c.save(out); return out
-    except Exception:
+    except Exception as ex:
+        _CROP_ERR.append(type(ex).__name__+": "+str(ex)[:100])
         return None
 
 def _reading_is_merged(lab,spec):
@@ -1911,21 +1913,27 @@ def _lines_read(path,spec,max_lines=18):
     tag=str(abs(hash(tuple(boxes))))[:6]
     fields={}; ing={"en":[],"ar":[]}; errs=[]; tried=0
     names=[f for f,_,_ in (spec.get("fields") or [])]
-    sub={"fields":[(f,"","") for f in names],"ingredients":[],"plain_photo":True,"no_weak_repair":True}
+    sub={"fields":[(f,"","") for f in names],"ingredients":[],"plain_photo":True,"no_weak_repair":True,"line_mode":True}
     for i,b in enumerate(boxes):
         if tried>=max_lines: break
         crop=_strip_crop(path,b,im,tag)
-        if not crop: continue
+        if not crop:
+            errs.append("line %d: the crop could not be written (%s)"%(i,(_CROP_ERR[-1] if _CROP_ERR else "no detail"))); continue
         tried+=1
         try:
             l2=_cached_read(crop,sub,cache_bust="line_v1_%d"%i)
         except (hosted.RateWait,hosted.Busy): raise
         except Exception as ex:
             errs.append("line %d: %s"%(i,(type(ex).__name__+": "+str(ex))[:100])); continue
+        _got=0
         for f,v in (l2.get("fields") or {}).items():
             if f in fields: continue
             val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
-            if val: fields[f]={"en":(val,0.85),"ar":(val,0.85)}
+            if val: fields[f]={"en":(val,0.85),"ar":(val,0.85)}; _got+=1
+        if not _got:
+            _h=b[1]-b[0]
+            _why=("too small to read" if _h<10 else ("cut off at the edge of the photo" if (b[0]<=2 or b[1]>=im.height-2) else "blurred or faint: the reader returned nothing for this line"))
+            errs.append("line %d (%d px tall): %s"%(i,_h,_why))
         for l in ("en","ar"):
             for x in ((l2.get("ingredients") or {}).get(l) or []):
                 if x and x not in ing[l]: ing[l].append(x)
