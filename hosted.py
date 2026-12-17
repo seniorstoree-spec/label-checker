@@ -25,7 +25,7 @@ class RateWait(Exception):
 LAST_LIMIT=""      # which free-tier limit was hit last: "day", "minute", "tokens" or ""
 LAST_RESET=0.0     # seconds until that provider said its budget comes back
 LAST_PROVIDER=""   # provider that said it
-MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","1500") or "1500")
+MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","4000") or "4000")
 MAXWAIT=float(os.environ.get("READER_MAX_WAIT","90") or 90)   # longer waits are reported, not slept through
 def _limit_kind(txt):
     t=(txt or "").lower()
@@ -143,7 +143,7 @@ def _ask(spec, extra, p):
     url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
     plain=bool(spec.get("plain_photo"))
     fl=", ".join(f for f,_,_ in spec["fields"]) if plain else "; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
-    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(MAX_OUT,2400) if plain else MAX_OUT,
+    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(MAX_OUT,6000) if plain else MAX_OUT,
           "messages":[{"role":"user","content":[{"type":"text","text":(PLAIN_PHOTO_PROMPT if plain else PROMPT)%fl}]+extra}]}
     if p=="groq": body["reasoning_effort"]="none"
     ch=_post(url,os.environ[keyenv],body,p)["choices"][0]
@@ -155,11 +155,17 @@ def _read(extra, spec, p, suffix):
         return _parse(_ask(spec,extra,p),spec,p,suffix)
     except TooLarge:
         flds=spec["fields"]
-        if len(flds)<2: raise
+        if len(flds)<2:
+            # One field and still cut off at the limit: hand back a reading that says it was truncated, so the
+            # check can try the strips and can never store this as the final reading of the photo.
+            return {"fields":{f:{"en":(None,0),"ar":(None,0)} for f,_,_ in flds},
+                    "ingredients":{"en":[],"ar":[]},"reader":"Hosted vision model"+suffix,"truncated":True}
         mid=(len(flds)+1)//2
         a=_read(extra,{**spec,"fields":flds[:mid]},p,suffix)
         b=_read(extra,{**spec,"fields":flds[mid:]},p,suffix)
-        a["fields"].update(b["fields"]); return a
+        a["fields"].update(b["fields"])
+        if a.get("truncated") or b.get("truncated"): a["truncated"]=True
+        return a
 def _read_one(extra, spec, p, suffix):
     """Read, then re-read once any field the model returned empty in both languages (same prompt, same path)."""
     out=_read(extra,spec,p,suffix)
