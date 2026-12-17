@@ -1841,6 +1841,8 @@ def _line_fix(path,spec,lab):
         if not sheet: return lab
         sub={"fields":[(f,"","") for f in sus],"ingredients":[],"plain_photo":True}
         got=_cached_read(sheet,sub,cache_bust="lines_v3")
+        try: lab["reader"]=(lab.get("reader") or "")+" · lines:%d/%d %s"%(len(sus),len((got.get("fields") or {})),",".join(list((got.get("fields") or {}).keys())[:4]))
+        except Exception: pass
         fields=lab.setdefault("fields",{})
         for f in sus:
             v=(got.get("fields") or {}).get(f) or {}
