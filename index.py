@@ -1994,6 +1994,12 @@ def _read_best(path,spec,small_w=0,orig=None):
     try:
         if (not lab.get("line_read")) and (request.args.get("strip")=="1" or ((_reading_is_merged(lab,spec) or _needs_repair(lab,spec)) and lab.get("strip_attempted")!="v2")):
             lab=_strip_pass(path,spec,lab)
+            lab["strip_attempted"]="v2"          # a repair is done once per photo, never on every check
+            try:
+                import storage as _stq
+                _mq={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
+                _stq.put(_rc_key(path,spec,""),json.dumps({"_rec":_mq,"reading":lab},ensure_ascii=False).encode("utf-8"),"application/json")
+            except Exception as ex: _note_error(lab,"store",ex)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception as ex: _note_error(lab,"strip",ex)
     _nfut=None
