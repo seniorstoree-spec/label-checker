@@ -427,11 +427,18 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     # Two readings of the same lines: one follows the printed order (header, then the lines under it), the other
     # puts every cell with the header nearest to it on the picture. Whichever recovers more of the sheet wins, so
     # a table printed right-to-left and a sheet printed line by line are both read without a setting.
-    cands=[spec_rows_from_boxes(items),spec_rows_from_lines([it[0] for it in items])]
+    texts=[it[0] for it in items]
+    cands=[spec_rows_from_boxes(items),spec_rows_from_block(texts),spec_rows_from_lines(texts)]
     def score(rows):
-        filled=[r for r in rows if (r["en"] or r["ar"])]
-        return (len(filled), sum(len(r["en"])+len(r["ar"]) for r in filled))
-    rows=max(cands,key=score)
+        return len([r for r in rows if (r["en"] or r["ar"])])
+    rows=max(cands,key=score)                       # a tie keeps the table reading, which is listed first
+    for r in rows:                                  # a code or a date is cut to the code or the date, wherever the
+        v=(r["en"] or r["ar"] or "").strip()        # value ended up in the row
+        if v and r["field"] in ("registration no","barcode","production date","expiry date"):
+            c=_clean_value(r["field"],v)
+            if c and c!=v:
+                if r["en"]: r["en"]=c
+                if r["ar"]: r["ar"]=c
     if not rows: raise RuntimeError("لم يُقرأ أي صف من صورة المواصفات. صوّر الجدول أوضح أو ارفعه Excel/CSV/PDF.")
     return rows, False, len(rows)
 
@@ -501,63 +508,64 @@ def spec_rows_from_boxes(items):
         _fill_row(row,hd["vals"]); rows.append(row)
     return rows
 
-def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
-    """A spec sheet photo read with Azure AI Vision: one call, every printed line, mapped to the field names.
-    Returns (rows, more, total) like the table reader it replaces. `more` is always False: one Azure call has
-    the whole sheet, so the caller never pages."""
-    items=_azure_items(open(path,"rb").read())
-    rows=spec_rows_from_boxes(items)
-    if len(rows)<2:                                  # not a printed table: the line-by-line rules
-        rows=spec_rows_from_lines([it[0] for it in items])
-    if not rows: raise RuntimeError("لم يُقرأ أي صف من صورة المواصفات. صوّر الجدول أوضح أو ارفعه Excel/CSV/PDF.")
-    return rows, False, len(rows)
-
-
-def _azure_items(img_bytes):
-    """Azure's printed lines with where each one sits on the picture: (text, x, y_center, height)."""
-    import urllib.request
-    ep=(os.environ.get("AZURE_VISION_ENDPOINT") or "").strip().rstrip("/")
-    key=(os.environ.get("AZURE_VISION_KEY") or "").strip()
-    if not ep or not key:
-        raise RuntimeError("Azure Vision is not configured: AZURE_VISION_ENDPOINT and AZURE_VISION_KEY are missing")
-    if not ep.startswith("http"): ep="https://"+ep
-    url=ep+"/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read"
-    req=urllib.request.Request(url,data=img_bytes,method="POST",
-        headers={"Ocp-Apim-Subscription-Key":key,"Content-Type":"application/octet-stream"})
-    with urllib.request.urlopen(req,timeout=90) as r:
-        payload=json.loads(r.read().decode("utf-8"))
-    out=[]
-    for b in ((payload.get("readResult") or {}).get("blocks") or []):
-        for ln in (b.get("lines") or []):
-            t=(ln.get("text") or "").strip()
-            if not t: continue
-            bb=ln.get("boundingPolygon") or []
-            ys=[p.get("y",0) for p in bb] or [0]; xs=[p.get("x",0) for p in bb] or [0]
-            out.append((t,min(xs),(min(ys)+max(ys))/2.0,max(1.0,max(ys)-min(ys))))
-    return out
-def spec_rows_from_boxes(items):
-    """A spec table photo as rows: lines that sit on the same printed line are one row, whichever way round the
-    sheet is printed (Arabic sheets put the value left of the header). The cell that names a field names the row;
-    the other cells are its values, placed by the script they are printed in."""
-    rows=[]
-    if not items: return rows
-    order=sorted(items,key=lambda it:(it[2],it[1]))
-    groups=[]
-    for it in order:
-        if groups:
-            g=groups[-1]; gy=sum(x[2] for x in g)/len(g); gh=max(x[3] for x in g)
-            if abs(it[2]-gy)<=max(gh,it[3])*0.6: g.append(it); continue
-        groups.append([it])
-    for g in groups:
-        g=sorted(g,key=lambda it:it[1])
-        field=None; vals=[]
-        for t,x,y,h in g:
-            canon=field_of_header(t,loose=False)
-            if canon and field is None: field=canon
-            else: vals.append(t)
-        if field is None:
-            # a one-cell line: keep the sequential rules (header alone, values under it)
+BLOCK_WORDS={
+ "ingredients":["ingrédients","ingredients","المكونات"],
+ "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة"],
+ "origin":["fabriqué en","fabrique en","made in","origin","بلد المنشأ","صنع فى","صنع في"],
+ "address":["société","societe","company","industrial zone","zone industrielle","adresse","address","المنطقة الصناعية","العنوان"],
+ "registration no":["registration number","enregistrement fiscal","registration no","رقم التسجيل","التسجيل الضريبي"],
+ "shelf life":["valid for","valable","shelf life","صلاحية"],
+ "pieces per box":["pièces","pieces","عدد القطع"],
+ "net weight":["net weight","poids net","الوزن الصافي"],
+ "barcode":["barcode","باركود"],
+}
+def _bnorm(s):
+    return re.sub(r"[^\w\u0600-\u06FF]+"," ",(s or "")).strip().lower()
+def _block_field(line):
+    """The field a printed block line names, from a phrase printed anywhere in it. The longest phrase wins, so
+    "information de stockage" beats "storage" when a line carries both."""
+    low=_bnorm(line)
+    best=None; bl=0
+    for canon,phr in BLOCK_WORDS.items():
+        for w in phr:
+            ww=_bnorm(w)
+            if ww and ww in low and len(ww)>bl: best=canon; bl=len(ww)
+    return best
+def _block_value(line,field):
+    """The printed value of a block line: what follows the first colon, or the line without the phrase that names
+    the field when there is no colon. Never a slice computed from a normalised string, which cut values mid-word."""
+    t=(line or "").strip()
+    for sep in (":","："):
+        if sep in t:
+            return t.split(sep,1)[1].strip(" :：-–|")
+    low=t.lower()
+    for w in BLOCK_WORDS.get(field,[]):
+        if low.startswith(w.lower()):
+            return t[len(w):].strip(" :：-–|")
+    return t
+def spec_rows_from_block(lines):
+    """A spec sheet that is a printed block rather than a table: each printed line that names a field starts that
+    field, the lines under it continue it, and the title line at the top is the product name. French and English
+    are both printed on these sheets; the first reading of a field is kept and the second only fills a gap."""
+    rows=[]; byname={}; seen_field=False
+    for raw in (lines or []):
+        t=(raw or "").strip()
+        if not t: continue
+        f=_block_field(t)
+        if f:
+            seen_field=True
+            v=_block_value(t,f) or t
+            v=_clean_value(f,v)
+            if f in byname:
+                r=byname[f]
+                if not (r["en"] or r["ar"]): _fill_row(r,[v])
+                continue
+            r={"field":f,"en":"","ar":"","conf":0.9}
+            _fill_row(r,[v]); rows.append(r); byname[f]=r
             continue
-        row={"field":field,"en":"","ar":"","conf":0.9}
-        _fill_row(row,vals); rows.append(row)
+        if rows:
+            _fill_row(rows[-1],[t]); continue     # a printed line with no field name continues the field above it
+        if not seen_field and len(t)<=60 and ":" not in t and "product name" not in byname:
+            r={"field":"product name","en":"","ar":"","conf":0.9}
+            _fill_row(r,[t]); rows.append(r); byname["product name"]=r
     return [r for r in rows if (r["en"] or r["ar"])]
