@@ -1806,7 +1806,7 @@ def _strip_sheet(path):
         return None
 
 def _flat(t):
-    return re.sub(r"\s+"," ",(t or "")).strip()
+    return _re.sub(r"\s+"," ",(t or "")).strip()
 
 def _lab_key(lab,name):
     """The key a spec field's value is stored under in the reading. The reading keeps the model's own
