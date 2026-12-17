@@ -10,6 +10,9 @@ PROVIDERS={
  "groq":("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","GROQ_MODEL","qwen/qwen3.8-27b"),
  "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-3.5-flash-lite"),
  "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
+ # Azure AI Vision printed-text model. Not a chat API: it has its own call, see read_azure. It is used only when
+ # asked for by name (READER=azure or ?reader=azure) until it has been proven on a real label.
+ "azure":("","AZURE_VISION_KEY","AZURE_VISION_ENDPOINT",""),
 }
 PROMPT="""You transcribe a printed food label photo for a quality-control review. Copy what is printed, character for character, in the language it is printed in. Keep Arabic-Indic digits as printed.
 Never invent, complete, correct or guess. If a word, number or line is not clearly readable, do not replace it with a similar-looking word and do not fill it from what such labels usually say: leave that token out, and set the confidence below 0.4. A missing word is useful; a guessed word is worse than a missing one.
@@ -209,7 +212,60 @@ def _read_full(extra, spec, p=None, suffix=""):
     if last is None and skipped: raise RateWait(float(LAST_RESET or 0))
     raise Busy(busy_msg()) if last is not None else RuntimeError("reader failed")
 
+def _azure_lines(img_bytes):
+    """Azure AI Vision Image Analysis 4.0 Read: the printed text of the picture, one line per printed line."""
+    import urllib.request
+    ep=(os.environ.get("AZURE_VISION_ENDPOINT") or "").strip().rstrip("/")
+    key=(os.environ.get("AZURE_VISION_KEY") or "").strip()
+    if not ep or not key: raise RuntimeError("No Azure endpoint or key configured")
+    if not ep.startswith("http"): ep="https://"+ep
+    url=ep+"/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read"
+    req=urllib.request.Request(url,data=img_bytes,method="POST",
+        headers={"Ocp-Apim-Subscription-Key":key,"Content-Type":"application/octet-stream"})
+    with urllib.request.urlopen(req,timeout=90) as r:
+        payload=json.loads(r.read().decode("utf-8"))
+    out=[]
+    for b in ((payload.get("readResult") or {}).get("blocks") or []):
+        for ln in (b.get("lines") or []):
+            t=(ln.get("text") or "").strip()
+            if t: out.append(t)
+    return out
+
+def read_azure(img_path,spec):
+    """The same reading shape the chat readers return, built from Azure's printed lines: one printed line per
+    line, mapped to the reference's fields. A line that cannot be placed keeps its own text and reason."""
+    try:
+        lines=_azure_lines(open(img_path,"rb").read())
+    except Exception as ex:
+        return {"fields":{},"ingredients":{"en":[],"ar":[]},"reader":"Azure Vision",
+                "read_errors":["azure: "+type(ex).__name__+": "+str(ex)[:150]]}
+    text="\n".join(lines)
+    fields={}; ing={"en":[],"ar":[]}
+    try:
+        import checker
+        rows=checker._field_rows([[l] for l in lines],free=True)
+        for r in rows:
+            f=(r[0] or "").strip(); v=(r[1] if len(r)>1 else "").strip()
+            if not f: continue
+            if checker._is_ing(f) or (v and checker._is_ing(v)):
+                for x in re.split(r",|،",v or f):
+                    x=x.strip()
+                    if x: ing["ar" if re.search(r"[\u0600-\u06FF]",x) else "en"].append(x)
+                continue
+            fields[f]={"en":((v or None) if re.search(r"[A-Za-z]",v) else None,0.9),
+                       "ar":((v or None) if re.search(r"[\u0600-\u06FF]",v) else None,0.9)}
+    except Exception as ex:
+        return {"fields":{},"ingredients":ing,"reader":"Azure Vision","text":text,"lines":len(lines),
+                "read_errors":["azure mapping: "+type(ex).__name__+": "+str(ex)[:150]]}
+    return {"fields":fields,"ingredients":ing,"reader":"Azure Vision · %d printed lines"%len(lines),
+            "lines":len(lines),"text":text}
+
 def read_hosted(img_path, spec):
+    try:
+        if FORCE_READER=="azure" or (os.environ.get("READER") or "").strip().lower()=="azure":
+            return read_azure(img_path,spec)
+    except NameError:
+        pass
     mime=mimetypes.guess_type(img_path)[0] or "image/png"
     b64=base64.b64encode(open(img_path,"rb").read()).decode()
     extra=[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]
