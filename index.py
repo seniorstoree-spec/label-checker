@@ -1954,7 +1954,8 @@ def _read_best(path,spec,small_w=0,orig=None):
         lab["reader"]=(lab.get("reader") or "")+" · repeat: no reader call"
         return lab
     try:
-        if (not lab.get("line_read")) and (request.args.get("strip")=="1" or ((_reading_is_merged(lab,spec) or _needs_repair(lab,spec)) and lab.get("strip_attempted")!="v2")):
+        _az1=str(lab.get("reader") or "").startswith("Azure")
+        if (not _az1) and (not lab.get("line_read")) and (request.args.get("strip")=="1" or ((_reading_is_merged(lab,spec) or _needs_repair(lab,spec)) and lab.get("strip_attempted")!="v2")):
             lab=_strip_pass(path,spec,lab)
             lab["strip_attempted"]="v2"          # a repair is done once per photo, never on every check
             try:
@@ -2373,7 +2374,8 @@ def _cached_read_ex(path,spec,cache_bust=""):
                     # is worked out fresh from it, and the page says it was judged under older rules.
                     meta["stale"]=True
                 try:
-                    if _needs_repair(lab,spec) and lab.get("strip_attempted")!="v2" and not spec.get("no_weak_repair"):
+                    _az2=str(lab.get("reader") or "").startswith("Azure")
+                    if (not _az2) and _needs_repair(lab,spec) and lab.get("strip_attempted")!="v2" and not spec.get("no_weak_repair"):
                         lab=_strip_pass(path,spec,lab)
                         lab["strip_attempted"]="v2"
                         if _reading_is_weak(lab,spec): lab["weak_reading"]=True
