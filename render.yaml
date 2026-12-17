@@ -15,20 +15,15 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.6"
-      # no Supabase on this host: the library lives in a data branch of the repo
+      # no Supabase and no GitHub token on this host: the library is empty, so it runs in memory for now.
+      # Switch to github (with GH_DATA_TOKEN, GH_DATA_REPO, GH_DATA_BRANCH) once the app is proven here.
       - key: DATA_BACKEND
-        value: github
-      - key: GH_DATA_REPO
-        value: seniorstoree-spec/label-checker
-      - key: GH_DATA_BRANCH
-        value: data
+        value: memory
       # one reader: Azure AI Vision
       - key: READER_PROVIDER
         value: azure
       - key: AZURE_VISION_ENDPOINT
         value: https://labelchecker-emk.cognitiveservices.azure.com/
-      # secrets: set through the Render API after the service exists, never in this file
+      # the only secret: set through the Render API after the service exists, never in this file
       - key: AZURE_VISION_KEY
-        sync: false
-      - key: GH_DATA_TOKEN
         sync: false
