@@ -1791,6 +1791,66 @@ def _retry_unread(path,spec,lab):
     except (hosted.RateWait,hosted.Busy): raise
     except Exception: return lab
 
+
+def _strip_crop(path,box,im,tag):
+    """One printed line, cut out of the photo at full resolution, written where the reader can be shown it."""
+    try:
+        a,z=box
+        c=im.crop((0,max(0,a-3),im.width,min(im.height,z+3)))
+        out=os.path.join(tempfile.gettempdir(),"strip_%s_%d.png"%(tag,hashlib.md5(open(path,"rb").read()).hexdigest()[:8]))
+        c.save(out); return out
+    except Exception:
+        return None
+
+def _reading_is_merged(lab,spec):
+    """The shape the reader returns when it hands back whole blocks instead of one field per line: almost no
+    fields, and one of them carrying the whole card."""
+    try:
+        n=len(spec.get("fields") or [])
+        filled=[f for f,_e,_a in (spec.get("fields") or [])
+                if any((((lab or {}).get("fields") or {}).get(f) or {}).get(l) or (None,0) for l in ("en","ar"))]
+        longest=max([len(str(v)) for f in filled for l in ("en","ar")
+                     for v in [((((lab or {}).get("fields") or {}).get(f) or {}).get(l) or ("",0))[0]]] or [0])
+        return (n>=5 and len(filled)<=3) or longest>600
+    except Exception:
+        return False
+
+def _strip_pass(path,spec,lab):
+    """Read the label one printed line at a time. Used only when the whole-photo read came back merged: the
+    lines are cut out with the line detector and each one is read on its own, one request per line, so a
+    merged block can never decide the whole comparison. A line that still cannot be read is left unread with
+    its reason; the rest of the comparison runs."""
+    try:
+        boxes,im=_line_boxes(path)
+        if len(boxes)<4 or im is None: return lab
+        tag=str(abs(hash(tuple(boxes))))[:6]
+        fields=lab.setdefault("fields",{})
+        missing=[f for f,_e,_a in (spec.get("fields") or [])
+                 if not any(((fields.get(f) or {}).get(l) or (None,0))[0] for l in ("en","ar"))]
+        if not missing: return lab
+        sub={"fields":[(f,"","") for f in missing],"ingredients":[],"plain_photo":True}
+        done=0
+        for i,b in enumerate(boxes):
+            if not missing: break
+            crop=_strip_crop(path,b,im,tag)
+            if not crop: continue
+            try:
+                l2=_cached_read(crop,dict(sub,fields=[(f,"","") for f in missing]),cache_bust="strip_v1_%d"%i)
+            except (hosted.RateWait,hosted.Busy): raise
+            except Exception: continue
+            got=(l2.get("fields") or {})
+            for f in list(missing):
+                g=got.get(f) or {}
+                val=next(((g.get(l) or (None,0))[0] for l in ("en","ar") if (g.get(l) or (None,0))[0]), "")
+                if val:
+                    fields[f]={"en":(val,0.85),"ar":(val,0.85)}
+                    missing.remove(f); done+=1
+        lab["strip_pass"]=done
+        lab["strip_lines"]=len(boxes)
+        return lab
+    except (hosted.RateWait,hosted.Busy): raise
+    except Exception: return lab
+
 def _read_best(path,spec,small_w=0):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
@@ -1801,6 +1861,10 @@ def _read_best(path,spec,small_w=0):
     _tr=time.time()
     lab=_read_once(path,spec)
     _tick("first_read",_tr)
+    try:
+        if _reading_is_merged(lab,spec): lab=_strip_pass(path,spec,lab)
+    except (hosted.RateWait,hosted.Busy): raise
+    except Exception: pass
     _nfut=None
     try:
         _sus=_echo_suspects(lab,spec)
