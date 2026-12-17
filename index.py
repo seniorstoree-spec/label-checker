@@ -1,4 +1,4 @@
-import os, io, json, uuid, base64, hmac, html, time, tempfile
+import os, io, json, uuid, base64, hmac, html, time, tempfile, hashlib
 from flask import Flask, request, render_template_string, redirect, make_response, send_file, abort
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
@@ -1738,6 +1738,109 @@ def _apply_numfree(lab,spec,sus,free):
     lab["numbers_free"]=True
     return lab
 
+
+def _line_boxes(path):
+    """Cut the label into its printed lines. A row-ink profile on the upright photo at 2x, with a valley
+    split inside any block taller than 1.8x the median line height: two lines that touch are exactly how a
+    reading loses the second one."""
+    try:
+        from PIL import Image, ImageOps, ImageStat
+        up=_upright(path)
+        im=Image.open(up).convert("RGB")
+        if im.width<600: im=im.resize((im.width*2,im.height*2),Image.LANCZOS)
+        g=ImageOps.autocontrast(im.convert("L"),cutoff=1)
+        w,h=g.size
+        rows=[255.0-ImageStat.Stat(g.crop((0,y,w,y+1))).mean[0] for y in range(h)]
+        srt=sorted(rows); med=srt[len(srt)//2]; mx=max(rows)
+        if mx<=med: return [],None
+        thr=med+(mx-med)*0.22
+        boxes=[];y=0
+        while y<h:
+            if rows[y]>thr:
+                y0=y
+                while y<h and rows[y]>thr*0.75: y+=1
+                if y-y0>=6: boxes.append([y0,y])
+            else: y+=1
+        m=[]
+        for b in boxes:
+            if m and b[0]-m[-1][1]<=4: m[-1][1]=b[1]
+            else: m.append(b)
+        hs=sorted(b[1]-b[0] for b in m) or [1]
+        med_h=hs[len(hs)//2] or 1
+        def split(b):
+            a,z=b
+            if (z-a)<=1.8*med_h or (z-a)<12: return [b]
+            seg=rows[a:z]; n=len(seg); p1=None
+            for i in range(2,n-2):
+                if seg[i]>=seg[i-1] and seg[i]>seg[i+1]: p1=i; break
+            if p1 is None: return [b]
+            for i in range(p1+2,n-2):
+                if seg[i]<=seg[i-1] and seg[i]<=seg[i+1] and seg[i]<seg[p1]*0.97:
+                    if i>=4 and (z-a-i)>=6: return split([a,a+i])+split([a+i,z])
+                    break
+            return [b]
+        out=[]
+        for b in m: out.extend(split(b))
+        return [(a,z) for a,z in out if z-a>=6], im
+    except Exception:
+        return [],None
+
+def _strip_sheet(path):
+    """One image: every detected line cut out of the photo and stacked, numbered, so the reader is shown
+    one line at a time at full resolution instead of a whole card of small print."""
+    try:
+        from PIL import Image, ImageDraw
+        boxes,im=_line_boxes(path)
+        if len(boxes)<4 or im is None: return None
+        pad=8; parts=[]
+        for i,(a,z) in enumerate(boxes):
+            c=im.crop((0,max(0,a-3),im.width,min(im.height,z+3)))
+            lab=Image.new("RGB",(c.width,c.height+20),(255,255,255)); lab.paste(c,(0,20))
+            ImageDraw.Draw(lab).text((6,3),"strip %d"%i,fill=(200,0,0)); parts.append(lab)
+        W=max(p.width for p in parts); H=sum(p.height+6 for p in parts)+6
+        sheet=Image.new("RGB",(W,H),(255,255,255)); yy=6
+        for p in parts: sheet.paste(p,(0,yy)); yy+=p.height+6
+        out=os.path.join(tempfile.gettempdir(),"strips_%s.png"%(hashlib.md5(open(path,"rb").read()).hexdigest()[:10]))
+        sheet.save(out); return out
+    except Exception:
+        return None
+
+def _permuted_numbers(lab,spec):
+    """A number whose digits are the reference's digits in another order: the line was read, but its groups
+    came back reversed, which is what a right-to-left line does to a reader. The one shape worth a line read."""
+    specval=dict((f,(en or ar or "")) for f,en,ar in ((spec or {}).get("fields") or []))
+    out=[]
+    for f in _numeric_fields(spec):
+        cur=((lab or {}).get("fields") or {}).get(f) or {}
+        val=next((cur[l][0] for l in ("en","ar") if (cur.get(l) or (None,0))[0]), "")
+        d=_num_digits(val); sv=_num_digits(specval.get(f))
+        if d and sv and d!=sv and sorted(d)==sorted(sv): out.append(f)
+    return out
+
+def _line_fix(path,spec,lab):
+    """Read the lines that came back in the wrong shape from the sheet of cut-out lines, one field at a
+    time. Only those lines pay for a read: a line already read correctly is never re-read."""
+    try:
+        sus=_permuted_numbers(lab,spec)
+        if not sus: return lab
+        sheet=_strip_sheet(path)
+        if not sheet: return lab
+        sub={"fields":[(f,"","") for f in sus],"ingredients":[],"plain_photo":True}
+        got=_cached_read(sheet,sub,cache_bust="lines_v1")
+        fields=lab.setdefault("fields",{})
+        for f in sus:
+            v=(got.get("fields") or {}).get(f) or {}
+            val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
+            cur=fields.get(f) or {}
+            old=next(((cur.get(l) or (None,0))[0] for l in ("en","ar")), "")
+            if val and _num_digits(val) and _num_digits(val)!=_num_digits(old):
+                fields[f]={"en":(val,0.85),"ar":(val,0.85)}
+                lab.setdefault("lines_fixed",[]).append(f)
+        lab["lines_read"]=True
+        return lab
+    except (hosted.RateWait,hosted.Busy): raise
+    except Exception: return lab
+
 def _retry_unread(path,spec,lab):
     """One pass over the lines the reading could not produce. The label is cut into two overlapping bands at
     full resolution and each band is read with only those lines asked for - and with their reference values
@@ -1898,6 +2001,9 @@ def _read_best(path,spec,small_w=0):
         except Exception as exc:
             lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent","why":type(exc).__name__}
     try: lab=_retry_unread(path,spec,lab)
+    except (hosted.RateWait,hosted.Busy): raise
+    except Exception: pass
+    try: lab=_line_fix(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception: pass
     if _nfut:
