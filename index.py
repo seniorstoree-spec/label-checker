@@ -1925,7 +1925,7 @@ def _strip_pass(path,spec,lab):
     except (hosted.RateWait,hosted.Busy): raise
     except Exception as ex: return _note_error(lab,"strip",ex)
 
-def _lines_read(path,spec,max_lines=18):
+def _lines_read(path,spec,max_lines=6):
     """The primary read for a photo label: every printed line is cut out of the photo and read on its own, one
     request per line, and the reading is assembled from those line reads. A line that cannot be read leaves its
     field empty with the reason on its own row; no whole-page read decides the comparison."""
@@ -1934,7 +1934,7 @@ def _lines_read(path,spec,max_lines=18):
         return {"fields":{},"ingredients":{"en":[],"ar":[]},"lines":len(boxes),
                 "read_errors":["lines: the line detector found %d lines in this photo"%len(boxes)]}
     tag=str(abs(hash(tuple(boxes))))[:6]
-    fields={}; ing={"en":[],"ar":[]}; errs=[]; tried=0
+    fields={}; ing={"en":[],"ar":[]}; errs=[]; tried=0; _empty=0
     names=[f for f,_,_ in (spec.get("fields") or [])]
     sub={"fields":[(f,"","") for f in names],"ingredients":[],"plain_photo":True,"no_weak_repair":True,"line_mode":True}
     for i,b in enumerate(boxes):
@@ -1953,7 +1953,12 @@ def _lines_read(path,spec,max_lines=18):
             if f in fields: continue
             val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
             if val: fields[f]={"en":(val,0.85),"ar":(val,0.85)}; _got+=1
+        if _got: _empty=0
         if not _got:
+            _empty+=1
+            if _empty>=3:
+                errs.append("stopped after %d lines in a row came back empty: the reader is not answering"%_empty)
+                break
             _h=b[1]-b[0]
             _why=("too small to read" if _h<10 else ("cut off at the edge of the photo" if (b[0]<=2 or b[1]>=im.height-2) else "blurred or faint: the reader returned nothing for this line"))
             errs.append("line %d (%d px tall): %s"%(i,_h,_why))
