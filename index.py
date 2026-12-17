@@ -1836,7 +1836,15 @@ def _line_fix(path,spec,lab):
     time. Only those lines pay for a read: a line already read correctly is never re-read."""
     dbg=[]
     try:
-        sus=_line_suspects(lab,spec); dbg.append("sus=%d"%len(sus))
+        sus=_line_suspects(lab,spec)
+        # The dates and the numbers are read from their own strips on every photo, whatever the whole-photo
+        # pass said: those are the rows that matter most and the ones that keep flipping between reads.
+        try:
+            for _f in _numeric_fields(spec):
+                if _f not in sus: sus.append(_f)
+        except Exception: pass
+        sus=sus[:5]
+        dbg.append("sus=%d"%len(sus))
         if not sus: return lab
         sheet=_strip_sheet(path); dbg.append("sheet=%d"%(1 if sheet else 0))
         if not sheet: return lab
@@ -1849,6 +1857,7 @@ def _line_fix(path,spec,lab):
             val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
             cur=fields.get(f) or {}
             old=next(((cur.get(l) or (None,0))[0] for l in ("en","ar")), "")
+            # the strip is the line itself: when it produced a value, that value is the reading
             if val and _flat(val)!=_flat(old):
                 fields[f]={"en":(val,0.85),"ar":(val,0.85)}
                 lab.setdefault("lines_fixed",[]).append(f)
