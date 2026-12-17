@@ -1805,35 +1805,48 @@ def _strip_sheet(path):
     except Exception:
         return None
 
-def _permuted_numbers(lab,spec):
-    """A number whose digits are the reference's digits in another order: the line was read, but its groups
-    came back reversed, which is what a right-to-left line does to a reader. The one shape worth a line read."""
+def _flat(t):
+    return re.sub(r"\s+"," ",(t or "")).strip()
+
+def _line_suspects(lab,spec):
+    """The lines whose reading came back in the wrong shape, by the three shapes seen on his label:
+    a number that disagrees with the reference (the registration number, read with its groups reversed),
+    a reading that stops before the reference does (Storage, cut at the 15), and a reading that runs on
+    into the next line (Origin, carrying the factory addresses). Anything else is left alone: a line
+    already read correctly never pays for another read."""
     specval=dict((f,(en or ar or "")) for f,en,ar in ((spec or {}).get("fields") or []))
     out=[]
-    for f in _numeric_fields(spec):
+    for f,en,ar in (spec.get("fields") or []):
         cur=((lab or {}).get("fields") or {}).get(f) or {}
         val=next((cur[l][0] for l in ("en","ar") if (cur.get(l) or (None,0))[0]), "")
-        d=_num_digits(val); sv=_num_digits(specval.get(f))
-        if d and sv and d!=sv and sorted(d)==sorted(sv): out.append(f)
-    return out
+        sv=specval.get(f) or ""
+        if not val or not sv: continue
+        dv,ds=_num_digits(val),_num_digits(sv)
+        if dv and ds:
+            if dv!=ds: out.append(f)
+            continue
+        nv,ns=_flat(val),_flat(sv)
+        if len(ns)-len(nv)>12 and ns.startswith(nv[:max(8,len(nv)-2)]): out.append(f)
+        elif len(nv)-len(ns)>12 and nv.startswith(ns[:max(8,len(ns)-2)]): out.append(f)
+    return out[:3]
 
 def _line_fix(path,spec,lab):
     """Read the lines that came back in the wrong shape from the sheet of cut-out lines, one field at a
     time. Only those lines pay for a read: a line already read correctly is never re-read."""
     try:
-        sus=_permuted_numbers(lab,spec)
+        sus=_line_suspects(lab,spec)
         if not sus: return lab
         sheet=_strip_sheet(path)
         if not sheet: return lab
         sub={"fields":[(f,"","") for f in sus],"ingredients":[],"plain_photo":True}
-        got=_cached_read(sheet,sub,cache_bust="lines_v1")
+        got=_cached_read(sheet,sub,cache_bust="lines_v2")
         fields=lab.setdefault("fields",{})
         for f in sus:
             v=(got.get("fields") or {}).get(f) or {}
             val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
             cur=fields.get(f) or {}
             old=next(((cur.get(l) or (None,0))[0] for l in ("en","ar")), "")
-            if val and _num_digits(val) and _num_digits(val)!=_num_digits(old):
+            if val and _flat(val)!=_flat(old):
                 fields[f]={"en":(val,0.85),"ar":(val,0.85)}
                 lab.setdefault("lines_fixed",[]).append(f)
         lab["lines_read"]=True
