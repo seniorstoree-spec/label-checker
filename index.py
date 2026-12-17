@@ -1987,7 +1987,7 @@ def _read_best(path,spec,small_w=0,orig=None):
     lab=_read_once(path,spec)
     _tick("first_read",_tr)
     try:
-        if (not lab.get("line_read")) and (request.args.get("strip")=="1" or (_reading_is_merged(lab,spec) and not lab.get("strip_attempted"))):
+        if (not lab.get("line_read")) and (request.args.get("strip")=="1" or ((_reading_is_merged(lab,spec) or _needs_repair(lab,spec)) and not lab.get("strip_attempted"))):
             lab=_strip_pass(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception as ex: _note_error(lab,"strip",ex)
@@ -2367,6 +2367,15 @@ def _reading_is_weak(lab,spec):
     except Exception:
         return False
 
+def _needs_repair(lab,spec):
+    """The reading is worth repairing when it is weak, or when the reference asks for a line the reading did not
+    deliver at all: those are exactly the lines the per-line pass is for."""
+    try:
+        if _reading_is_weak(lab,spec): return True
+        return _missing_from_spec(lab,spec)>0
+    except Exception:
+        return False
+
 def _cached_read_ex(path,spec,cache_bust=""):
     """Read a label image once per file content, and return the reading with the record that says when it
     was taken, which pipeline read it and which rule version last judged it. The reading is evidence; the
@@ -2387,7 +2396,7 @@ def _cached_read_ex(path,spec,cache_bust=""):
                     # is worked out fresh from it, and the page says it was judged under older rules.
                     meta["stale"]=True
                 try:
-                    if _reading_is_weak(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
+                    if _needs_repair(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
                         lab=_strip_pass(path,spec,lab)
                         lab["strip_attempted"]=True
                         if _reading_is_weak(lab,spec): lab["weak_reading"]=True
@@ -2407,7 +2416,7 @@ def _cached_read_ex(path,spec,cache_bust=""):
     lab=_read_with_timeout(path,spec)
     if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
     try:
-        if _reading_is_weak(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
+        if _needs_repair(lab,spec) and not lab.get("strip_attempted") and not spec.get("no_weak_repair"):
             lab=_strip_pass(path,spec,lab)
             lab["strip_attempted"]=True
             if _reading_is_weak(lab,spec): lab["weak_reading"]=True
