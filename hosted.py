@@ -468,7 +468,26 @@ def spec_rows_from_boxes(items):
     for t,x,y,h in items:
         canon=field_of_header(t,loose=True)
         if canon: heads.append({"field":canon,"y":y,"h":h,"x":x,"vals":[]})
-    if not heads: return []
+    if not heads:
+        # a header the reader cut into pieces ("Registration" + "No") is still a header: join the cells that sit on
+        # the same printed line, left to right, and try the join before giving up
+        groups=[]
+        for t,x,y,h in sorted(items,key=lambda it:(it[2],it[1])):
+            if groups:
+                g=groups[-1]; gy=sum(i[2] for i in g)/len(g); gh=max(i[3] for i in g)
+                if abs(y-gy)<=max(gh,h)*0.6: g.append((t,x,y,h)); continue
+            groups.append([(t,x,y,h)])
+        for g in groups:
+            g=sorted(g,key=lambda i:i[1])
+            for a in range(len(g)):
+                for b in range(a+1,len(g)):
+                    joined=(g[a][0]+" "+g[b][0]).strip()
+                    canon=field_of_header(joined,loose=True)
+                    if canon:
+                        heads.append({"field":canon,"y":(g[a][2]+g[b][2])/2.0,"h":max(g[a][3],g[b][3]),"x":g[a][1],"vals":[]})
+                        break
+                if heads: break
+        if not heads: return []
     for t,x,y,h in items:
         if field_of_header(t,loose=True): continue
         best=None; bd=1e9

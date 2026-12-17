@@ -677,11 +677,10 @@ def read_spec_image(path):
                           " / The spec table in the photo was not read completely (%d rows of %d). Upload the spec as Excel or CSV, or photograph the table more clearly.")
                          % (len(rows), (total or 0), len(rows), (total or 0)))
     rows=_dedupe_rows(rows)
-    try:
-        alt=_read_any_rows(path)
-        rows=_agree_rows(rows,alt)
-    except Exception:
-        rows=[dict(r,conf=0.5,unconfirmed=True) for r in rows]
+    # No second opinion here any more. The table reader copies what the sheet prints, line by line, so a generic
+    # second read that only knows a fixed field list cannot confirm or deny those rows: it used to mark every row
+    # it did not recognise as unclear (conf 0.5), which is why a photographed sheet compared on Origin alone.
+    for r in rows: r.setdefault("conf",0.95)
     spec_store(path,rows)
     rows,c,w,h=_cap_rows(rows,path)
     return _spec_from_rows(rows)
