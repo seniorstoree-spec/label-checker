@@ -3052,10 +3052,14 @@ def check():
         elif paths["spec"].lower().endswith(_IMG_EXT):
             _why,_w,_h=_clarity(paths["spec"])
             if _why: return _err_page(*_rej(_why,"spec",_w)),400
+            # A spec sheet photographed on paper is read as a table first: Azure returns every printed line and
+            # each one is placed by the header it prints, so his own field names survive (Storage, Address,
+            # Registration No). The generic written-reference read is the fallback, for a sheet that is not a table.
             try:
-                spec=read_spec_any(paths["spec"]); srows=None
+                spec,srows=read_spec_image(paths["spec"])
                 if len(spec.get("fields") or [])<2 and not (spec.get("ingredients") or []): raise SpecEmpty("thin")
-            except SpecEmpty: spec,srows=read_spec_image(paths["spec"])
+            except SpecEmpty:
+                spec=read_spec_any(paths["spec"]); srows=None
         elif paths["spec"].lower().endswith(".pdf"):
             try: spec=parse_spec(paths["spec"])
             except ValueError as pe:
