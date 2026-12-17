@@ -1844,6 +1844,12 @@ def _strip_crop(path,box,im,tag):
     try:
         a,z=box
         c=im.crop((0,max(0,a-3),im.width,min(im.height,z+3)))
+        try:
+            from PIL import Image as _Im2
+            w2,h2=c.size
+            c=c.resize((max(1,w2*4),max(1,h2*4)),_Im2.LANCZOS)
+            pad=_Im2.new("RGB",(c.width+60,c.height+40),(255,255,255)); pad.paste(c,(30,20)); c=pad
+        except Exception: pass
         out=os.path.join(tempfile.gettempdir(),"strip_%s_%s.png"%(tag,hashlib.md5(open(path,"rb").read()).hexdigest()[:8]))
         c.save(out); return out
     except Exception as ex:
@@ -1864,10 +1870,27 @@ def _reading_is_merged(lab,spec):
         return False
 
 def _strip_pass(path,spec,lab):
-    """Read the label one printed line at a time. Used only when the whole-photo read came back merged: the
-    lines are cut out with the line detector and each one is read on its own, one request per line, so a
-    merged block can never decide the whole comparison. A line that still cannot be read is left unread with
-    its reason; the rest of the comparison runs."""
+    """The repair pass. Only the lines the whole-photo read did not deliver are read, one printed line per
+    request, cut out of the photo and enlarged. A line that still cannot be read keeps its reason; the rest of
+    the comparison runs."""
+    try:
+        _fields=lab.setdefault("fields",{})
+        _missing=[f for f,_e,_a in (spec.get("fields") or [])
+                  if not any(((_fields.get(f) or {}).get(l) or (None,0))[0] for l in ("en","ar"))]
+        if not _missing: return lab
+        _ln=_lines_read(path,{"fields":[(f,"","") for f in _missing],"ingredients":[]})
+        if _ln:
+            _done=0
+            for f,v in (_ln.get("fields") or {}).items():
+                if f in _fields and any(((_fields[f].get(l) or (None,0))[0]) for l in ("en","ar")): continue
+                _fields[f]=v; _done+=1
+            lab["strip_pass"]=_done
+            lab["strip_tried"]=_ln.get("lines_tried") or 0
+            lab["strip_lines"]=_ln.get("lines") or 0
+            for _e in (_ln.get("read_errors") or []): lab.setdefault("read_errors",[]).append(_e)
+        return lab
+    except (hosted.RateWait,hosted.Busy): raise
+    except Exception as ex: return _note_error(lab,"strip",ex)
     try:
         boxes,im=_line_boxes(path)
         if len(boxes)<4 or im is None: return lab
@@ -1960,31 +1983,9 @@ def _read_best(path,spec,small_w=0,orig=None):
     phone photo. A provider hiccup never ends the check: the first read is retried inside hosted, and a
     band that fails leaves the reading already in hand standing."""
     t0=time.time(); reads=1
-    _ln=_lines_cached(path,spec)
-    if _ln is None:
-        try: _ln=_lines_read(orig or path,spec)
-        except (hosted.RateWait,hosted.Busy): raise
-        except Exception as ex: _note_error({},"lines",ex); _ln=None
-        if _ln and _ln.get("fields"):
-            _ln["line_read"]=True
-            try:
-                import storage as _stg
-                _meta={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
-                _stg.put(_rc_key(path,spec,""),json.dumps({"_rec":_meta,"reading":_ln},ensure_ascii=False).encode("utf-8"),"application/json")
-            except Exception as ex: _note_error(_ln,"store",ex)
-    _lnote=None
-    if _ln and _ln.get("fields"):
-        lab=_ln
-    else:
-        _lnote=_ln
-        _tr=time.time()
-        lab=_read_once(path,spec)
-        _tick("first_read",_tr)
-    if _lnote:
-        try:
-            if _lnote.get("lines") is not None: lab["lines"]=_lnote.get("lines")
-            for _e in (_lnote.get("read_errors") or []): lab.setdefault("read_errors",[]).append(_e)
-        except Exception: pass
+    _tr=time.time()
+    lab=_read_once(path,spec)
+    _tick("first_read",_tr)
     try:
         if (not lab.get("line_read")) and (request.args.get("strip")=="1" or (_reading_is_merged(lab,spec) and not lab.get("strip_attempted"))):
             lab=_strip_pass(path,spec,lab)
