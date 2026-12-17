@@ -1898,7 +1898,7 @@ def _strip_pass(path,spec,lab):
         lab["strip_lines"]=len(boxes)
         return lab
     except (hosted.RateWait,hosted.Busy): raise
-    except Exception: return lab
+    except Exception as ex: return _note_error(lab,"strip",ex)
 
 def _read_best(path,spec,small_w=0):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
@@ -1914,7 +1914,7 @@ def _read_best(path,spec,small_w=0):
         if request.args.get("strip")=="1" or (_reading_is_merged(lab,spec) and not lab.get("strip_attempted")):
             lab=_strip_pass(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
-    except Exception: pass
+    except Exception as ex: _note_error(lab,"strip",ex)
     _nfut=None
     alts={"ar":list(_ings_of(lab,"ar")),"en":list(_ings_of(lab,"en"))}
     try: miss=_missing_from_spec(lab,spec)
@@ -2266,11 +2266,22 @@ def _read_with_timeout(path,spec):
     except _cf.TimeoutError:
         raise RuntimeError("read timed out after %ss" % int(READ_TIMEOUT))
 
+def _note_error(lab,where,ex):
+    """A failure in a reading or strip path is shown on the page with its name, never swallowed: a silent
+    failure is worse than a visible one, because it looks like the reader simply could not see the line."""
+    try:
+        lab=lab if isinstance(lab,dict) else {}
+        lab.setdefault("read_errors",[]).append("%s: %s"%(where,(type(ex).__name__+": "+str(ex)).strip()[:120]))
+        return lab
+    except Exception:
+        return lab
+
 def _reading_is_weak(lab,spec):
     """A reading not worth keeping as the final answer for a photo: the reader handed back blocks instead of
     printed lines, or it filled less than half of the reference's fields. A photo read badly once must not be
     frozen into the store, or every later check of that photo inherits the same bad reading."""
     try:
+        if (lab or {}).get("truncated"): return True
         if _reading_is_merged(lab,spec): return True
         fields=spec.get("fields") or []
         if not fields: return False
@@ -2305,9 +2316,9 @@ def _cached_read_ex(path,spec,cache_bust=""):
                         lab["strip_attempted"]=True
                         if _reading_is_weak(lab,spec): lab["weak_reading"]=True
                         try: storage.put(key,json.dumps({"_rec":meta,"reading":lab},ensure_ascii=False).encode("utf-8"),"application/json")
-                        except Exception: pass
+                        except Exception as ex: _note_error(lab,"store",ex)
                 except (hosted.RateWait,hosted.Busy): raise
-                except Exception: pass
+                except Exception as ex: _note_error(lab,"strip",ex)
                 lab["reader"]=(lab.get("reader") or "")+" (same reading as last time this file was checked)"
                 return lab,meta
             else:
@@ -2776,6 +2787,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     try:
         if lab.get("strip_lines"):
             _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
+        if lab.get("truncated"): _rl+=" · truncated read"
+        for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
     except Exception: pass
     _ca=_meta.get("captured_at") or 0
     if _ca:
