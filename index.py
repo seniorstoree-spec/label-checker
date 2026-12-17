@@ -1991,6 +1991,11 @@ def _read_best(path,spec,small_w=0,orig=None):
     _tr=time.time()
     lab=_read_once(path,spec)
     _tick("first_read",_tr)
+    if lab.get("_stored"):
+        # this exact photo was read and repaired when it was first checked: a repeat costs no reader call at all
+        lab["reads"]=0
+        lab["reader"]=(lab.get("reader") or "")+" · repeat: no reader call"
+        return lab
     try:
         if (not lab.get("line_read")) and (request.args.get("strip")=="1" or ((_reading_is_merged(lab,spec) or _needs_repair(lab,spec)) and lab.get("strip_attempted")!="v2")):
             lab=_strip_pass(path,spec,lab)
@@ -2420,6 +2425,7 @@ def _cached_read_ex(path,spec,cache_bust=""):
                 except (hosted.RateWait,hosted.Busy): raise
                 except Exception as ex: _note_error(lab,"strip",ex)
                 lab["reader"]=(lab.get("reader") or "")+" (same reading as last time this file was checked)"
+                lab["_stored"]=True
                 return lab,meta
             else:
                 # A reading stored before records existed. It keeps serving, and the page shows its age.
