@@ -2189,11 +2189,12 @@ def _cached_read_ex(path,spec,cache_bust=""):
                 lab=d.get("reading") or {}
                 meta=dict(d.get("_rec") or {})
                 if meta.get("pipeline") not in (None,"","unknown") and meta.get("pipeline")!=PIPELINE_VERSION:
-                    # Read by another pipeline: that is not evidence for these rules, so read again.
-                    meta=None
-                else:
-                    lab["reader"]=(lab.get("reader") or "")+" (same reading as last time this file was checked)"
-                    return lab,meta
+                    # Read by an older pipeline. The reading is still what the reader saw on this photo, so it
+                    # stands: a deploy must not change the reading of a photo that has not changed. The verdict
+                    # is worked out fresh from it, and the page says it was judged under older rules.
+                    meta["stale"]=True
+                lab["reader"]=(lab.get("reader") or "")+" (same reading as last time this file was checked)"
+                return lab,meta
             else:
                 # A reading stored before records existed. It keeps serving, and the page shows its age.
                 d["reader"]=(d.get("reader") or "")+" (same reading as last time this file was checked)"
