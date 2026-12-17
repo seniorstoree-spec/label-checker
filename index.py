@@ -1885,7 +1885,7 @@ def _line_fix(path,spec,lab):
     except (hosted.RateWait,hosted.Busy):
         dbg.append("ratewait"); raise
     except Exception as ex:
-        dbg.append("err=%s"%type(ex).__name__); return lab
+        dbg.append("err=%s:%s"%(type(ex).__name__,str(ex)[:60])); return lab
     finally:
         try:
             lab["reader"]=(lab.get("reader") or "")+" · lines:"+" ".join(dbg)
