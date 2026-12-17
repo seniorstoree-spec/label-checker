@@ -1862,7 +1862,7 @@ def _read_best(path,spec,small_w=0):
     lab=_read_once(path,spec)
     _tick("first_read",_tr)
     try:
-        if _reading_is_merged(lab,spec): lab=_strip_pass(path,spec,lab)
+        if _reading_is_merged(lab,spec) or (request.args.get("strip")=="1"): lab=_strip_pass(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception: pass
     _nfut=None
