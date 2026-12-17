@@ -1,19 +1,13 @@
-"""Hosted vision reader (OpenAI-compatible chat API: Groq, Gemini or OpenRouter).
+"""Hosted vision reader: Azure AI Vision printed-text model, and nothing else.
 
-Keys come from env vars. Every provider that has a key is used, in order, so one
-provider's daily cap does not stop the check: the next provider with a key takes
-over. The reset time a provider reports is passed to the page, so the user sees
-when the free budget comes back instead of watching a spinner.
+There is one reader. Azure AI Vision Image Analysis 4.0 Read returns the printed
+lines of a label photo in one call (~2 s), which is the accurate route on real
+labels. The Groq / Gemini / OpenRouter chat readers were removed on purpose: no
+fallback, no provider switch, no reader setting to get wrong.
 """
 import os, json, base64, re, mimetypes, time, requests
-PROVIDERS={
- "groq":("https://api.groq.com/openai/v1/chat/completions","GROQ_API_KEY","GROQ_MODEL","qwen/qwen3.8-27b"),
- "gemini":("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","GEMINI_API_KEY","GEMINI_MODEL","gemini-3.5-flash-lite"),
- "openrouter":("https://openrouter.ai/api/v1/chat/completions","OPENROUTER_API_KEY","OPENROUTER_MODEL","google/gemma-4-31b-it:free"),
- # Azure AI Vision printed-text model. Not a chat API: it has its own call, see read_azure. It is used only when
- # asked for by name (READER=azure or ?reader=azure) until it has been proven on a real label.
- "azure":("","AZURE_VISION_KEY","AZURE_VISION_ENDPOINT",""),
-}
+# One reader. Azure is not a chat API: it has its own call, see read_azure.
+PROVIDERS={"azure":("","AZURE_VISION_KEY","AZURE_VISION_ENDPOINT","")}
 PROMPT="""You transcribe a printed food label photo for a quality-control review. Copy what is printed, character for character, in the language it is printed in. Keep Arabic-Indic digits as printed.
 Never invent, complete, correct or guess. If a word, number or line is not clearly readable, do not replace it with a similar-looking word and do not fill it from what such labels usually say: leave that token out, and set the confidence below 0.4. A missing word is useful; a guessed word is worse than a missing one.
 Keep every ingredient name exactly as printed, qualifier included (بقري، جاموسي، نباتي، طبيعي، بلدي): never add a qualifier the label does not show and never drop one it does.
@@ -21,6 +15,8 @@ Split the ingredients line into single ingredient names at the printed separator
 If a field does not exist on the label, set text to null.
 Return ONLY JSON: {"fields": {<field name>: {"en": {"text": str|null, "conf": 0-1}, "ar": {"text": str|null, "conf": 0-1}}}, "ingredients": {"en": [str], "ar": [str]}}
 conf is how sure you are of the exact characters (1 = perfectly sharp and certain, below 0.4 = partly guessed). Fields to find (name: what the spec says, only to tell you which line to look for, do not copy it): %s"""
+TEXT_READER_GONE=("قراءة الملصق من ملف نصي أو Word مش متاحة دلوقتي: التطبيق بيقرا صور الملصقات بـ Azure Vision بس. "
+                  "ارفع صورة الملصق. / Reading a label from a text or Word file is not available: the app reads label photos with Azure Vision only. Upload a photo of the label.")
 class TooLarge(Exception): pass
 class Busy(Exception): pass
 class RateWait(Exception):
@@ -115,12 +111,8 @@ def _post(url, key, body, p, nowait=False):
 CALLS=0             # reader calls made since this process started: what a check actually costs
 FORCE_READER=""    # a single provider to read with, set per request for a model-by-model comparison
 def providers():
-    """Providers with a key, in the order they should be tried."""
-    if FORCE_READER and FORCE_READER in PROVIDERS and os.environ.get(PROVIDERS[FORCE_READER][1]):
-        return [FORCE_READER]
-    first="gemini" if os.environ.get("GEMINI_API_KEY") else (os.environ.get("READER_PROVIDER") or "groq").lower()
-    order=[first]+[p for p in ("groq","gemini","openrouter") if p!=first]
-    return [p for p in order if p in PROVIDERS and os.environ.get(PROVIDERS[p][1])]
+    """The reader this app uses: Azure AI Vision, when its key is set."""
+    return ["azure"] if os.environ.get("AZURE_VISION_KEY") else []
 def provider():
     ps=providers(); return ps[0] if ps else None
 def reset_text(ar=True):
@@ -146,64 +138,6 @@ LINE_RULES=(" This photo is ONE printed line of a label, cut out of the card. Ou
             "printed line you see. Never merge two printed lines into one and never split one printed line. Keep the "
             "printed reading order. If the line cannot be read, return its field empty with confidence 0 instead of "
             "leaving it out. Do not summarise, do not paraphrase, and do not skip a repeated or a short line.")
-def _ask(spec, extra, p):
-    url,keyenv,modelenv,default=PROVIDERS[p]; model=os.environ.get(modelenv,default)
-    plain=bool(spec.get("plain_photo"))
-    fl=", ".join(f for f,_,_ in spec["fields"]) if plain else "; ".join(f"{f} (spec: {en} / {ar})" for f,en,ar in spec["fields"])
-    body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(MAX_OUT,6000) if plain else MAX_OUT,
-          "messages":[{"role":"user","content":[{"type":"text","text":(((PLAIN_PHOTO_PROMPT if plain else PROMPT)%fl)+(LINE_RULES if spec.get("line_mode") else ""))}]+extra}]}
-    if p=="groq": body["reasoning_effort"]="none"
-    ch=_post(url,os.environ[keyenv],body,p)["choices"][0]
-    if (ch.get("finish_reason") or "")=="length": raise TooLarge("reply was cut off at max_tokens")
-    return ch["message"]["content"], model
-def _read(extra, spec, p, suffix):
-    """Read the label; if the reply is too long for the tier, split the fields into halves and read them in separate calls, then merge."""
-    try:
-        return _parse(_ask(spec,extra,p),spec,p,suffix)
-    except TooLarge:
-        flds=spec["fields"]
-        if len(flds)<2:
-            # One field and still cut off at the limit: hand back a reading that says it was truncated, so the
-            # check can try the strips and can never store this as the final reading of the photo.
-            return {"fields":{f:{"en":(None,0),"ar":(None,0)} for f,_,_ in flds},
-                    "ingredients":{"en":[],"ar":[]},"reader":"Hosted vision model"+suffix,"truncated":True}
-        mid=(len(flds)+1)//2
-        a=_read(extra,{**spec,"fields":flds[:mid]},p,suffix)
-        b=_read(extra,{**spec,"fields":flds[mid:]},p,suffix)
-        a["fields"].update(b["fields"])
-        if a.get("truncated") or b.get("truncated"): a["truncated"]=True
-        return a
-def _read_one(extra, spec, p, suffix):
-    """One read. A field the model returned empty is left empty for the per-line repair pass, which reads that
-    printed line on its own: a second whole-photo request costs a call and rarely finds what the first missed."""
-    return _read(extra,spec,p,suffix)
-def _read_full(extra, spec, p=None, suffix=""):
-    """One key until it reports its budget is spent, then the next, then the busy page with the time it comes
-    back. A transient failure is retried once on the same key; a 429 never is - that key is done for now and
-    the check moves on at once."""
-    ps=[p] if p else providers()
-    if not ps: raise RuntimeError("No reader key configured")
-    last=None; wait=0.0; skipped=0
-    for pp in ps:
-        if _limited(pp): skipped+=1; continue
-        for attempt in (0,1):
-            try:
-                return _read_one(extra,spec,pp,suffix)
-            except TooLarge:
-                raise
-            except RateWait as e:
-                last=e; wait=max(wait,float(getattr(e,"secs",0) or 0))
-                break                                      # that key is out: next route, no waiting
-            except (Busy, RuntimeError) as e:
-                last=e; msg=str(e)
-                hard=any(c in msg for c in ("403","401","404","No reader key"))
-                if attempt==0 and not hard:
-                    time.sleep(4); continue
-                break
-    if wait or isinstance(last,RateWait): raise RateWait(wait)
-    if last is None and skipped: raise RateWait(float(LAST_RESET or 0))
-    raise Busy(busy_msg()) if last is not None else RuntimeError("reader failed")
-
 def _azure_lines(img_bytes):
     """Azure AI Vision Image Analysis 4.0 Read: the printed text of the picture, one line per printed line."""
     import urllib.request
@@ -250,20 +184,11 @@ def read_azure(img_path,spec):
             "lines":len(lines),"text":text}
 
 def read_hosted(img_path, spec):
-    try:
-        if (FORCE_READER=="azure" or (os.environ.get("READER") or "").strip().lower()=="azure"
-                or (os.environ.get("READER_PROVIDER") or "").strip().lower()=="azure"):
-            return read_azure(img_path,spec)
-    except NameError:
-        pass
-    mime=mimetypes.guess_type(img_path)[0] or "image/png"
-    b64=base64.b64encode(open(img_path,"rb").read()).decode()
-    extra=[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]
-    return _read_full(extra,spec,None,"")
+    """Read a label photo with Azure AI Vision. One reader, no switch, no fallback."""
+    return read_azure(img_path,spec)
 def read_hosted_text(text, spec):
-    """Read a label given as extracted file text (Word/Excel/CSV/TXT) instead of a photo."""
-    extra=[{"type":"text","text":"The label is given below as text extracted from a file, not as a photo. Read it the same way, using only this text:\n\n"+text[:20000]}]
-    return _read_full(extra,spec,None," (from file text)")
+    """A label given as file text needs a text reader, and the app now has none: Azure reads pictures only."""
+    raise RuntimeError(TEXT_READER_GONE)
 def _fkey(s):
     import unicodedata
     t=(s or "").lower(); t=re.sub(r"[^\w\u0600-\u06FF]+"," ",t)

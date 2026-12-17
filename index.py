@@ -401,6 +401,9 @@ def _dedupe_rows(rows):
     return out
 class SpecEmpty(ValueError):
     """The spec read produced no rows at all: that needs its own page, not a one-line error."""
+SPEC_NO_READER=("قراءة ورقة المواصفات من صورة محتاجة قارئ جداول، والتطبيق بقى بيقرا صور الملصقات بـ Azure Vision بس. "
+                "ارفع المواصفات كملف Excel أو CSV أو PDF بجدول، أو استخدم صورة الملصق. / Reading a spec sheet from a photo needs a table reader; the app now reads label photos with Azure Vision only. "
+                "Upload the spec as an Excel, CSV or PDF table.")
 def _spec_from_rows(out):
     if not out: raise SpecEmpty("no spec rows")
     scal,ing=[],[]
@@ -411,35 +414,11 @@ def _spec_from_rows(out):
             "canon":{x["field"]:(x.get("canon") or "") for x in out},
             "gloss":{x["field"]:((x.get("en") or "").strip()) for x in out}},out
 def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
-    """One part of a long spec table. Returns (rows, more, total). Raises hosted.RateWait when nowait and the free tier is busy; ValueError('SHRINK') when the reply was cut off."""
-    ps=hosted.providers()
-    if not ps: raise RuntimeError("No reader key configured")
-    mime=_mt.guess_type(path)[0] or "image/jpeg"
-    b64=base64.b64encode(open(path,"rb").read()).decode()
-    where=("Start from the first data row." if not done else ("You already transcribed the first %d data rows. The last row you gave was named \"%s\". Start this part by repeating that exact row, then continue with every row after it in table order, skipping none."%(done,(last or [""])[-1])))
-    prompt=SPEC_PROMPT.split("Return ONLY JSON")[0]+SPEC_PASS_ADD%(limit+1,where)
-    ch=None; mx=0.0
-    for i,p in enumerate(ps):
-        url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
-        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(hosted.MAX_OUT,4000),
-              "messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":f"data:{mime};base64,{b64}"}}]}]}
-        if p=="groq": body["reasoning_effort"]="none"
-        try:
-            ch=hosted._post(url,os.environ[keyenv],body,p,nowait=nowait)["choices"][0]
-            break
-        except (hosted.Busy,hosted.RateWait,RuntimeError) as ex:
-            if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
-            if i+1<len(ps): continue
-            if mx: raise hosted.RateWait(mx)
-            raise hosted.Busy(hosted.busy_msg())
-    if ch is None: raise RuntimeError("No reader available")
-    if (ch.get("finish_reason") or "")=="length": raise ValueError("SHRINK")
-    m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
-    try: d=json.loads(m.group(0))
-    except Exception: raise ValueError("تعذرت قراءة جدول المواصفات من الصورة. استخدم صورة أوضح أو ملف Excel أو CSV. / Could not read the spec table from the image.")
-    try: total=int(d.get("total_rows") or 0)
-    except Exception: total=0
-    return _clean_rows(d.get("rows",[])), bool(d.get("more")), total
+    """A spec sheet photographed on paper used to be read by a chat vision model. That reader is gone: the app
+    has one reader, Azure AI Vision, and it reads label photos. A spec photo is still tried as a written
+    reference (read_spec_any, Azure lines mapped to the reference fields); if that comes back thin, the user is
+    told to upload the spec as a file instead of being given half a sheet."""
+    raise RuntimeError(SPEC_NO_READER)
 SPEC_TEXT_PROMPT="""You read a food product specification sheet that a quality-control engineer pasted as free text, and you turn the whole paste into structured rows with the columns Field | English | Arabic.
 
 Rules:
@@ -593,28 +572,8 @@ def _agree_rows(a,b):
 
 
 def read_spec_text(text):
-    """The pasted sheet goes through the same reader a spec photo goes through, so a paste is read, not pattern-matched."""
-    ps=hosted.providers()
-    if not ps: raise RuntimeError("No reader key configured")
-    ch=None; mx=0.0
-    for i,p in enumerate(ps):
-        url,keyenv,modelenv,default=hosted.PROVIDERS[p]; model=os.environ.get(modelenv,default)
-        body={"model":model,"temperature":0,"response_format":{"type":"json_object"},"max_tokens":max(hosted.MAX_OUT,4000),
-              "messages":[{"role":"user","content":[{"type":"text","text":SPEC_TEXT_PROMPT+"\n\nThe sheet, pasted by the user:\n\n"+text[:20000]}]}]}
-        if p=="groq": body["reasoning_effort"]="none"
-        try:
-            ch=hosted._post(url,os.environ[keyenv],body,p)["choices"][0]; break
-        except (hosted.Busy,hosted.RateWait,RuntimeError) as ex:
-            if isinstance(ex,hosted.RateWait): mx=max(mx,float(getattr(ex,"secs",0) or 0))
-            if i+1<len(ps): continue
-            if mx: raise hosted.RateWait(mx)
-            raise hosted.Busy(hosted.busy_msg())
-    if ch is None: raise RuntimeError("No reader available")
-    m=_re.search(r"\{.*\}",ch["message"]["content"],_re.S)
-    if not m: raise ValueError("no json")
-    d=json.loads(m.group(0))
-    rows=_ground_rows(_merge_read_rows(d.get("rows",[])),text)
-    return _fill_origin(_cover_paste(rows,text),text)
+    """A pasted spec sheet needed a text reader; the app has none now. Upload the spec as Excel, CSV or PDF."""
+    raise RuntimeError(SPEC_NO_READER)
 REF_FIELDS=[("Product Name","",""),("Allergens","",""),("Standard","",""),("Origin","",""),
             ("Shelf Life","",""),("Pieces per box","",""),("Barcode","",""),("Net Weight","",""),
             ("Production Date","",""),("Expiry Date","","")]
