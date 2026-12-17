@@ -1834,18 +1834,18 @@ def _line_suspects(lab,spec):
 def _line_fix(path,spec,lab):
     """Read the lines that came back in the wrong shape from the sheet of cut-out lines, one field at a
     time. Only those lines pay for a read: a line already read correctly is never re-read."""
+    dbg=[]
     try:
-        sus=_line_suspects(lab,spec)
+        sus=_line_suspects(lab,spec); dbg.append("sus=%d"%len(sus))
         if not sus: return lab
-        sheet=_strip_sheet(path)
+        sheet=_strip_sheet(path); dbg.append("sheet=%d"%(1 if sheet else 0))
         if not sheet: return lab
         sub={"fields":[(f,"","") for f in sus],"ingredients":[],"plain_photo":True}
-        got=_cached_read(sheet,sub,cache_bust="lines_v3")
-        try: lab["reader"]=(lab.get("reader") or "")+" · lines:%d/%d %s"%(len(sus),len((got.get("fields") or {})),",".join(list((got.get("fields") or {}).keys())[:4]))
-        except Exception: pass
+        got=_cached_read(sheet,sub,cache_bust="lines_v4")
+        gf=(got.get("fields") or {}); dbg.append("got=%d:%s"%(len(gf),",".join(list(gf)[:3])))
         fields=lab.setdefault("fields",{})
         for f in sus:
-            v=(got.get("fields") or {}).get(f) or {}
+            v=gf.get(f) or {}
             val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
             cur=fields.get(f) or {}
             old=next(((cur.get(l) or (None,0))[0] for l in ("en","ar")), "")
@@ -1854,60 +1854,13 @@ def _line_fix(path,spec,lab):
                 lab.setdefault("lines_fixed",[]).append(f)
         lab["lines_read"]=True
         return lab
-    except (hosted.RateWait,hosted.Busy): raise
-    except Exception: return lab
-
-def _retry_unread(path,spec,lab):
-    """One pass over the lines the reading could not produce. The label is cut into two overlapping bands at
-    full resolution and each band is read with only those lines asked for - and with their reference values
-    taken out, so what comes back is a reading of the print and never the sheet copied back. A value is taken
-    only when the two bands agree; anything still empty stays unread, with its reason."""
-    try:
-        f0=(lab or {}).get("fields") or {}
-        # A line is worth the second look either because nothing came back for it, or because what came back
-        # is the reference's own value - the one shape a copied answer takes.
-        try: sus=set(_echo_suspects(lab,spec))
-        except Exception: sus=set()
-        miss=[f for f,_e,_a in (spec.get("fields") or [])
-              if f in sus or not any(((f0.get(f) or {}).get(l) or (None,0))[0] for l in ("en","ar"))]
-        if not miss: return lab
-        # plain_photo asks for the field names only: no reference value goes into the prompt at all, so the
-        # band read cannot hand the sheet back and has nothing to copy.
-        sub={"fields":[(f,"","") for f,_e,_a in spec["fields"] if f in miss],"ingredients":[],"plain_photo":True}
-        got={}
-        for a,b in ((0.0,0.55),(0.45,1.0)):
-            bp=_band(path,a,b)
-            if not bp: continue
-            try: lab2=_cached_read(bp,sub,cache_bust="unread_band2")
-            except (hosted.RateWait,hosted.Busy): raise
-            except Exception: continue
-            for f in miss:
-                v=(lab2.get("fields") or {}).get(f) or {}
-                val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
-                if val: got.setdefault(f,[]).append(val)
-        fields=lab.setdefault("fields",{})
-        ok=set(lab.get("numfree_ok") or ())
-        for f,vals in got.items():
-            if not vals: continue
-            v=vals[0]
-            cur=fields.get(f) or {}
-            mainval=next(((cur.get(l) or (None,0))[0] for l in ("en","ar") if (cur.get(l) or (None,0))[0]), "")
-            same=False
-            try:
-                if mainval and _num_digits(mainval) and _num_digits(mainval)==_num_digits(v): same=True
-                elif mainval and _same_text(mainval,v): same=True
-            except Exception: same=False
-            if same:
-                # The crop was read with no reference value in the prompt and it says what the whole-frame
-                # read said: that number is on the print, so it is proven and the reading stands.
-                ok.add(f); continue
-            fields[f]={"en":(v,0.85),"ar":(v,0.85)}
-            ok.add(f)                                     # read with no reference to copy: proven
-        lab["numfree_ok"]=sorted(ok)
-        lab["unread_retry"]=True
-        return lab
-    except (hosted.RateWait,hosted.Busy): raise
-    except Exception: return lab
+    except (hosted.RateWait,hosted.Busy):
+        dbg.append("ratewait"); raise
+    except Exception as ex:
+        dbg.append("err=%s"%type(ex).__name__); return lab
+    finally:
+        try: lab["reader"]=(lab.get("reader") or "")+" · lines:"+" ".join(dbg)
+        except Exception: pass
 
 def _read_best(path,spec,small_w=0):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
