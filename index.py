@@ -1792,6 +1792,52 @@ def _retry_unread(path,spec,lab):
     except Exception: return lab
 
 
+def _line_boxes(path):
+    """Cut the label into its printed lines. A row-ink profile on the upright photo at 2x, with a valley
+    split inside any block taller than 1.8x the median line height: two lines that touch are exactly how a
+    reading loses the second one."""
+    try:
+        from PIL import Image, ImageOps, ImageStat
+        up=_upright(path)
+        im=Image.open(up).convert("RGB")
+        if im.width<600: im=im.resize((im.width*2,im.height*2),Image.LANCZOS)
+        g=ImageOps.autocontrast(im.convert("L"),cutoff=1)
+        w,h=g.size
+        rows=[255.0-ImageStat.Stat(g.crop((0,y,w,y+1))).mean[0] for y in range(h)]
+        srt=sorted(rows); med=srt[len(srt)//2]; mx=max(rows)
+        if mx<=med: return [],None
+        thr=med+(mx-med)*0.22
+        boxes=[];y=0
+        while y<h:
+            if rows[y]>thr:
+                y0=y
+                while y<h and rows[y]>thr*0.75: y+=1
+                if y-y0>=6: boxes.append([y0,y])
+            else: y+=1
+        m=[]
+        for b in boxes:
+            if m and b[0]-m[-1][1]<=4: m[-1][1]=b[1]
+            else: m.append(b)
+        hs=sorted(b[1]-b[0] for b in m) or [1]
+        med_h=hs[len(hs)//2] or 1
+        def split(b):
+            a,z=b
+            if (z-a)<=1.8*med_h or (z-a)<12: return [b]
+            seg=rows[a:z]; n=len(seg); p1=None
+            for i in range(2,n-2):
+                if seg[i]>=seg[i-1] and seg[i]>seg[i+1]: p1=i; break
+            if p1 is None: return [b]
+            for i in range(p1+2,n-2):
+                if seg[i]<=seg[i-1] and seg[i]<=seg[i+1] and seg[i]<seg[p1]*0.97:
+                    if i>=4 and (z-a-i)>=6: return split([a,a+i])+split([a+i,z])
+                    break
+            return [b]
+        out=[]
+        for b in m: out.extend(split(b))
+        return [(a,z) for a,z in out if z-a>=6], im
+    except Exception:
+        return [],None
+
 def _strip_crop(path,box,im,tag):
     """One printed line, cut out of the photo at full resolution, written where the reader can be shown it."""
     try:
@@ -2432,68 +2478,6 @@ def _pdf_label_text(path,max_pages=4):
                 out.extend(t for _,_,t in sorted(col,key=lambda l:(l[1],l[0])))
     return "\n".join(out)
 
-_ARW=_re.compile(r"[\u0600-\u06FF]")
-def _pdf_table_lines(path, max_pages=3, gap=10.0, band=6.0):
-    import pymupdf
-    out = []
-    with pymupdf.open(path) as doc:
-        for i, page in enumerate(doc):
-            if i >= max_pages: break
-            words = page.get_text("words")
-            if not words: continue
-            rows = {}
-            for w in words:
-                x0, y0, x1, y1, text = w[0], w[1], w[2], w[3], w[4]
-                rows.setdefault(round((y0 + y1) / 2 / band), []).append((x0, x1, text))
-            for key in sorted(rows):
-                ws = sorted(rows[key], key=lambda t: t[0])
-                cells, cur, last = [], [], None
-                for x0, x1, text in ws:
-                    if last is not None and x0 - last > gap:
-                        cells.append(cur); cur = []
-                    cur.append(text); last = x1
-                if cur: cells.append(cur)
-                fixed = []
-                for c in cells:
-                    joined = " ".join(c)
-                    if len(_AR.findall(joined)) * 2 >= len(joined.replace(" ", "")) and len(c) > 1:
-                        joined = " ".join(reversed(c))
-                    fixed.append(joined.strip())
-                if any(fixed): out.append(" | ".join(fixed))
-    return "\n".join(out)
-
-
-def _pdf_table_csv(path,csv_path,max_pages=3):
-    """Rows of a table printed in a PDF, as a CSV the spec reader can take. Returns the row count."""
-    import pymupdf, csv as _csv
-    rows=[]
-    with pymupdf.open(path) as doc:
-        for i,page in enumerate(doc):
-            if i>=max_pages: break
-            words=page.get_text("words")
-            if not words: continue
-            band={}
-            for w in words:
-                band.setdefault(round((w[1]+w[3])/2/6.0),[]).append((w[0],w[2],w[4]))
-            for key in sorted(band):
-                ws=sorted(band[key],key=lambda t:t[0]); cells=[]; cur=[]; last=None
-                for x0,x1,t in ws:
-                    if last is not None and x0-last>10.0: cells.append(cur); cur=[]
-                    cur.append(t); last=x1
-                if cur: cells.append(cur)
-                fixed=[]
-                for c in cells:
-                    j=" ".join(c)
-                    if len(_ARW.findall(j))*2>=len(j.replace(" ","")) and len(c)>1: j=" ".join(reversed(c))
-                    fixed.append(j.strip())
-                if any(fixed): rows.append(fixed)
-    if not rows: return 0
-    with open(csv_path,"w",encoding="utf-8",newline="") as fh:
-        w=_csv.writer(fh)
-        for r in rows: w.writerow((r+["",""])[:3])
-    return len(rows)
-
-
 def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=None,names=None,pre=None,small_w=0,stk=None):
     _pdfsrc=None
     if pre and not spec.get("plain_reference"):
@@ -2974,21 +2958,9 @@ def check():
             try: spec=parse_spec(paths["spec"])
             except ValueError as pe:
                 if "No table found" not in str(pe): raise
-                # No table layout detected: the table may still be there as columns of text. Read it from the
-                # PDF's own words, row by row, before spending a reader call on a picture of it. It is used only
-                # when it yields a real table, so a garbled read falls back to the picture instead of a wrong spec.
-                spec=None
-                try:
-                    _sc=paths["spec"]+".csv"
-                    if _pdf_table_csv(paths["spec"],_sc)>=3:
-                        _cand=parse_spec(_sc)
-                        _fl=[f for f,_,_ in (_cand.get("fields") or []) if f and str(f).strip()]
-                        if len(_fl)>=3: spec=_cand
-                except Exception: spec=None
-                if not spec:
-                    paths["spec"]=_pdf_to_img(paths["spec"])
-                    try: spec,srows=read_spec_image(paths["spec"])
-                    except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
+                paths["spec"]=_pdf_to_img(paths["spec"])
+                try: spec,srows=read_spec_image(paths["spec"])
+                except SpecEmpty: spec,srows=read_spec_any(paths["spec"]),None
         else: spec=parse_spec(paths["spec"])
         if paths["spec"].lower().endswith(_IMG_EXT):
             spec=_retry_unclear_spec(paths["spec"],spec)      # a photographed table gets the same second look
