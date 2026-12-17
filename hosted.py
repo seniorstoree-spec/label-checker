@@ -105,8 +105,11 @@ def _post(url, key, body, p, nowait=False):
         # This key answered, so it is not out: drop any cooldown on it and any stale budget claim that would
         # make the busy page say the daily quota is spent when it is not.
         _clear_out(p); LAST_LIMIT=""; LAST_RESET=0.0
+        global CALLS
+        CALLS+=1
         return r.json()
     raise RateWait(LAST_RESET or 60.0)
+CALLS=0             # reader calls made since this process started: what a check actually costs
 FORCE_READER=""    # a single provider to read with, set per request for a model-by-model comparison
 def providers():
     """Providers with a key, in the order they should be tried."""
