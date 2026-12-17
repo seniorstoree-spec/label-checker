@@ -251,7 +251,8 @@ def read_azure(img_path,spec):
 
 def read_hosted(img_path, spec):
     try:
-        if FORCE_READER=="azure" or (os.environ.get("READER") or "").strip().lower()=="azure":
+        if (FORCE_READER=="azure" or (os.environ.get("READER") or "").strip().lower()=="azure"
+                or (os.environ.get("READER_PROVIDER") or "").strip().lower()=="azure"):
             return read_azure(img_path,spec)
     except NameError:
         pass
