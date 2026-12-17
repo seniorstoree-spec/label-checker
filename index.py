@@ -1,4 +1,4 @@
-import os, io, json, uuid, base64, hmac, html, time, tempfile
+import os, io, json, uuid, base64, hmac, html, time, tempfile, hashlib
 from flask import Flask, request, render_template_string, redirect, make_response, send_file, abort
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
@@ -1912,14 +1912,6 @@ def _read_best(path,spec,small_w=0):
     except (hosted.RateWait,hosted.Busy): raise
     except Exception: pass
     _nfut=None
-    try:
-        _sus=_echo_suspects(lab,spec)
-        if _sus:
-            global _NPOOL
-            import concurrent.futures as _cf3
-            if _NPOOL is None: _NPOOL=_cf3.ThreadPoolExecutor(max_workers=1)
-            _nfut=(_NPOOL.submit(_cached_read,_upright(path),_free_spec(spec,_sus),cache_bust="numfree-v3"),_sus)
-    except Exception: _nfut=None
     alts={"ar":list(_ings_of(lab,"ar")),"en":list(_ings_of(lab,"en"))}
     try: miss=_missing_from_spec(lab,spec)
     except Exception: miss=0
@@ -2008,20 +2000,6 @@ def _read_best(path,spec,small_w=0):
                 lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent"}
         except Exception as exc:
             lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent","why":type(exc).__name__}
-    try: lab=_retry_unread(path,spec,lab)
-    except (hosted.RateWait,hosted.Busy): raise
-    except Exception: pass
-    if _nfut:
-        fut,sus=_nfut
-        try:
-            free=fut.result(timeout=READ_TIMEOUT*1.5)
-        except Exception as ex:
-            # The witness read is the only thing standing between a copied number and a match. If it could
-            # not run at all, the check cannot be finished honestly: say the reader is busy and when it is
-            # back, instead of showing a page of lines as unread that the photo actually shows.
-            if isinstance(ex,(hosted.RateWait,hosted.Busy)): raise    # keep the reset the provider reported
-            raise hosted.Busy(hosted.busy_msg()) from ex
-        lab=_apply_numfree(lab,spec,sus,free)
     _tick("agree_and_total",t0)
     return lab
 
