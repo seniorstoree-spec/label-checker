@@ -1900,6 +1900,49 @@ def _strip_pass(path,spec,lab):
     except (hosted.RateWait,hosted.Busy): raise
     except Exception as ex: return _note_error(lab,"strip",ex)
 
+def _lines_read(path,spec,max_lines=18):
+    """The primary read for a photo label: every printed line is cut out of the photo and read on its own, one
+    request per line, and the reading is assembled from those line reads. A line that cannot be read leaves its
+    field empty with the reason on its own row; no whole-page read decides the comparison."""
+    boxes,im=_line_boxes(path)
+    if len(boxes)<4 or im is None: return None
+    tag=str(abs(hash(tuple(boxes))))[:6]
+    fields={}; ing={"en":[],"ar":[]}; errs=[]; tried=0
+    names=[f for f,_,_ in (spec.get("fields") or [])]
+    sub={"fields":[(f,"","") for f in names],"ingredients":[],"plain_photo":True,"no_weak_repair":True}
+    for i,b in enumerate(boxes):
+        if tried>=max_lines: break
+        crop=_strip_crop(path,b,im,tag)
+        if not crop: continue
+        tried+=1
+        try:
+            l2=_cached_read(crop,sub,cache_bust="line_v1_%d"%i)
+        except (hosted.RateWait,hosted.Busy): raise
+        except Exception as ex:
+            errs.append("line %d: %s"%(i,(type(ex).__name__+": "+str(ex))[:100])); continue
+        for f,v in (l2.get("fields") or {}).items():
+            if f in fields: continue
+            val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
+            if val: fields[f]={"en":(val,0.85),"ar":(val,0.85)}
+        for l in ("en","ar"):
+            for x in ((l2.get("ingredients") or {}).get(l) or []):
+                if x and x not in ing[l]: ing[l].append(x)
+    out={"fields":fields,"ingredients":ing,"reader":"line by line","lines":len(boxes),"lines_tried":tried}
+    if errs: out["read_errors"]=errs[:4]
+    return out
+
+def _lines_cached(path,spec):
+    """The stored line-by-line reading of this exact photo, if there is one: a repeat check costs nothing."""
+    try:
+        import storage
+        raw=storage.get(_rc_key(path,spec,""))
+        if raw:
+            d=json.loads(raw.decode("utf-8"))
+            r=(d.get("reading") or {}) if isinstance(d,dict) else {}
+            if r.get("line_read"): return r
+    except Exception: pass
+    return None
+
 def _read_best(path,spec,small_w=0):
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
@@ -1907,11 +1950,26 @@ def _read_best(path,spec,small_w=0):
     phone photo. A provider hiccup never ends the check: the first read is retried inside hosted, and a
     band that fails leaves the reading already in hand standing."""
     t0=time.time(); reads=1
-    _tr=time.time()
-    lab=_read_once(path,spec)
-    _tick("first_read",_tr)
+    _ln=_lines_cached(path,spec)
+    if _ln is None:
+        try: _ln=_lines_read(path,spec)
+        except (hosted.RateWait,hosted.Busy): raise
+        except Exception as ex: _note_error({},"lines",ex); _ln=None
+        if _ln and _ln.get("fields"):
+            _ln["line_read"]=True
+            try:
+                import storage as _stg
+                _meta={"captured_at":int(time.time()),"pipeline":PIPELINE_VERSION,"rule_version_judged":"unknown"}
+                _stg.put(_rc_key(path,spec,""),json.dumps({"_rec":_meta,"reading":_ln},ensure_ascii=False).encode("utf-8"),"application/json")
+            except Exception as ex: _note_error(_ln,"store",ex)
+    if _ln and _ln.get("fields"):
+        lab=_ln
+    else:
+        _tr=time.time()
+        lab=_read_once(path,spec)
+        _tick("first_read",_tr)
     try:
-        if request.args.get("strip")=="1" or (_reading_is_merged(lab,spec) and not lab.get("strip_attempted")):
+        if (not lab.get("line_read")) and (request.args.get("strip")=="1" or (_reading_is_merged(lab,spec) and not lab.get("strip_attempted"))):
             lab=_strip_pass(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception as ex: _note_error(lab,"strip",ex)
@@ -2787,6 +2845,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     try:
         if lab.get("strip_lines"):
             _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
+        if lab.get("lines"): _rl+=" · lines: %d found, %d read"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
         if lab.get("truncated"): _rl+=" · truncated read"
         for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
     except Exception: pass
