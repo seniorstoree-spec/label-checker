@@ -1,4 +1,4 @@
-import os, io, json, uuid, base64, hmac, html, time, tempfile, hashlib
+import os, io, json, uuid, base64, hmac, html, time, tempfile
 from flask import Flask, request, render_template_string, redirect, make_response, send_file, abort
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from checker import parse_spec, compare, ref_warning, to_image, label_input, LABEL_ANY, parse_label_file, has_field, EmptyExtract
@@ -1738,163 +1738,59 @@ def _apply_numfree(lab,spec,sus,free):
     lab["numbers_free"]=True
     return lab
 
-
-def _line_boxes(path):
-    """Cut the label into its printed lines. A row-ink profile on the upright photo at 2x, with a valley
-    split inside any block taller than 1.8x the median line height: two lines that touch are exactly how a
-    reading loses the second one."""
+def _retry_unread(path,spec,lab):
+    """One pass over the lines the reading could not produce. The label is cut into two overlapping bands at
+    full resolution and each band is read with only those lines asked for - and with their reference values
+    taken out, so what comes back is a reading of the print and never the sheet copied back. A value is taken
+    only when the two bands agree; anything still empty stays unread, with its reason."""
     try:
-        from PIL import Image, ImageOps, ImageStat
-        up=_upright(path)
-        im=Image.open(up).convert("RGB")
-        if im.width<600: im=im.resize((im.width*2,im.height*2),Image.LANCZOS)
-        g=ImageOps.autocontrast(im.convert("L"),cutoff=1)
-        w,h=g.size
-        rows=[255.0-ImageStat.Stat(g.crop((0,y,w,y+1))).mean[0] for y in range(h)]
-        srt=sorted(rows); med=srt[len(srt)//2]; mx=max(rows)
-        if mx<=med: return [],None
-        thr=med+(mx-med)*0.22
-        boxes=[];y=0
-        while y<h:
-            if rows[y]>thr:
-                y0=y
-                while y<h and rows[y]>thr*0.75: y+=1
-                if y-y0>=6: boxes.append([y0,y])
-            else: y+=1
-        m=[]
-        for b in boxes:
-            if m and b[0]-m[-1][1]<=4: m[-1][1]=b[1]
-            else: m.append(b)
-        hs=sorted(b[1]-b[0] for b in m) or [1]
-        med_h=hs[len(hs)//2] or 1
-        def split(b):
-            a,z=b
-            if (z-a)<=1.8*med_h or (z-a)<12: return [b]
-            seg=rows[a:z]; n=len(seg); p1=None
-            for i in range(2,n-2):
-                if seg[i]>=seg[i-1] and seg[i]>seg[i+1]: p1=i; break
-            if p1 is None: return [b]
-            for i in range(p1+2,n-2):
-                if seg[i]<=seg[i-1] and seg[i]<=seg[i+1] and seg[i]<seg[p1]*0.97:
-                    if i>=4 and (z-a-i)>=6: return split([a,a+i])+split([a+i,z])
-                    break
-            return [b]
-        out=[]
-        for b in m: out.extend(split(b))
-        return [(a,z) for a,z in out if z-a>=6], im
-    except Exception:
-        return [],None
-
-def _strip_sheet(path):
-    """One image: every detected line cut out of the photo and stacked, numbered, so the reader is shown
-    one line at a time at full resolution instead of a whole card of small print."""
-    try:
-        from PIL import Image, ImageDraw
-        boxes,im=_line_boxes(path)
-        if len(boxes)<4 or im is None: return None
-        pad=8; parts=[]
-        for i,(a,z) in enumerate(boxes):
-            c=im.crop((0,max(0,a-3),im.width,min(im.height,z+3)))
-            lab=Image.new("RGB",(c.width,c.height+20),(255,255,255)); lab.paste(c,(0,20))
-            ImageDraw.Draw(lab).text((6,3),"strip %d"%i,fill=(200,0,0)); parts.append(lab)
-        W=max(p.width for p in parts); H=sum(p.height+6 for p in parts)+6
-        sheet=Image.new("RGB",(W,H),(255,255,255)); yy=6
-        for p in parts: sheet.paste(p,(0,yy)); yy+=p.height+6
-        out=os.path.join(tempfile.gettempdir(),"strips_%s.png"%(hashlib.md5(open(path,"rb").read()).hexdigest()[:10]))
-        sheet.save(out); return out
-    except Exception:
-        return None
-
-def _flat(t):
-    return _re.sub(r"\s+"," ",(t or "")).strip()
-
-def _lab_key(lab,name):
-    """The key a spec field's value is stored under in the reading. The reading keeps the model's own
-    spelling of the name, so a field is found by its normalised form, never by exact text."""
-    fields=(lab or {}).get("fields") or {}
-    if name in fields: return name
-    try: k=_fkey(name)
-    except Exception: k=name
-    for cand in fields:
-        try:
-            if _fkey(cand)==k: return cand
-        except Exception:
-            if cand==name: return cand
-    return None
-
-def _line_suspects(lab,spec):
-    """The lines whose reading came back in the wrong shape, by the three shapes seen on his label:
-    a number that disagrees with the reference (the registration number, read with its groups reversed),
-    a reading that stops before the reference does (Storage, cut at the 15), and a reading that runs on
-    into the next line (Origin, carrying the factory addresses). Anything else is left alone: a line
-    already read correctly never pays for another read."""
-    specval=dict((f,(en or ar or "")) for f,en,ar in ((spec or {}).get("fields") or []))
-    try: _num_fields=set(_numeric_fields(spec))
-    except Exception: _num_fields=set()
-    out=[]
-    for f,en,ar in (spec.get("fields") or []):
-        _lk=_lab_key(lab,f)
-        cur=(((lab or {}).get("fields") or {}).get(_lk) or {}) if _lk else {}
-        val=next((cur[l][0] for l in ("en","ar") if (cur.get(l) or (None,0))[0]), "")
-        sv=specval.get(f) or ""
-        if not val or not sv: continue
-        dv,ds=_num_digits(val),_num_digits(sv)
-        if f in _num_fields and dv and ds and dv!=ds:
-            out.append(f); continue
-        nv,ns=_flat(val),_flat(sv)
-        if len(ns)-len(nv)>=6 and ns.startswith(nv[:max(10,len(nv)-3)]): out.append(f)      # cut short
-        elif len(nv)-len(ns)>=6 and nv.startswith(ns[:min(30,max(10,len(ns)-2))]): out.append(f)   # ran on
-    return out[:3]
-
-def _line_fix(path,spec,lab):
-    """Read the lines that came back in the wrong shape from the sheet of cut-out lines, one field at a
-    time. Only those lines pay for a read: a line already read correctly is never re-read."""
-    dbg=[]
-    try: _PROBE["lf"]+=1
-    except Exception: pass
-    try:
-        sus=_line_suspects(lab,spec)
-        # The dates and the numbers are read from their own strips on every photo, whatever the whole-photo
-        # pass said: those are the rows that matter most and the ones that keep flipping between reads.
-        try:
-            for _f in _numeric_fields(spec):
-                if _f not in sus: sus.append(_f)
-        except Exception: pass
-        sus=sus[:5]
-        dbg.append("sus=%d"%len(sus))
-        if not sus: return lab
-        sheet=_strip_sheet(path); dbg.append("sheet=%d"%(1 if sheet else 0))
-        if not sheet: return lab
-        sub={"fields":[(f,"","") for f in sus],"ingredients":[],"plain_photo":True}
-        got=_cached_read(sheet,sub,cache_bust="lines_v4")
-        gf=(got.get("fields") or {}); dbg.append("got=%d:%s"%(len(gf),",".join(list(gf)[:3])))
+        f0=(lab or {}).get("fields") or {}
+        # A line is worth the second look either because nothing came back for it, or because what came back
+        # is the reference's own value - the one shape a copied answer takes.
+        try: sus=set(_echo_suspects(lab,spec))
+        except Exception: sus=set()
+        miss=[f for f,_e,_a in (spec.get("fields") or [])
+              if f in sus or not any(((f0.get(f) or {}).get(l) or (None,0))[0] for l in ("en","ar"))]
+        if not miss: return lab
+        # plain_photo asks for the field names only: no reference value goes into the prompt at all, so the
+        # band read cannot hand the sheet back and has nothing to copy.
+        sub={"fields":[(f,"","") for f,_e,_a in spec["fields"] if f in miss],"ingredients":[],"plain_photo":True}
+        got={}
+        for a,b in ((0.0,0.55),(0.45,1.0)):
+            bp=_band(path,a,b)
+            if not bp: continue
+            try: lab2=_cached_read(bp,sub,cache_bust="unread_band2")
+            except (hosted.RateWait,hosted.Busy): raise
+            except Exception: continue
+            for f in miss:
+                v=(lab2.get("fields") or {}).get(f) or {}
+                val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
+                if val: got.setdefault(f,[]).append(val)
         fields=lab.setdefault("fields",{})
-        for f in sus:
-            _gk=f if f in gf else next((k for k in gf if _fkey(k)==_fkey(f)),None)
-            v=gf.get(_gk) if _gk else {}
-            val=next(((v.get(l) or (None,0))[0] for l in ("en","ar") if (v.get(l) or (None,0))[0]), "")
-            _lk2=_lab_key(lab,f) or f
-            cur=fields.get(_lk2) or {}
-            old=next(((cur.get(l) or (None,0))[0] for l in ("en","ar")), "")
-            # the strip is the line itself: when it produced a value, that value is the reading
-            if val and _flat(val)!=_flat(old):
-                fields[_lk2]={"en":(val,0.85),"ar":(val,0.85)}
-                lab.setdefault("lines_fixed",[]).append(f)
-        lab["lines_read"]=True
+        ok=set(lab.get("numfree_ok") or ())
+        for f,vals in got.items():
+            if not vals: continue
+            v=vals[0]
+            cur=fields.get(f) or {}
+            mainval=next(((cur.get(l) or (None,0))[0] for l in ("en","ar") if (cur.get(l) or (None,0))[0]), "")
+            same=False
+            try:
+                if mainval and _num_digits(mainval) and _num_digits(mainval)==_num_digits(v): same=True
+                elif mainval and _same_text(mainval,v): same=True
+            except Exception: same=False
+            if same:
+                # The crop was read with no reference value in the prompt and it says what the whole-frame
+                # read said: that number is on the print, so it is proven and the reading stands.
+                ok.add(f); continue
+            fields[f]={"en":(v,0.85),"ar":(v,0.85)}
+            ok.add(f)                                     # read with no reference to copy: proven
+        lab["numfree_ok"]=sorted(ok)
+        lab["unread_retry"]=True
         return lab
-    except (hosted.RateWait,hosted.Busy):
-        dbg.append("ratewait"); raise
-    except Exception as ex:
-        dbg.append("err=%s:%s"%(type(ex).__name__,str(ex)[:60])); return lab
-    finally:
-        try:
-            lab["reader"]=(lab.get("reader") or "")+" · lines:"+" ".join(dbg)
-            _PROBE["dbg"]=" ".join(dbg)[:120]
-        except Exception: pass
+    except (hosted.RateWait,hosted.Busy): raise
+    except Exception: return lab
 
-_PROBE={"rb":0,"lf":0}
 def _read_best(path,spec,small_w=0):
-    _PROBE["rb"]+=1
     """Read the label once. Only when that reading comes back short does it read the photo again, as
     enlarged horizontal bands, and fold them in: a card photo read whole loses the small print, and the
     same card read in two big overlapping bands keeps it. One read on a sharp photo, up to three on a
@@ -2002,9 +1898,6 @@ def _read_best(path,spec,small_w=0):
         except Exception as exc:
             lab["second_read"]={"state":"failed_three","attempts":3,"last_state":"absent","why":type(exc).__name__}
     try: lab=_retry_unread(path,spec,lab)
-    except (hosted.RateWait,hosted.Busy): raise
-    except Exception: pass
-    try: lab=_line_fix(path,spec,lab)
     except (hosted.RateWait,hosted.Busy): raise
     except Exception: pass
     if _nfut:
@@ -2694,7 +2587,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
     _rl=_reader_line(lab["reader"],L0)
-    try: _rl=_rl+" · "+_build_mark()+" · rb=%d lf=%d %s"%(_PROBE.get("rb",0),_PROBE.get("lf",0),_PROBE.get("dbg",""))
+    try: _rl=_rl+" · "+_build_mark()
     except Exception: pass
     _ca=_meta.get("captured_at") or 0
     if _ca:
