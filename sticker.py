@@ -642,7 +642,9 @@ def fold_rows(rows, spec, lab, sides, L="ar"):
         if sv and lv and sv not in ("\u2014", "?") and lv not in ("\u2014", "?") and not kind:
             _a = _lks.fold(_lks.strip_codes(sv)); _b = _lks.fold(_lks.strip_codes(lv))
             if not (_a and _b and (len(min(_a, _b, key=len)) >= 6 and (_a in _b or _b in _a))):
-                if _lks.lang_of(sv) != _lks.lang_of(lv):
+                if not (any(ch.isalpha() for ch in sv) and any(ch.isalpha() for ch in lv)):
+                    pass        # a number, a date or a code carries no language: compare the two values
+                elif _lks.lang_of(sv) != _lks.lang_of(lv):
                     r.update(status="Languages", note="", fix="")
                     out.append(r); continue
         if kind and r.get("status") in ("Match", "Different") and sv and lv and lv != "?":
