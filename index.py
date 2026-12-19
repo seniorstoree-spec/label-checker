@@ -10,7 +10,7 @@ BUILD="2026-12-19a"   # printed on every result page: it must name the code that
 READER_VERSION="r2"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG=os.environ.get("APP_BUILD","2026-12-17T10:35")
+_BUILD_TAG="2026-12-19a"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
