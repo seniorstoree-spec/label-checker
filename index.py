@@ -6,11 +6,11 @@ import hosted
 import sticker
 import anyfields
 app=Flask(__name__)
-BUILD="2026-12-19m"   # printed on every result page: it must name the code that produced the page
+BUILD="2026-12-19n"   # printed on every result page: it must name the code that produced the page
 READER_VERSION="r7"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-19m"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-19n"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -29,7 +29,7 @@ def _nocache(r):
     return r
 PW=os.environ.get("APP_PASSWORD",""); SECRET=os.environ.get("SESSION_SECRET","") or PW
 ser=URLSafeTimedSerializer(SECRET or "unset")
-COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Spelling":"#0e7490","Reference":"#546e7a","Inconclusive":"#374151","Review":"#0369a1","Languages":"#7b1fa2"}
+COL={"Match":"#2e7d32","Different":"#c62828","Missing":"#ef6c00","Unreadable":"#6a1b9a","Spelling":"#0e7490","Reference":"#546e7a","Inconclusive":"#374151","Review":"#0369a1","Languages":"#7b1fa2","NameReview":"#0369a1"}
 CSS="""body{font-family:'Noto Sans','Noto Sans Arabic',Arial,sans-serif;margin:0;background:#f4f5f7;color:#222}header{background:#1a3a5c;color:#fff;padding:16px 28px}
 main{padding:22px 28px;max-width:1250px;margin:auto}.card{background:#fff;border-radius:10px;padding:18px;box-shadow:0 1px 4px #0002;margin-bottom:16px}
 label{display:block;font-weight:600;margin:12px 0 4px}input[type=file],input[type=password]{width:100%;padding:8px;border:1px solid #bbb;border-radius:6px;background:#fafafa;box-sizing:border-box}
@@ -180,8 +180,8 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"مش موجود في اللابل","Unreadable":"مش مقروء في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"فرق مش مؤكد","Review":"كلام مختلف محتاج تأكيد","Languages":"لغتان مختلفتان"}
-ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review","Languages":"Different languages"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"مش موجود في اللابل","Unreadable":"مش مقروء في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"فرق مش مؤكد","Review":"كلام مختلف محتاج تأكيد","Languages":"لغتان مختلفتان","NameReview":"راجع الاسم"}
+ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review","Languages":"Different languages","NameReview":"Check the name"}
 def st_disp(k,L=None):
     L=L or lang()
     return ST_AR.get(k,k) if L=="ar" else ST_EN.get(k,k)
@@ -2779,9 +2779,35 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     L0=lang()
     ul=(T("unc_lab",L0).replace("{n}",str(nu_lab)).replace("{f}",nm.get("label") or ("the label" if L0=="en" else "الملصق"))) if nu_lab else ""
     us=(T("unc_spec",L0).replace("{n}",str(nu_spec)).replace("{f}",nm.get("spec") or ("the spec" if L0=="en" else "المواصفات"))) if nu_spec else ""
+    # A product name the reader is not sure of is not a difference: it is a row to check by eye. The row says
+    # so, shows what the reader read and what the reference says, and stays out of the four verdict counts.
+    # A name a photo cannot settle must never make a correct label look wrong.
+    try:
+        _nf=None
+        for _f,_en,_ar in (spec.get("fields") or []):
+            if _fkey(_f) in ("productname","اسم","الاسم","اسمالمنتج","الصنف","name","itemname"): _nf=_f; break
+        if _nf:
+            _sv=""
+            for _f,_en,_ar in (spec.get("fields") or []):
+                if _f==_nf: _sv=(_ar or _en or "").strip(); break
+            import difflib as _dl
+            for r in rows:
+                if _fkey(r.get("field") or "")!=_fkey(_nf): continue
+                _lv=str(r.get("label") or "").strip()
+                if _lv in ("","\u2014","?"):
+                    _doubt=True
+                else:
+                    _a=_fkey(_lv); _b=_fkey(_sv)
+                    _rr=_dl.SequenceMatcher(None,_a,_b).ratio() if (_a and _b) else 0.0
+                    _doubt=("?" in _lv) or (0.45<=_rr<0.999)
+                if _doubt:
+                    _why=("القارئ قرأ: " if L0=="ar" else "the reader read: ")+(_lv if _lv not in ("","\u2014","?") else ("لا شيء" if L0=="ar" else "nothing"))
+                    if _sv: _why+=((" · المواصفة تقول: " if L0=="ar" else " · the reference says: ")+_sv)
+                    r["status"]="NameReview"; r["note"]=_why; r["fix"]=""
+    except Exception: pass
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
-    _pn=cnt.pop("Review",0)+cnt.pop("Inconclusive",0)+cnt.pop("Languages",0)+cnt.pop("Spelling",0)+cnt.pop("Reference",0)
+    _pn=cnt.pop("Review",0)+cnt.pop("Inconclusive",0)+cnt.pop("Languages",0)+cnt.pop("Spelling",0)+cnt.pop("Reference",0)+cnt.pop("NameReview",0)
     if _pn: cnt["Unreadable"]=cnt.get("Unreadable",0)+_pn
     for _k in ("Match","Different","Missing","Unreadable"): cnt.setdefault(_k,0)
     issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
