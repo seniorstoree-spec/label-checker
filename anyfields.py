@@ -349,7 +349,9 @@ def g_fold(rows, spec, lab, sides, L="ar"):
         if sv and lv and sv not in ("\u2014", "?") and lv not in ("\u2014", "?"):
             _a = _lk0.fold(_lk0.strip_codes(sv)); _b = _lk0.fold(_lk0.strip_codes(lv))
             if not (_a and _b and _a == _b):
-                if _lk0.lang_of(sv) != _lk0.lang_of(lv):
+                if _no_letters(sv) or _no_letters(lv):
+                    pass                       # a number, a date or a code: no letters, so no language to clash
+                elif _lk0.lang_of(sv) != _lk0.lang_of(lv):
                     # the label may print this same field in the reference's language too: a bilingual label
                     # carries both, and the row must meet the line in its own language, never the other one
                     _want = _lk0.lang_of(sv)
@@ -691,6 +693,11 @@ _SPLITTER = re.compile(r"\s*(?:\||\u2022|\u00b7|\n|\r)+\s*")
 _NAMED = re.compile(r"^\s*([^:：]{2,45}?)\s*[:：]\s*(.+)$", re.S)
 
 
+def _no_letters(v):
+    """A number, a date or a code carries no letters, so it carries no language: the same value printed in
+    Arabic-Indic digits and in Latin digits is one value, and it is always comparable."""
+    return not any(ch.isalpha() for ch in str(v or ""))
+
 def finalize(rows, spec, lab, L="ar"):
     """One place that decides the language rule and the strict letter-for-letter rule, whatever branch
     produced a row. compare() and every fold can set a status; this runs after all of them, so no branch
@@ -703,6 +710,7 @@ def finalize(rows, spec, lab, L="ar"):
         sv = str(r.get("spec") or ""); lv = str(r.get("label") or "")
         if not sv or not lv or sv in ("\u2014", "?") or lv in ("\u2014", "?"): continue
         if r.get("strict_ok") or r.get("seg"): continue
+        if _no_letters(sv) or _no_letters(lv): continue
         if _lk9.lang_of(sv) != _lk9.lang_of(lv) and _lk9.fold(sv) != _lk9.fold(lv):
             r.update(status="Languages", note="", fix="")
     # 2) Strict comparison for every language except Arabic: letter by letter, accent by accent, comma by
@@ -750,6 +758,7 @@ def finalize(rows, spec, lab, L="ar"):
         if r.get("status") != "Match" or r.get("strict_ok") or r.get("seg"): continue
         sv = str(r.get("spec") or ""); lv = str(r.get("label") or "")
         if not sv or not lv or sv in ("\u2014", "?") or lv in ("\u2014", "?"): continue
+        if _no_letters(sv) or _no_letters(lv): continue
         if _lk9.lang_of(sv) != _lk9.lang_of(lv):
             r.update(status="Languages", note="", fix="")
     return rows
