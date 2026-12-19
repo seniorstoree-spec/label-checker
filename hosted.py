@@ -349,20 +349,25 @@ def _crop_bytes(img_bytes,x,yc,h,w,pad,scale):
     from PIL import Image
     im=Image.open(io.BytesIO(img_bytes)).convert("RGB")
     W,H=im.size
-    y0=max(0,int(yc-h*(1.0+pad))); y1=min(H,int(yc+h*(1.0+pad)))
-    x0=max(0,int(x-w*0.03)); x1=min(W,int(x+w*1.03))
+    y0=max(0,int(yc-h*(0.5+pad))); y1=min(H,int(yc+h*(0.5+pad)))
+    x0=max(0,int(x-w*0.01)); x1=min(W,int(x+w*1.01))
     if x1-x0<40 or y1-y0<12: return None
     c=im.crop((x0,y0,x1,y1))
     k=max(1,min(4,int(scale)))
     if k>1: c=c.resize((max(1,c.width*k),max(1,c.height*k)),Image.LANCZOS)
     b=io.BytesIO(); c.save(b,"PNG"); return b.getvalue()
 
-def _read_line_crop(img_bytes,item,pad,scale):
+def _read_line_crop(img_bytes,item,pad,scale,like=""):
+    """The crop read on its own, and the line in it that looks like the line it came from: a crop can catch
+    the edge of the line above, and the longest line in the crop is then the neighbour, not this one."""
     crop=_crop_bytes(img_bytes,item[1],item[2],item[3],item[4],pad,scale)
     if not crop: return ""
-    lines=_azure_lines(crop)
+    lines=[x.strip() for x in _azure_lines(crop) if x.strip()]
     if not lines: return ""
-    return max(lines,key=len).strip()
+    if like:
+        scored=sorted(lines,key=lambda x:_ratio(x,like),reverse=True)
+        return scored[0]
+    return lines[0]
 
 def _name_recheck(img_bytes,items,spec,lab):
     """One more look at the product name, and only at it. The line the whole-photo read gave the name from is
@@ -390,17 +395,19 @@ def _name_recheck(img_bytes,items,spec,lab):
                 rr=_ratio(it[0],cur or specval)
                 if rr>best: best=rr; hit=it
         if not hit: return lab
-        try: one=_read_line_crop(img_bytes,hit,0.6,3)
+        try: one=_read_line_crop(img_bytes,hit,0.15,3,like=cur or specval)
         except RateWait: raise
         except Exception: one=""
         if not one: return lab
+        if cur and _ratio(one,cur)<0.45: return lab      # the crop caught another line: keep what we had
         rec=lab.setdefault("name_second",{}); rec["first"]=cur; rec["crop"]=one
         if _fkey(one)==_fkey(cur):
             rec["state"]="agree"
         else:
-            try: two=_read_line_crop(img_bytes,hit,1.0,2)
+            try: two=_read_line_crop(img_bytes,hit,0.35,2,like=cur or specval)
             except RateWait: raise
             except Exception: two=""
+            if two and cur and _ratio(two,cur)<0.45: two=""
             rec["second"]=two
             if two and _fkey(two)==_fkey(one):
                 ar=bool(re.search(r"[\u0600-\u06FF]",one))
