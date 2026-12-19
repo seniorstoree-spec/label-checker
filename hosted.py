@@ -528,23 +528,34 @@ def read_azure(img_path,spec):
     try: enh=_enhance_photo(img_path)
     except Exception: enh=None
     img=_azure_prepared(img_path)
+    p_items=_azure_items(img)
+    p_lines=[it[0] for it in p_items]
     if enh:
+        # Both copies are read and the lines are put together: the plain photo keeps every line it had, and
+        # the enhanced copy adds the lines it recovered from faint or tiny print. A line the enhanced copy
+        # loses can therefore never disappear from the report.
         items=_azure_items(enh)
-        lines=[it[0] for it in items]
+        e_lines=[it[0] for it in items]
+        lines=list(p_lines)
+        try:
+            import difflib as _dl2
+            have=[_fkey(x) for x in lines]
+            for x in e_lines:
+                k=_fkey(x)
+                if not k: continue
+                if any(k==h for h in have): continue
+                if any(_dl2.SequenceMatcher(None,k,h).ratio()>0.9 for h in have if h): continue
+                lines.append(x); have.append(k)
+        except Exception:
+            lines=p_lines+e_lines
         best=_map_azure(lines,spec)
         try: best["reader"]=(best.get("reader") or "")+" · enhanced photo"
         except Exception: pass
         win=(enh,items)
-        if len(best.get("fields") or {})<3 or len(lines)<5:
-            p_items=_azure_items(img)
-            p_best=_map_azure([it[0] for it in p_items],spec)
-            if len(p_best.get("fields") or {})>len(best.get("fields") or {}):
-                best=p_best; win=(img,p_items)
     else:
-        items=_azure_items(img)
-        lines=[it[0] for it in items]
+        lines=p_lines
         best=_map_azure(lines,spec)
-        win=(img,items)
+        win=(img,p_items)
     try:
         if _sideways(items):
             for deg in (-90,90):
