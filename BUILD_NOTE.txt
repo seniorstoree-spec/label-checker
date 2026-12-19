@@ -1,1 +1,0 @@
-2026-12-19s image enhancement: plain read first, enhanced copy only for a weak photo
