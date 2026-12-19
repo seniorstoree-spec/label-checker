@@ -6,11 +6,11 @@ import hosted
 import sticker
 import anyfields
 app=Flask(__name__)
-BUILD="2026-12-19n"   # printed on every result page: it must name the code that produced the page
+BUILD="2026-12-19o"   # printed on every result page: it must name the code that produced the page
 READER_VERSION="r7"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-19n"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-19o"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2807,8 +2807,11 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     except Exception: pass
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
-    _pn=cnt.pop("Review",0)+cnt.pop("Inconclusive",0)+cnt.pop("Languages",0)+cnt.pop("Spelling",0)+cnt.pop("Reference",0)+cnt.pop("NameReview",0)
+    _pn=cnt.pop("Review",0)+cnt.pop("Inconclusive",0)+cnt.pop("Languages",0)+cnt.pop("Spelling",0)+cnt.pop("Reference",0)
     if _pn: cnt["Unreadable"]=cnt.get("Unreadable",0)+_pn
+    # A doubtful name is its own chip: it is not a wrong verdict and it is not an unread line either - the
+    # reader did read something, we just cannot stand behind the word.
+    _nr=cnt.pop("NameReview",0)
     for _k in ("Match","Different","Missing","Unreadable"): cnt.setdefault(_k,0)
     issues=[r for r in rows if r["status"] not in ("Match","Reference","Spelling")]
     _photo=[r for r in issues if r["status"] in ("Review","Unreadable","Inconclusive","Languages")]
@@ -2912,7 +2915,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                     +'</p>')
     _FOUR=("Match","Different","Missing","Unreadable")
     _cd={k:cnt.get(k,0) for k in _FOUR}
-    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=[(st_disp(k,L0),COL[k],_cd[k]) for k in _FOUR],rules_note=rules_note,reader=_rl,ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
+    _chips=[(st_disp(k,L0),COL[k],_cd[k]) for k in _FOUR]
+    if _nr: _chips.append((("راجع الاسم" if L0=="ar" else "Check the name"),COL["NameReview"],_nr))
+    out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=_chips,rules_note=rules_note,reader=_rl,ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass
