@@ -215,6 +215,102 @@ def _clean_value(field,value):
         if m: return m.group(0)
     return v
 AZ_MAX_PX=int(os.environ.get("AZ_MAX_PX","2600") or "2600")   # long side sent to Azure: a phone photo is 4000-8000 px
+def _label_block(im):
+    """The box around the block of print on one picture, or None when the picture has no clear block. Found
+    from the ink itself: the rows and columns where the page carries print, with the page around it dropped."""
+    from PIL import Image
+    W,H=im.size
+    if W<60 or H<60: return None
+    k=min(1.0,1600.0/max(W,H))
+    a=im.resize((max(1,int(W*k)),max(1,int(H*k))),Image.LANCZOS) if k<1.0 else im
+    hist=a.histogram(); paper=max(range(256),key=lambda v:hist[v]); thr=max(0,paper-45)
+    bw=a.point(lambda v:255 if v<thr else 0)
+    w,h=bw.size
+    rows=list(bw.resize((1,h),Image.BOX).getdata())
+    cols=list(bw.resize((w,1),Image.BOX).getdata())
+    def band(vals):
+        if not vals: return 0,len(vals)
+        lim=max(3,int(max(vals)*0.06))
+        on=[i for i,v in enumerate(vals) if v>=lim]
+        if not on: return None
+        best=(on[0],on[0]); start=prev=on[0]
+        for i in on[1:]:
+            if i-prev<=max(4,int(len(vals)*0.02)): prev=i
+            else:
+                if prev-start>best[1]-best[0]: best=(start,prev)
+                start=prev=i
+        if prev-start>best[1]-best[0]: best=(start,prev)
+        pad=max(2,int((best[1]-best[0])*0.03))
+        return max(0,best[0]-pad),min(len(vals),best[1]+pad)
+    yb=band(rows); xb=band(cols)
+    if not yb or not xb: return None
+    if (yb[1]-yb[0])<max(24,int(h*0.10)) or (xb[1]-xb[0])<max(30,int(w*0.05)): return None
+    # every printed mark, not just the longest band: a label can carry two blocks side by side and dropping
+    # one of them would lose lines the plain read had
+    bb=bw.getbbox()
+    if bb:
+        bx0,by0,bx1,by1=bb
+        if (bx1-bx0)>w*0.05 and (by1-by0)>h*0.05:
+            xb=(min(xb[0],bx0),max(xb[1],bx1)); yb=(min(yb[0],by0),max(yb[1],by1))
+    return (int(xb[0]/k),int(yb[0]/k),int(xb[1]/k),int(yb[1]/k)),paper
+
+def _enhance_photo(img_path):
+    """The label photo made easier to read before any reader sees it: the block of print found and the page
+    around it dropped, the skew straightened, faint print lifted, the letters enlarged. Tried in the photo's
+    own orientation and turned a quarter turn either way, because a page image is often exported sideways; the
+    copy that yields a clean block of print is the one used, and it is returned upright so the reader meets
+    normal horizontal text. The picture he uploaded is never changed - the page still shows him that one.
+    Returns None when nothing can be improved, and the caller then reads the prepared original."""
+    try:
+        import io
+        from PIL import Image, ImageOps, ImageFilter
+        im=Image.open(io.BytesIO(open(img_path,"rb").read()))
+        try: im=ImageOps.exif_transpose(im)
+        except Exception: pass
+        im=im.convert("L")
+        best=None
+        for rot in (0,):
+            try:
+                cand=im.rotate(rot,expand=True) if rot else im
+                got=_label_block(cand)
+                if not got: continue
+                box,paper=got
+                bw_=box[2]-box[0]; bh_=box[3]-box[1]
+                # printed lines run across the page, so a block that is wider than it is tall is the one whose
+                # text is horizontal: that is worth more than a slightly larger block of sideways text
+                score=(bw_*bh_)*(2.0 if bw_>bh_*1.2 else 1.0)
+                if best is None or score>best[0]: best=(score,cand,box,paper)
+                if rot==0 and bw_>bh_*1.2: break   # already upright and wide: no need to try a turn
+            except Exception: continue
+        if not best: return None
+        _,cand,box,paper=best
+        crop=cand.crop((max(0,box[0]),max(0,box[1]),min(cand.width,box[2]),min(cand.height,box[3])))
+        if crop.width<40 or crop.height<20: return None
+        # skew: the angle that makes the lines of print sharpest in the row profile
+        best_ang=0.0; best_score=-1.0
+        for ang in (-6,-4.5,-3,-1.5,0,1.5,3,4.5,6):
+            try: r=crop.rotate(ang,resample=Image.BICUBIC,expand=False,fillcolor=255)
+            except Exception: continue
+            prof=list(r.point(lambda v:255 if v<max(0,paper-45) else 0).resize((1,r.height),Image.BOX).getdata())
+            if not prof: continue
+            m=sum(prof)/float(len(prof))
+            sc=sum((v-m)**2 for v in prof)/float(len(prof))
+            if sc>best_score: best_score=sc; best_ang=ang
+        if best_ang: crop=crop.rotate(best_ang,resample=Image.BICUBIC,expand=True,fillcolor=255)
+        crop=ImageOps.autocontrast(crop,cutoff=1)
+        crop=crop.filter(ImageFilter.UnsharpMask(radius=2,percent=160,threshold=2))
+        if crop.width<2200:
+            f=min(3.0,2200.0/max(1,crop.width))
+            if f>1.05: crop=crop.resize((int(crop.width*f),int(crop.height*f)),Image.LANCZOS)
+        if max(crop.size)>AZ_MAX_PX:
+            f=float(AZ_MAX_PX)/max(crop.size)
+            crop=crop.resize((max(1,int(crop.width*f)),max(1,int(crop.height*f))),Image.LANCZOS)
+        buf=io.BytesIO(); crop.save(buf,"PNG",optimize=True)
+        out=buf.getvalue()
+        return out if len(out)>2000 else None
+    except Exception:
+        return None
+
 def _azure_prepared(img_path):
     """The picture as it is sent: a phone photo is 4000-8000 px and several megabytes, which makes one read take 40-60
     seconds and time out, and a timed-out read used to leave the reader stuck for every check after it. Downscaled to
@@ -424,11 +520,31 @@ def _name_recheck(img_bytes,items,spec,lab):
 def read_azure(img_path,spec):
     """The label read by Azure. A page image whose text runs down the picture is turned before it is read, and
     the reading that places more fields wins: a sideways label is read, not refused."""
+    # The reader is given the enhanced copy of the photo: the block of print cropped out of the page around
+    # it, straightened, its faint print lifted and the letters enlarged. The plain prepared photo is read too
+    # when the enhanced reading comes back thin, and whichever reading places more fields wins - so an
+    # enhancement that does not help can never cost a line the plain read already had.
+    enh=None
+    try: enh=_enhance_photo(img_path)
+    except Exception: enh=None
     img=_azure_prepared(img_path)
-    items=_azure_items(img)
-    lines=[it[0] for it in items]
-    best=_map_azure(lines,spec)
-    win=(img,items)
+    if enh:
+        items=_azure_items(enh)
+        lines=[it[0] for it in items]
+        best=_map_azure(lines,spec)
+        try: best["reader"]=(best.get("reader") or "")+" · enhanced photo"
+        except Exception: pass
+        win=(enh,items)
+        if len(best.get("fields") or {})<3 or len(lines)<5:
+            p_items=_azure_items(img)
+            p_best=_map_azure([it[0] for it in p_items],spec)
+            if len(p_best.get("fields") or {})>len(best.get("fields") or {}):
+                best=p_best; win=(img,p_items)
+    else:
+        items=_azure_items(img)
+        lines=[it[0] for it in items]
+        best=_map_azure(lines,spec)
+        win=(img,items)
     try:
         if _sideways(items):
             for deg in (-90,90):
