@@ -140,7 +140,7 @@ LINE_RULES=(" This photo is ONE printed line of a label, cut out of the card. Ou
             "leaving it out. Do not summarise, do not paraphrase, and do not skip a repeated or a short line.")
 def _azure_lines(img_bytes):
     """Azure AI Vision Image Analysis 4.0 Read: the printed text of the picture, one line per printed line."""
-    import urllib.request
+    import urllib.request, urllib.error
     ep=(os.environ.get("AZURE_VISION_ENDPOINT") or "").strip().rstrip("/")
     key=(os.environ.get("AZURE_VISION_KEY") or "").strip()
     if not ep or not key:
@@ -149,8 +149,22 @@ def _azure_lines(img_bytes):
     url=ep+"/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read"
     req=urllib.request.Request(url,data=img_bytes,method="POST",
         headers={"Ocp-Apim-Subscription-Key":key,"Content-Type":"application/octet-stream"})
-    with urllib.request.urlopen(req,timeout=90) as r:
-        payload=json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req,timeout=90) as r:
+            payload=json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code==429:
+            # The reader's own per-minute limit. Say when it comes back instead of reporting a bad label:
+            # a burst of checks is a normal thing for a person to do, not a broken photo.
+            secs=60.0
+            try:
+                ra=e.headers.get("retry-after")
+                if ra: secs=float(ra)+1.0
+            except Exception: pass
+            raise RateWait(secs)
+        raise RuntimeError("Azure Vision returned %s: %s"%(e.code,(e.read() or b"")[:150].decode("utf-8","ignore")))
+    except urllib.error.URLError as e:
+        raise RuntimeError("Azure Vision could not be reached: %s"%str(e)[:120])
     out=[]
     for b in ((payload.get("readResult") or {}).get("blocks") or []):
         for ln in (b.get("lines") or []):
@@ -163,15 +177,15 @@ def _azure_lines(img_bytes):
 FIELD_WORDS={
  "product name":["الصنف","اسم المنتج","الاسم التجاري","product name"],
  "allergens":["مسببات الحساسية","الحساسية","allergen"],
- "storage":["التخزين","درجة حرارة","storage"],
+ "storage":["التخزين","درجة حرارة","storage","يحفظ","تحفظ","يُحفظ"],
  "origin":["إنتاج شركة","بلد المنشأ","صنع فى","صنع في","origin","manufacturer"],
  "address":["العنوان","المنطقة الصناعية","address"],
  "registration no":["رقم التسجيل","التسجيل الضريبي","registration"],
  "production date":["تاريخ الإنتاج","تاريخ الانتاج","production date"],
  "expiry date":["تاريخ الانتهاء","تاريخ انتهاء","expiry","expiration"],
- "net weight":["الوزن الصافي","الوزن","net weight","net wt"],
+ "net weight":["الوزن الصافي","الوزن الصافى","الوزن","net weight","net wt"],
  "barcode":["باركود","الباركود","barcode"],
- "shelf life":["صلاحية","shelf life"],
+ "shelf life":["صلاحية","الصلاحية","shelf life"],
  "standard":["المواصفات","المواصفة","standard"],
  "pieces per box":["عدد القطع","قطع في الكرتونة","pieces"],
  "ingredients":["المكونات","المكونات:"],
@@ -261,12 +275,23 @@ def _map_azure(lines,spec):
                 x=x.strip()
                 if x: ing["ar" if re.search(r"[\u0600-\u06FF]",x) else "en"].append(x)
             i=j; continue
-        if f and f.lower() not in placed:
+        if f:
             head,tail=_head(ln)
             val=_clean_value(f,tail or ln)
-            # a printed value that is only the header itself is not a value
-            if val and val.strip()!=head.strip() and len(val.strip())>1:
-                placed[f.lower()]=(f,val)
+            # a printed value that is only the header itself is not a value, and neither is a page footer,
+            # a file name or a social handle: those are on the page image, not on the label
+            _junk=bool(re.search(r"\.pdf|^\d{1,2}:\d{2}|@|www\.|^\W{0,3}$",val or "",re.I))
+            if val and not _junk and val.strip()!=head.strip() and len(val.strip())>1:
+                cur=placed.get(f.lower())
+                if cur is None:
+                    placed[f.lower()]=(f,val)
+                else:
+                    # Two printed lines name the same field. The better one is the line that starts with the
+                    # field's own phrase ("يتم التخزين والنقل..." beats a disclaimer that merely mentions
+                    # التخزين), and otherwise the longer one, which carries more of the printed statement.
+                    _starts=lambda v:any(str(v).strip().startswith(w) for w in FIELD_WORDS.get(f.lower(),[]))
+                    if (_starts(val) and not _starts(cur[1])) or (len(val)>len(cur[1])*1.4):
+                        placed[f.lower()]=(f,val)
             i+=1; continue
         i+=1
     # A printed label often names its fields in another language than the reference does ("Ingredients",
