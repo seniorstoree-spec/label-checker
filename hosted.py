@@ -440,9 +440,13 @@ def read_azure(img_path,spec):
                 except Exception: pass
                 break                     # a page image is sideways or it is not: one turn is enough
     except Exception: pass
-    try: best=_name_recheck(win[0],win[1],spec,best)
-    except RateWait: raise
-    except Exception: pass
+    if (os.environ.get("NAME_SECOND_READ") or "0").strip()=="1":
+        # Off by default. Measured on his torte photo: three enlarged reads of the name line cost 8-9 s and
+        # never produced a correct word, so it is not worth paying for. The code stays behind this flag for
+        # when a sharper photo or a better reader makes it earn its cost.
+        try: best=_name_recheck(win[0],win[1],spec,best)
+        except RateWait: raise
+        except Exception: pass
     return best
 
 def read_hosted(img_path, spec):
