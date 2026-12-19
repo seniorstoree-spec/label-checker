@@ -520,6 +520,7 @@ def _name_recheck(img_bytes,items,spec,lab):
 def read_azure(img_path,spec):
     """The label read by Azure. A page image whose text runs down the picture is turned before it is read, and
     the reading that places more fields wins: a sideways label is read, not refused."""
+    img=_azure_prepared(img_path)
     p_items=_azure_items(img)
     items=p_items
     p_lines=[it[0] for it in p_items]
