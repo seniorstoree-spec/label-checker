@@ -322,6 +322,99 @@ def _map_azure(lines,spec):
     return {"fields":fields,"ingredients":ing,"reader":"Azure Vision · %d printed lines"%len(lines),
             "lines":len(lines),"text":text}
 
+
+def _name_field(spec):
+    """The reference's own product-name field, whatever he calls it."""
+    for f,_en,_ar in (spec.get("fields") or []):
+        k=_fkey(f)
+        if k in ("productname","اسم","الاسم","اسمالمنتج","الصنف","name","itemname"): return f
+    return None
+
+def _name_value(lab,field):
+    cur=(lab.get("fields") or {}).get(field) or {}
+    for l in ("ar","en"):
+        c=cur.get(l) or (None,0)
+        if c and c[0]: return c[0]
+    return ""
+
+def _ratio(a,b):
+    import difflib
+    a=_fkey(a); b=_fkey(b)
+    if not a or not b: return 0.0
+    return difflib.SequenceMatcher(None,a,b).ratio()
+
+def _crop_bytes(img_bytes,x,yc,h,w,pad,scale):
+    """One printed line cut out of the picture and enlarged: the same pixels, more of them per letter."""
+    import io
+    from PIL import Image
+    im=Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    W,H=im.size
+    y0=max(0,int(yc-h*(1.0+pad))); y1=min(H,int(yc+h*(1.0+pad)))
+    x0=max(0,int(x-w*0.03)); x1=min(W,int(x+w*1.03))
+    if x1-x0<40 or y1-y0<12: return None
+    c=im.crop((x0,y0,x1,y1))
+    k=max(1,min(4,int(scale)))
+    if k>1: c=c.resize((max(1,c.width*k),max(1,c.height*k)),Image.LANCZOS)
+    b=io.BytesIO(); c.save(b,"PNG"); return b.getvalue()
+
+def _read_line_crop(img_bytes,item,pad,scale):
+    crop=_crop_bytes(img_bytes,item[1],item[2],item[3],item[4],pad,scale)
+    if not crop: return ""
+    lines=_azure_lines(crop)
+    if not lines: return ""
+    return max(lines,key=len).strip()
+
+def _name_recheck(img_bytes,items,spec,lab):
+    """One more look at the product name, and only at it. The line the whole-photo read gave the name from is
+    cut out of the same picture and enlarged, so the letters are bigger and the reader has nothing else to
+    spend its attention on. Two enlarged reads that agree with each other and not with the whole-photo read
+    replace it; a single enlarged read that disagrees is kept as a second opinion on the page, never silently
+    written over the first. A name that already reads cleanly against the reference costs nothing."""
+    try:
+        f=_name_field(spec)
+        if not f: return lab
+        cur=_name_value(lab,f)
+        specval=""
+        for n,en,ar in (spec.get("fields") or []):
+            if n==f: specval=(ar or en or ""); break
+        r=_ratio(cur,specval) if (cur and specval) else 0.0
+        doubtful=(not cur) or ("?" in cur) or (0.45<=r<0.999)
+        if not doubtful: return lab
+        hit=None
+        for it in items:
+            t=it[0] or ""
+            if cur and (t==cur or t in cur or cur in t): hit=it; break
+        if not hit:
+            best=0.0
+            for it in items:
+                rr=_ratio(it[0],cur or specval)
+                if rr>best: best=rr; hit=it
+        if not hit: return lab
+        try: one=_read_line_crop(img_bytes,hit,0.6,3)
+        except RateWait: raise
+        except Exception: one=""
+        if not one: return lab
+        rec=lab.setdefault("name_second",{}); rec["first"]=cur; rec["crop"]=one
+        if _fkey(one)==_fkey(cur):
+            rec["state"]="agree"
+        else:
+            try: two=_read_line_crop(img_bytes,hit,1.0,2)
+            except RateWait: raise
+            except Exception: two=""
+            rec["second"]=two
+            if two and _fkey(two)==_fkey(one):
+                ar=bool(re.search(r"[\u0600-\u06FF]",one))
+                lab.setdefault("fields",{})[f]={"ar":((one,0.95) if ar else (None,0)),"en":((one,0.95) if not ar else (None,0))}
+                rec["state"]="second"
+            else:
+                rec["state"]="split"
+        try:
+            lab["reader"]=(lab.get("reader") or "")+" · name re-read"
+        except Exception: pass
+        return lab
+    except Exception:
+        return lab
+
 def read_azure(img_path,spec):
     """The label read by Azure. A page image whose text runs down the picture is turned before it is read, and
     the reading that places more fields wins: a sideways label is read, not refused."""
@@ -329,15 +422,20 @@ def read_azure(img_path,spec):
     items=_azure_items(img)
     lines=[it[0] for it in items]
     best=_map_azure(lines,spec)
+    win=(img,items)
     try:
         if _sideways(items):
             for deg in (-90,90):
                 try:
-                    alt=[it[0] for it in _azure_items(_rotated(img_path,deg))]
-                    m2=_map_azure(alt,spec)
-                    if len(m2.get("fields") or {})>len(best.get("fields") or {}): best=m2
+                    alt_img=_rotated(img_path,deg)
+                    alt_items=_azure_items(alt_img)
+                    m2=_map_azure([it[0] for it in alt_items],spec)
+                    if len(m2.get("fields") or {})>len(best.get("fields") or {}): best=m2; win=(alt_img,alt_items)
                 except Exception: pass
                 break                     # a page image is sideways or it is not: one turn is enough
+    except Exception: pass
+    try: best=_name_recheck(win[0],win[1],spec,best)
+    except RateWait: raise
     except Exception: pass
     return best
 
