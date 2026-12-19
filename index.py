@@ -6,11 +6,11 @@ import hosted
 import sticker
 import anyfields
 app=Flask(__name__)
-BUILD="2026-12-19e"   # printed on every result page: it must name the code that produced the page
+BUILD="2026-12-19f"   # printed on every result page: it must name the code that produced the page
 READER_VERSION="r2"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-19e"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-19f"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2890,6 +2890,19 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     if _unc:
         try: out=out.replace("<main>","<main>"+_unread_card(lab,L0),1)
         except Exception: pass
+    try:
+        _raw=str((lab or {}).get("text") or "").strip()
+        if _raw:
+            _rlines=[x.strip() for x in _raw.splitlines() if x.strip()]
+            _rhead=("اللي القارئ رجّعه من الصورة، سطراً سطراً (%d سطر)"%len(_rlines)) if L0=="ar" else ("What the reader returned from the photo, line by line (%d lines)"%len(_rlines))
+            _rnote=("دي قراءة القارئ زي ما رجعت بالحرف، من غير أي تعديل. قارنها بالصورة اللي فوق وشوف بنفسك." if L0=="ar" else "This is the reader's own text, exactly as it came back, nothing added. Compare it with the photo above.")
+            _rblk=('<details class="card" style="margin-top:16px"><summary style="cursor:pointer;font-weight:700">'+_rhead+'</summary>'
+                   '<p class=note style="margin:8px 0 0">'+_rnote+'</p>'
+                   '<pre dir=auto style="white-space:pre-wrap;font-size:14px;line-height:1.9;background:#fafbfc;border:1px solid #eee;border-radius:6px;padding:10px;margin:8px 0 0">'
+                   +html.escape("\n".join(_rlines))+'</pre></details>')
+            out=out.replace("<main>","<main>"+_rblk,1)
+    except Exception: pass
+
     if pp or cu:
         hd="<h3>"+T("all",L0)+"</h3>"
         out=out.replace(hd,pp+cu+hd,1)
