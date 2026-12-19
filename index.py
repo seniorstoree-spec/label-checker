@@ -1815,8 +1815,12 @@ def _strip_crop(path,box,im,tag):
 
 def _reading_is_merged(lab,spec):
     """The shape the reader returns when it hands back whole blocks instead of one field per line: almost no
-    fields, and one of them carrying the whole card."""
+    fields, and one of them carrying the whole card. An Azure reading is never that shape: it returns every
+    printed line separately, so a low field count there means the label names its fields differently from the
+    reference, not that the reading is unusable. Refusing it would throw away a reading that can be compared."""
     try:
+        if str((lab or {}).get("reader") or "").startswith("Azure") and int((lab or {}).get("lines") or 0)>=8:
+            return False
         n=len(spec.get("fields") or [])
         filled=[f for f,_e,_a in (spec.get("fields") or [])
                 if any((((lab or {}).get("fields") or {}).get(f) or {}).get(l) or (None,0) for l in ("en","ar"))]

@@ -230,7 +230,26 @@ def read_azure(img_path,spec):
                 placed[f.lower()]=(f,val)
             i+=1; continue
         i+=1
-    for f,val in placed.values():
+    # A printed label often names its fields in another language than the reference does ("Ingredients",
+    # "Information de stockage", "Fabriqué en"). The same phrases that read a spec sheet as a block read the
+    # label too, so a field the header mapping could not place is filled from the block reading when the block
+    # names the same field. Nothing is guessed: the block only places text the label prints.
+    try:
+        canon_to_spec={}
+        for n in names:
+            c=field_of_header(n,loose=True)
+            if c: canon_to_spec.setdefault(c,n)
+        for r in spec_rows_from_block(lines):
+            f=canon_to_spec.get(r["field"])
+            if f and f.lower() not in placed:
+                v=(r["en"] or r["ar"] or "").strip()
+                if v: placed[f.lower()]=(f,_clean_value(f,v) if f.lower() in ("registration no","barcode","production date","expiry date") else v)
+    except Exception:
+        pass
+    for f,val in list(placed.values()):
+        # a date field is only a date: a shelf-life sentence that happens to mention "production date" is not one
+        if f.lower() in ("production date","expiry date") and not DATE_RE.search(val or ""):
+            placed.pop(f.lower(),None); continue
         ar=bool(re.search(r"[\u0600-\u06FF]",val)); lat=bool(re.search(r"[A-Za-z]",val))
         num=bool(DATE_RE.search(val) or CODE_RE.search(val)) and not (ar or lat)
         if num or (ar and not lat): fields[f]={"en":((val,0.95) if (num or lat) else (None,0)),"ar":(val,0.95)}
