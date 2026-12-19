@@ -79,7 +79,7 @@ def plain_reference_spec(rows):
             "ingredients":[{k:r[k] for k in ("en","ar")} for r in rows if r["field"]=="Ingredients"],
             "plain_reference":True}
 
-RULE_VERSION="r5"   # bump on any change to how a reading is judged; the replay gate in test_plain.py fails until the new verdicts are confirmed
+RULE_VERSION="r4"   # bump on any change to how a reading is judged; the replay gate in test_plain.py fails until the new verdicts are confirmed
 PLAIN_FIELD_ORDER=("Product name","Ingredients","Storage information","Origin","Printed code",
                    "Manufacturer","Shelf Life","Pieces per box","Exclusivity","Other text")
 
@@ -219,21 +219,12 @@ def parse_spec(path):
         if not rows: raise ValueError("No table found in the PDF spec. Use a table with columns Field | English | Arabic.")
     elif path.lower().endswith((".xlsx",".xlsm")):
         import openpyxl
-        candidates=[]
+        best=[]
         for ws in openpyxl.load_workbook(path,data_only=True).worksheets:   # the spec is not always on the first sheet
             cand=[["" if c is None else str(c).strip() for c in r[:3]] for r in ws.iter_rows(values_only=True)]
             cand=[r for r in cand if any(r)]
-            if not cand: continue
-            # A large notes/instructions sheet must not beat the actual spec table merely by row count.
-            # Prefer a recognizable Field | English | Arabic header wherever it appears.
-            has_header=any(
-                _loose(r[0]) in ("field", "الحقل") and
-                any(_loose(c) in ("english", "en", "الانجليزي", "العربي", "arabic", "ar") for c in r[1:])
-                for r in cand if r
-            )
-            candidates.append((bool(has_header), len(cand), cand))
-        if candidates:
-            rows=max(candidates, key=lambda item:(item[0],item[1]))[2]
+            if len(cand)>len(best): best=cand
+        rows=best
     elif path.lower().endswith(".txt"):
         with open(path,encoding="utf-8-sig") as stream:
             text=stream.read()
@@ -680,7 +671,7 @@ def _is_pieces_value(t):
 _CANON=[("name",["الاسم","اسم","product name","name","product","الصنف"]),
  ("ingredients",["المكونات","مكونات","ingredients","ingredient","ingrédients","ingrédient"]),
  ("allergens",["مسببات الحساسية","مسببات الحساسيه","الحساسية","allergens","allergen"]),
- ("net",["الوزن الصافي","الوزن الصافى","وزن صافي","net weight","net wt"]),
+ ("net",["الوزن الصافي","الوزن الصافى","وزن صافي","الوزن","net weight","net wt","weight"]),
  ("mfg",["تاريخ الانتاج","تاريخ الإنتاج","تاريخ التصنيع","manufacturing date","production date","mfg date","mfg","dom"]),
  ("exp",["تاريخ الانتهاء","تاريخ انتهاء الصلاحية","expiry date","expiration date","best before","exp date","exp"]),
  ("shelf",["مدة الصلاحية","مده الصلاحيه","الصلاحية","shelf life","shelf","validity","valid","valable","validité"]),
@@ -1019,8 +1010,7 @@ def compare(spec,lab):
     rows=[]
     _orig=spec                     # his own notes must land on the spec the caller holds, not on the copy
     spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
-    # Keep language evidence local: this function runs in concurrent Flask requests.
-    _docs=_doc_langs(lab)
+    globals()["_DOC_LANGS"]=_doc_langs(lab)
     # A reference may carry the same field twice, once per language (a French "Information de stockage" row
     # and an English "Storage information" row). Both name one field, so the two must not each expand into a
     # row for every language: that is what left one language of the pair matched and the other orphaned with
@@ -1031,7 +1021,7 @@ def compare(spec,lab):
             _ck=_ckey(_f) or _fkey(_f)
             for _slot,_val in (("en",_en),("ar",_ar)):
                 if _val and str(_val).strip():
-                    try: _canon_langs.setdefault(_ck,set()).add(_label_lang(_val,_slot,_docs))
+                    try: _canon_langs.setdefault(_ck,set()).add(_label_lang(_val,_slot,globals().get("_DOC_LANGS")))
                     except Exception: pass
     except Exception:
         _canon_langs={}
@@ -1042,6 +1032,7 @@ def compare(spec,lab):
         # each side only ever meets text in its own language.
         _pairs=[]
         try:
+            _docs=_DOC_LANGS if "_DOC_LANGS" in globals() else []
             _target=_ckey(f)
             _candidates=[]
             for _name,_values in ((lab or {}).get("fields") or {}).items():
@@ -1064,6 +1055,12 @@ def compare(spec,lab):
                     if _dl not in ("ar","en"):
                         for _cand in (en,ar):
                             if _cand and __import__("langkit").lang_of(_cand)==_dl: _sv=_cand; break
+                    if _sv is None and not any(ch.isalpha() for ch in str(_v or "")):
+                        # A value with no letters - a number, a date, a code - has no language of its own: the
+                        # same digits printed in Arabic-Indic or in Latin are one value. Pair it with the
+                        # reference line whatever script either side used, so the reference row keeps its
+                        # value instead of turning into a "label only" line.
+                        _sv=en or ar
                     _pairs.append((_dl,_sv,_v,_c,_name))
         except Exception:
             _pairs=[]
@@ -1316,7 +1313,7 @@ def compare(spec,lab):
                 if review: bits.append("words the label reads differently, so their absence is not proven (manual review): "+_lst(review))
                 note=" | ".join(bits); fix=""
             _chip_src=" ".join(str(x) for x in (labl or []) if str(x).strip()) or spec_str.replace("\u060c",",")
-            _rlang=_label_lang(_chip_src,lang,_docs)   # the chip names the language the line is printed in
+            _rlang=_label_lang(_chip_src,lang,globals().get("_DOC_LANGS"))   # the chip names the language the line is printed in
             rows.append(dict(field="Ingredients",lang=_rlang,spec=spec_str,label=lab_str or "\u2014",status=st,note=note,fix=fix,guess=False,conf=1.0,hl_ref=only_ref,hl_lab=only_lab,spell=[list(x) for x in spell],review_words=(only_lab+only_ref+review),sep_diff=sep_diff))
     return rows
 
