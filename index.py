@@ -6,11 +6,11 @@ import hosted
 import sticker
 import anyfields
 app=Flask(__name__)
-BUILD="2026-12-19a"   # printed on every result page: it must name the code that produced the page
+BUILD="2026-12-19b"   # printed on every result page: it must name the code that produced the page
 READER_VERSION="r2"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-19a"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-19b"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2867,7 +2867,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     try:
         if lab.get("strip_lines"):
             _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
-        if lab.get("lines"): _rl+=" · lines: %d found, %d read"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
+        if lab.get("lines"): _rl+=" · lines: %d found, %d re-read line by line"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
         if lab.get("truncated"): _rl+=" · truncated read"
         for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
     except Exception: pass
