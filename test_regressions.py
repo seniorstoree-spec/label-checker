@@ -83,18 +83,8 @@ class OcrCompletenessTests(unittest.TestCase):
         with app.app.test_request_context("/check"), \
              patch.object(app, "spec_cached", return_value=(None, 0)), \
              patch.object(app, "read_spec_pass", return_value=(repeated, True, 20)):
-            with self.assertRaisesRegex(ValueError, "stopped making progress|تعذرت متابعة"):
+            with self.assertRaisesRegex(ValueError, "not read completely|ما اتقراش كله"):
                 app.read_spec_image("unused.jpg")
-
-    def test_photo_fallback_uses_table_reader_only_when_it_recovers_more_rows(self):
-        import index as app
-        current = {"fields": [("Row %d" % i, "v", "") for i in range(2)], "ingredients": []}
-        table = {"fields": [("Row %d" % i, "v", "") for i in range(9)], "ingredients": []}
-        recovered = [{"field": "Row %d" % i, "en": "v", "ar": ""} for i in range(9)]
-        with patch.object(app, "read_spec_image", return_value=(table, recovered)):
-            spec, rows = app._spec_photo_fallback("spec.jpg", current)
-        self.assertIs(spec, table)
-        self.assertEqual(rows, recovered)
 
 
 class ImageRegressionTests(unittest.TestCase):
@@ -108,20 +98,20 @@ class ImageRegressionTests(unittest.TestCase):
             self.assertEqual([name for name, _ in routes], ["as-is"])
             self.assertFalse(os.path.exists(os.path.join(tmp, "sample_r1.jpg")))
 
-    def test_read_once_prepares_fallback_only_when_first_read_is_short(self):
+    def test_read_once_reads_one_route_even_when_the_read_is_short(self):
         import index as app
-        for scores, expected_routes in (([999], [[0]]), ([0, 0], [[0], [1]])):
-            seen = []
-            def prep(path, route_indices):
-                seen.append(route_indices)
-                return [("route%d" % route_indices[0], path)]
-            reading = {"fields": {}, "ingredients": {"ar": [], "en": []}, "reader": "test"}
-            with patch.object(app, "_prep", side_effect=prep), \
-                 patch.object(app, "_cached_read", return_value=reading), \
-                 patch.object(app, "_read_score", side_effect=scores):
-                with app.app.test_request_context("/"):
-                    app._read_once("unused.png", {})
-            self.assertEqual(seen, expected_routes)
+        seen = []
+        def prep(path, route_indices=None):
+            seen.append(route_indices)
+            return [("route%d" % route_indices[0], path)]
+        reading = {"fields": {}, "ingredients": {"ar": [], "en": []}, "reader": "test"}
+        with patch.object(app, "_prep", side_effect=prep), \
+             patch.object(app, "_cached_read", return_value=reading) as cached, \
+             patch.object(app, "_read_score", return_value=0):
+            with app.app.test_request_context("/"):
+                app._read_once("unused.png", {})
+        self.assertEqual(seen, [[0]])
+        self.assertEqual(cached.call_count, 1)
 
     def test_same_image_comparison_uses_temporary_inputs(self):
         from PIL import Image, ImageDraw
