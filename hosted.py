@@ -407,25 +407,13 @@ def _name_recheck(img_bytes,items,spec,lab):
             if cur and _ratio(t,cur)<0.45: continue      # the crop caught another line: not this one's reading
             got.append(t)
         rec=lab.setdefault("name_second",{}); rec["first"]=cur; rec["crops"]=got
-        if not got: return lab
-        if _fkey(got[0])==_fkey(cur):
-            rec["state"]="agree"
-        else:
-            from collections import Counter
-            key=lambda x:_fkey(x)
-            cnt=Counter(key(x) for x in got)
-            top,n=cnt.most_common(1)[0]
-            if n>=2 and top!=key(cur):
-                win=next(x for x in got if key(x)==top)
-                try: win=_clean_value(f,win) or win      # a crop can carry the printed header ("الصنف:")
-                except Exception: pass
-                if cur and _ratio(win,cur)<0.60:
-                    rec["state"]="split"; rec["second"]=win; return lab
-                ar=bool(re.search(r"[\u0600-\u06FF]",win))
-                lab.setdefault("fields",{})[f]={"ar":((win,0.95) if ar else (None,0)),"en":((win,0.95) if not ar else (None,0))}
-                rec["state"]="second"; rec["second"]=win
-            else:
-                rec["state"]="split"
+        # The enlarged reads are recorded as a second opinion, never written over the whole-photo reading.
+        # Measured on his torte photo: at every scale tried the reader still gave the same wrong word for
+        # فراولة, so replacing the reading on a majority vote would have swapped one wrong word for another
+        # and sometimes carried the printed header with it. The name stays what the first read gave, and the
+        # crops stay on the record so the doubt is visible instead of hidden.
+        if got and _fkey(got[0])==_fkey(cur): rec["state"]="agree"
+        else: rec["state"]="split"
         try:
             lab["reader"]=(lab.get("reader") or "")+" · name re-read"
         except Exception: pass
