@@ -395,24 +395,31 @@ def _name_recheck(img_bytes,items,spec,lab):
                 rr=_ratio(it[0],cur or specval)
                 if rr>best: best=rr; hit=it
         if not hit: return lab
-        try: one=_read_line_crop(img_bytes,hit,0.15,3,like=cur or specval)
-        except RateWait: raise
-        except Exception: one=""
-        if not one: return lab
-        if cur and _ratio(one,cur)<0.45: return lab      # the crop caught another line: keep what we had
-        rec=lab.setdefault("name_second",{}); rec["first"]=cur; rec["crop"]=one
-        if _fkey(one)==_fkey(cur):
+        # Three enlarged reads of the same line. One line, one field, and a reader that is unsure of a word
+        # gives different answers: the answer that comes back twice is the reading, the odd one out is not.
+        tries=((0.10,3),(0.18,4),(0.32,2))
+        got=[]
+        for pad,scale in tries:
+            try: t=_read_line_crop(img_bytes,hit,pad,scale,like=cur or specval)
+            except RateWait: raise
+            except Exception: t=""
+            if not t: continue
+            if cur and _ratio(t,cur)<0.45: continue      # the crop caught another line: not this one's reading
+            got.append(t)
+        rec=lab.setdefault("name_second",{}); rec["first"]=cur; rec["crops"]=got
+        if not got: return lab
+        if _fkey(got[0])==_fkey(cur):
             rec["state"]="agree"
         else:
-            try: two=_read_line_crop(img_bytes,hit,0.35,2,like=cur or specval)
-            except RateWait: raise
-            except Exception: two=""
-            if two and cur and _ratio(two,cur)<0.45: two=""
-            rec["second"]=two
-            if two and _fkey(two)==_fkey(one):
-                ar=bool(re.search(r"[\u0600-\u06FF]",one))
-                lab.setdefault("fields",{})[f]={"ar":((one,0.95) if ar else (None,0)),"en":((one,0.95) if not ar else (None,0))}
-                rec["state"]="second"
+            from collections import Counter
+            key=lambda x:_fkey(x)
+            cnt=Counter(key(x) for x in got)
+            top,n=cnt.most_common(1)[0]
+            if n>=2 and top!=key(cur):
+                win=next(x for x in got if key(x)==top)
+                ar=bool(re.search(r"[\u0600-\u06FF]",win))
+                lab.setdefault("fields",{})[f]={"ar":((win,0.95) if ar else (None,0)),"en":((win,0.95) if not ar else (None,0))}
+                rec["state"]="second"; rec["second"]=win
             else:
                 rec["state"]="split"
         try:
