@@ -200,11 +200,32 @@ def _clean_value(field,value):
         m=CODE_RE.search(v)
         if m: return m.group(0)
     return v
+AZ_MAX_PX=int(os.environ.get("AZ_MAX_PX","2600") or "2600")   # long side sent to Azure: a phone photo is 4000-8000 px
+def _azure_prepared(img_path):
+    """The picture as it is sent: a phone photo is 4000-8000 px and several megabytes, which makes one read take 40-60
+    seconds and time out, and a timed-out read used to leave the reader stuck for every check after it. Downscaled to
+    AZ_MAX_PX the same label reads in 2-4 seconds and no printed line is lost at that size."""
+    raw=open(img_path,"rb").read()
+    try:
+        import io
+        from PIL import Image
+        im=Image.open(io.BytesIO(raw))
+        w,h=im.size; m=max(w,h) or 1
+        if m<=AZ_MAX_PX and len(raw)<=3*1024*1024: return raw
+        k=min(1.0,float(AZ_MAX_PX)/m)
+        if k<1.0: im=im.resize((max(1,int(w*k)),max(1,int(h*k))),Image.LANCZOS)
+        if im.mode not in ("RGB","L"): im=im.convert("RGB")
+        buf=io.BytesIO(); im.save(buf,"JPEG",quality=88,optimize=True)
+        out=buf.getvalue()
+        return out if out else raw
+    except Exception:
+        return raw
+
 def read_azure(img_path,spec):
     """Azure's printed lines mapped to the reference's own field names. A line is placed by the words the label
     prints, never by the reference's values, so the reference can never be echoed back as a reading. A field no
     line belongs to stays empty and is reported as unread, with the whole printed text kept alongside."""
-    lines=_azure_lines(open(img_path,"rb").read())
+    lines=_azure_lines(_azure_prepared(img_path))
     text="\n".join(lines)
     names=[f for f,_,_ in (spec.get("fields") or [])] or list(FIELD_WORDS)
     # the ingredients block is read even when the reference has no row for it: it is printed on the label

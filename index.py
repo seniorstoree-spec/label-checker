@@ -2305,7 +2305,7 @@ def _rc_key(path,spec,cache_bust=""):
     part of the key, so a different provider or model never silently reuses another one's reading."""
     sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
     return "rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")+str(cache_bust)).encode()).hexdigest()[:12])
-READ_TIMEOUT=float(os.environ.get("READ_TIMEOUT","20") or "20")   # seconds one provider call may take
+READ_TIMEOUT=float(os.environ.get("READ_TIMEOUT","45") or "45")   # seconds one provider call may take
 _POOL=None
 def _read_with_timeout(path,spec):
     """One provider call, bounded. A read that has not answered inside READ_TIMEOUT is abandoned and the
@@ -2318,6 +2318,12 @@ def _read_with_timeout(path,spec):
     try:
         return fut.result(timeout=READ_TIMEOUT)
     except _cf.TimeoutError:
+        # The abandoned call keeps its worker busy until the reader answers. Two of those and the pool is dead, so
+        # every later check times out with an empty reading - which is what made the first check work and the rest
+        # fail. A fresh pool per timeout means a slow photo costs that one check, never the ones after it.
+        try:
+            _POOL.shutdown(wait=False); _POOL=_cf.ThreadPoolExecutor(max_workers=2)
+        except Exception: _POOL=None
         raise RuntimeError("read timed out after %ss" % int(READ_TIMEOUT))
 
 def _note_error(lab,where,ex):
