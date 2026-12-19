@@ -6,7 +6,8 @@ import hosted
 import sticker
 import anyfields
 app=Flask(__name__)
-BUILD=os.environ.get("APP_BUILD","2026-12-14a")
+BUILD="2026-12-19a"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r2"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
 _BUILD_TAG=os.environ.get("APP_BUILD","2026-12-17T10:35")
@@ -2283,7 +2284,7 @@ def lab_from_spec(spec):
     return {"fields":fields,"ingredients":ing,"reader":"same file in both slots - the spec is compared with itself / نفس الملف في الخانتين"}
 def _spec_key(path):
     import hashlib
-    sig=(SPEC_PROMPT[:500]+SPEC_PASS_ADD[:200]+str(hosted.MAX_OUT)+",".join(hosted.providers()))
+    sig=(READER_VERSION+str(hosted.MAX_OUT)+",".join(hosted.providers()))
     return "sr/%s-%s.json"%(_sha(path),hashlib.sha256(sig.encode()).hexdigest()[:12])
 def spec_cached(path):
     """Rows of a spec photo that was already read: re-checking the same sheet must not call the reader again."""
@@ -2304,7 +2305,7 @@ def _rc_key(path,spec,cache_bust=""):
     """Where one reading of one photo under one reader configuration lives. The reader configuration is
     part of the key, so a different provider or model never silently reuses another one's reading."""
     sig=json.dumps([[f,e,a] for f,e,a in spec["fields"]],ensure_ascii=False)
-    return "rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((sig+",".join(hosted.providers())+os.environ.get("GROQ_MODEL","")+os.environ.get("OPENROUTER_MODEL","")+os.environ.get("GEMINI_MODEL","")+str(cache_bust)).encode()).hexdigest()[:12])
+    return "rc/%s-%s.json"%( _sha(path), __import__("hashlib").sha256((READER_VERSION+sig+",".join(hosted.providers())+str(cache_bust)).encode()).hexdigest()[:12])
 READ_TIMEOUT=float(os.environ.get("READ_TIMEOUT","45") or "45")   # seconds one provider call may take
 _POOL=None
 def _read_with_timeout(path,spec):

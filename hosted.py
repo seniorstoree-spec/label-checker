@@ -221,11 +221,29 @@ def _azure_prepared(img_path):
     except Exception:
         return raw
 
-def read_azure(img_path,spec):
-    """Azure's printed lines mapped to the reference's own field names. A line is placed by the words the label
-    prints, never by the reference's values, so the reference can never be echoed back as a reading. A field no
-    line belongs to stays empty and is reported as unread, with the whole printed text kept alongside."""
-    lines=_azure_lines(_azure_prepared(img_path))
+def _sideways(items):
+    """True when the printed lines run down the picture instead of across it: a label printed sideways on the page,
+    or a page image exported that way. Measured on the reader's own line boxes, not guessed from the file."""
+    try:
+        boxes=[(h,w) for _t,_x,_y,h,w in items if _t and len(_t)>3]
+        if len(boxes)<3: return False
+        tall=sum(1 for h,w in boxes if h>w*1.15)
+        return tall>=max(3,int(len(boxes)*0.6))
+    except Exception:
+        return False
+def _rotated(img_path,deg):
+    """The prepared picture turned by deg degrees, as JPEG bytes."""
+    import io
+    from PIL import Image
+    im=Image.open(io.BytesIO(_azure_prepared(img_path)))
+    im=im.rotate(deg,expand=True)
+    if im.mode not in ("RGB","L"): im=im.convert("RGB")
+    buf=io.BytesIO(); im.save(buf,"JPEG",quality=88,optimize=True); return buf.getvalue()
+
+def _map_azure(lines,spec):
+    """The printed lines placed in the reference's own fields. A line is placed by the words the label prints,
+    never by the reference's values, so the reference can never be echoed back as a reading. A field no line
+    belongs to stays empty and is reported as unread, with the whole printed text kept alongside."""
     text="\n".join(lines)
     names=[f for f,_,_ in (spec.get("fields") or [])] or list(FIELD_WORDS)
     # the ingredients block is read even when the reference has no row for it: it is printed on the label
@@ -275,8 +293,28 @@ def read_azure(img_path,spec):
         num=bool(DATE_RE.search(val) or CODE_RE.search(val)) and not (ar or lat)
         if num or (ar and not lat): fields[f]={"en":((val,0.95) if (num or lat) else (None,0)),"ar":(val,0.95)}
         else: fields[f]={"en":(val,0.95),"ar":((val,0.95) if num else (None,0))}
+
     return {"fields":fields,"ingredients":ing,"reader":"Azure Vision · %d printed lines"%len(lines),
             "lines":len(lines),"text":text}
+
+def read_azure(img_path,spec):
+    """The label read by Azure. A page image whose text runs down the picture is turned before it is read, and
+    the reading that places more fields wins: a sideways label is read, not refused."""
+    img=_azure_prepared(img_path)
+    items=_azure_items(img)
+    lines=[it[0] for it in items]
+    best=_map_azure(lines,spec)
+    try:
+        if _sideways(items):
+            for deg in (-90,90):
+                try:
+                    alt=[it[0] for it in _azure_items(_rotated(img_path,deg))]
+                    m2=_map_azure(alt,spec)
+                    if len(m2.get("fields") or {})>len(best.get("fields") or {}): best=m2
+                except Exception: pass
+                break                     # a page image is sideways or it is not: one turn is enough
+    except Exception: pass
+    return best
 
 def read_hosted(img_path, spec):
     """Read a label photo with Azure AI Vision. One reader, no switch, no fallback."""
@@ -503,7 +541,7 @@ def _azure_items(img_bytes):
             if not t: continue
             bb=ln.get("boundingPolygon") or []
             ys=[p.get("y",0) for p in bb] or [0]; xs=[p.get("x",0) for p in bb] or [0]
-            out.append((t,min(xs),(min(ys)+max(ys))/2.0,max(1.0,max(ys)-min(ys))))
+            out.append((t,min(xs),(min(ys)+max(ys))/2.0,max(1.0,max(ys)-min(ys)),max(1.0,max(xs)-min(xs))))
     return out
 def spec_rows_from_boxes(items):
     """A spec table photo as rows. Each printed cell finds the header nearest to it on the picture, whichever way
@@ -512,18 +550,18 @@ def spec_rows_from_boxes(items):
     is reported as unread, never dropped."""
     if not items: return []
     heads=[]
-    for t,x,y,h in items:
+    for t,x,y,h,w in items:
         canon=field_of_header(t,loose=True)
         if canon: heads.append({"field":canon,"y":y,"h":h,"x":x,"vals":[]})
     if not heads:
         # a header the reader cut into pieces ("Registration" + "No") is still a header: join the cells that sit on
         # the same printed line, left to right, and try the join before giving up
         groups=[]
-        for t,x,y,h in sorted(items,key=lambda it:(it[2],it[1])):
+        for t,x,y,h,w in sorted(items,key=lambda it:(it[2],it[1])):
             if groups:
                 g=groups[-1]; gy=sum(i[2] for i in g)/len(g); gh=max(i[3] for i in g)
-                if abs(y-gy)<=max(gh,h)*0.6: g.append((t,x,y,h)); continue
-            groups.append([(t,x,y,h)])
+                if abs(y-gy)<=max(gh,h)*0.6: g.append((t,x,y,h,w)); continue
+            groups.append([(t,x,y,h,w)])
         for g in groups:
             g=sorted(g,key=lambda i:i[1])
             for a in range(len(g)):
@@ -535,7 +573,7 @@ def spec_rows_from_boxes(items):
                         break
                 if heads: break
         if not heads: return []
-    for t,x,y,h in items:
+    for t,x,y,h,w in items:
         if field_of_header(t,loose=True): continue
         best=None; bd=1e9
         for hd in heads:
