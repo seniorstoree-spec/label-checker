@@ -417,6 +417,10 @@ def _name_recheck(img_bytes,items,spec,lab):
             top,n=cnt.most_common(1)[0]
             if n>=2 and top!=key(cur):
                 win=next(x for x in got if key(x)==top)
+                try: win=_clean_value(f,win) or win      # a crop can carry the printed header ("الصنف:")
+                except Exception: pass
+                if cur and _ratio(win,cur)<0.60:
+                    rec["state"]="split"; rec["second"]=win; return lab
                 ar=bool(re.search(r"[\u0600-\u06FF]",win))
                 lab.setdefault("fields",{})[f]={"ar":((win,0.95) if ar else (None,0)),"en":((win,0.95) if not ar else (None,0))}
                 rec["state"]="second"; rec["second"]=win
