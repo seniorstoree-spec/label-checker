@@ -10,3 +10,4 @@ Product library: saved products with a reference spec and reference labels, stor
 Second push check 2026-12-08.
 
 Multilingual: langkit.py folds every script the same way (digits, optional marks, Arabic letter shapes, no-space scripts). The reader prompts ask for the script printed and never a translation.
+
