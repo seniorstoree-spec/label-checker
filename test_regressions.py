@@ -135,5 +135,62 @@ class ImageRegressionTests(unittest.TestCase):
             self.assertFalse(app._same_picture(original, changed))
 
 
+class LabelMappingTests(unittest.TestCase):
+    """What a perfect reading of a printed label must place in the reference's fields."""
+    LINES = [
+        "الصنف: تورتة أيس كريم سويس رول لوتس",
+        "المكونات: معجون لوتس (دقيق القمح - زيوت نباتية - سكر) - ملح",
+        "يتم التخزين والنقل والتداول في درجة حرارة -- 15 درجة مئوية",
+        "م.ق.م ١١٨٥ / ٢٠٠٥ ج ٣",
+        "رقم التسجيل الضريبي 204 - 013 - 805",
+        "تاريخ الانتاج : 2026/10/28",
+        "تاريخ الانتهاء : 2027/1/27",
+        "طلعت حرب | مول العرب | المهندسين",
+        "شارع شريف   الحصري   فيصل",
+    ]
+    NAMES = ["الصنف", "المكونات", "التخزين", "م.ق.م 1185 / 2005 ج 3", "رقم التسجيل الضريبي",
+             "تاريخ الإنتاج", "تاريخ الانتهاء", "طلعت حرب", "مول العرب", "المهندسين",
+             "شارع شريف", "الحصري", "فيصل"]
+
+    def _map(self):
+        import hosted
+        return hosted._map_azure(self.LINES, {"fields": [(n, "", n) for n in self.NAMES]})
+
+    def test_every_printed_field_is_placed(self):
+        r = self._map()
+        self.assertEqual([n for n in self.NAMES if n not in r["fields"]], [])
+
+    def test_hamza_spelling_does_not_hide_a_header(self):
+        r = self._map()
+        self.assertEqual(r["fields"]["تاريخ الإنتاج"]["ar"][0], "2026/10/28")
+
+    def test_arabic_registration_field_is_only_the_number(self):
+        r = self._map()
+        self.assertEqual(r["fields"]["رقم التسجيل الضريبي"]["ar"][0], "204 - 013 - 805")
+
+    def test_branches_in_one_merged_table_row_are_all_placed(self):
+        r = self._map()
+        for n in ("طلعت حرب", "مول العرب", "المهندسين", "شارع شريف", "الحصري", "فيصل"):
+            self.assertEqual(r["fields"][n]["ar"][0], n)
+
+    def test_a_phrase_the_label_does_not_print_stays_unread(self):
+        import hosted
+        r = hosted._map_azure(self.LINES, {"fields": [("الصنف", "", "الصنف"), ("شبرا", "", "شبرا")]})
+        self.assertNotIn("شبرا", r["fields"])
+
+    def test_weak_read_is_judged_against_the_reference_not_a_fixed_five(self):
+        import hosted
+        items = [(l, 0, 10.0 * i, 10.0, 100.0) for i, l in enumerate(self.LINES[:8])]
+        calls = []
+        def enhance(path):
+            calls.append(path); return None
+        spec = {"fields": [(n, "", n) for n in self.NAMES + ["بيان آخر %d" % i for i in range(20)]]}
+        with patch.object(hosted, "_azure_prepared", return_value=b"x"), \
+             patch.object(hosted, "_azure_items", return_value=items), \
+             patch.object(hosted, "_enhance_photo", side_effect=enhance):
+            hosted.read_azure("unused.png", spec)
+        self.assertEqual(calls, ["unused.png"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
