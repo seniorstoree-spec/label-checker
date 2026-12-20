@@ -7,11 +7,11 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20g"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r16"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-20f"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r15"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-20g"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-20f"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -256,7 +256,7 @@ def _evidence_pass(rows,lab,L=None):
 _FN_AR={"productname":"الاسم","product":"الاسم","ingredients":"المكونات","ingredient":"المكونات",
 "allergens":"مسببات الحساسية","allergen":"مسببات الحساسية","standard":"المواصفة","standardno":"المواصفة","specification":"المواصفة",
 "printedcode":"الكود المطبوع","exclusivity":"الحصرية","othertext":"نص إضافي","origin":"بلد المنشأ","countryoforigin":"بلد المنشأ","madein":"بلد المنشأ",
-"shelflife":"مدة الصلاحية","piecesperbox":"عدد القطع","pieces":"عدد القطع","barcode":"الباركود","storage":"التخزين","registration no":"رقم التسجيل","registration number":"رقم التسجيل","ingredients":"المكونات","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
+"shelflife":"مدة الصلاحية","piecesperbox":"عدد القطع","pieces":"عدد القطع","barcode":"الباركود","netweight":"الوزن الصافي","netcontent":"الوزن الصافي",
 "priceperkg":"سعر الكيلو","total":"الإجمالي","weight":"الوزن","brand":"المحل / العلامة",
 "productiondate":"تاريخ الإنتاج","expirydate":"تاريخ الانتهاء","expiry":"تاريخ الانتهاء","expirationdate":"تاريخ الانتهاء",
 "address":"العنوان","manufactureraddress":"عنوان المصنع","manufacturer":"المصنع","factoryaddress":"عنوان المصنع","maker":"المصنع","distributor":"الموزع","vendor":"المورد"}
@@ -807,7 +807,7 @@ if(!src){src=await new Promise(r=>{const u=URL.createObjectURL(file);const im=ne
 if(!src){if(file.size>1500000){alert({{T('badimg')|tojson}});return false;}return true;}
 const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;const k=Math.min(1,(maxpx||2000)/Math.max(w0,h0));
 const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);const g2=c.getContext('2d');g2.fillStyle='#fff';g2.fillRect(0,0,c.width,c.height);g2.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.95);if(blob&&blob.size>2600000)blob=await enc(0.85);if(blob&&blob.size>2600000)blob=await enc(0.7);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);
 if(blob){fd.set(nm,blob,nm+'.jpg');addSent(blob);}return true;}
 const keepOrig=x=>!!x&&((x.type||'').indexOf('image/')!==0||x.size<=1200000);let sent=0;const addSent=x=>{if(x&&x.size)sent+=x.size;};
 try{const sp0=document.getElementById('sp').files[0],lb0=document.getElementById('lab').files[0];if(sp0&&keepOrig(sp0)){fd.set('spec_orig',sp0,sp0.name||'spec');addSent(sp0);}if(lb0&&keepOrig(lb0)){fd.set('label_orig',lb0,lb0.name||'label');addSent(lb0);}}catch(x){}
@@ -816,7 +816,7 @@ if(!okL||!okS){document.getElementById('b').disabled=false;s.textContent='';retu
 for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getElementById(ci);if(c&&c.files&&c.files[0]){try{if(keepOrig(c.files[0])){fd.set(nm+'_orig',c.files[0],c.files[0].name||nm);addSent(c.files[0]);}}catch(x){}await shrink(c,nm,2000);}}
 async function shrinkTo(file,nm){if(!file)return;try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
 if(!src)return;const k=Math.min(1,2000/Math.max(src.width,src.height));const c=document.createElement('canvas');c.width=Math.round(src.width*k);c.height=Math.round(src.height*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.95);if(blob&&blob.size>2600000)blob=await enc(0.85);if(blob&&blob.size>2600000)blob=await enc(0.7);if(blob){fd.append(nm,blob,nm+'.jpg');addSent(blob);}}catch(x){}}
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);if(blob){fd.append(nm,blob,nm+'.jpg');addSent(blob);}}catch(x){}}
 try{fd.delete('label_extra');const le=document.getElementById('lbe');if(le&&le.files&&le.files.length){for(const f2 of Array.from(le.files).slice(0,4)){await shrinkTo(f2,'label_extra');}}}catch(x){}
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 if(sent>4200000){alert({{T('toobig')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}
@@ -999,7 +999,7 @@ const fd=new FormData(f);let sent=0;
 try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
 if(!src){src=await new Promise(r=>{const u=URL.createObjectURL(file);const im=new Image();im.onload=()=>{URL.revokeObjectURL(u);r(im);};im.onerror=()=>{URL.revokeObjectURL(u);r(null);};im.src=u;});}
 if(src){const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;const k=Math.min(1,2000/Math.max(w0,h0));const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.95);if(blob&&blob.size>2600000)blob=await enc(0.85);if(blob&&blob.size>2600000)blob=await enc(0.7);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);
 if(blob){fd.set('closeup',blob,'closeup.jpg');sent=blob.size;}}else{sent=file.size;}
 }catch(x){sent=file.size;}
 if(sent>4200000){alert({{T('toobig')|tojson}});btn.disabled=false;return;}
@@ -2677,29 +2677,6 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             # that cannot be read is sent back for a retake, never compared and judged.
             _gi=((lab.get("_geom") or {}).get("issues") or [])
             if _gi: raise PhotoGate(_gi)
-            # A reading that came back short is read once more, whole, and the two readings are folded into one
-            # line list: a line the first read lost is taken from the second, and nothing is invented - only
-            # lines that are actually in one of the two readings are kept.
-            try:
-                _wk=_weak_fields(lab,spec)
-            except Exception:
-                _wk=0
-            if _wk>0:
-                try:
-                    _lab2=_read_once(_upright(label_path),spec,cache_bust="second-full-v1")
-                    _l1=[l for l in (lab.get("text") or "").splitlines() if l.strip()]
-                    _l2=[l for l in ((_lab2 or {}).get("text") or "").splitlines() if l.strip()]
-                    _have={supervisor.norm_line(x) for x in _l1}
-                    _extra=[x for x in _l2 if supervisor.norm_line(x) not in _have]
-                    if _extra:
-                        _all=_l1+_extra
-                        _rm=hosted._map_azure(_all,spec)
-                        for _k in ("fields","ingredients"):
-                            if _rm.get(_k): lab[_k]=_rm[_k]
-                        lab["text"]="\n".join(_all)
-                        lab["reader"]=(lab.get("reader") or "")+" · second read added %d line(s)"%len(_extra)
-                except (hosted.RateWait,hosted.Busy): raise
-                except Exception: pass
             # The text supervisor: a line the model cannot believe is read again from its own region once, and
             # only a line still unresolved is left as غير حاسم.
             try: lab=supervisor.supervise_label(label_path,lab,spec)
@@ -2895,19 +2872,6 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                 r.pop("needs_second",None)
     # Every line the reference carries is in the report, whatever the fold or the comparison did with it.
     rows=_ensure_every_field(rows,spec,lab,_L)
-    # No partial verdicts: a content line that is still unread or unconfirmed after both readings stops the
-    # check at the photo gate, naming the line, instead of returning a table with a hole in it.
-    try:
-        if plain_rows is None and kind=="image":
-            _gate_rows=[r for r in rows if r.get("status") in ("Inconclusive","Unreadable")]
-            if _gate_rows:
-                _names=[]
-                for r in _gate_rows:
-                    _n=tfield(r.get("field"),_L)
-                    if _n and _n not in _names: _names.append(_n)
-                if _names: raise PhotoGate(["unclear:"+"، ".join(_names)])
-    except PhotoGate: raise
-    except Exception: pass
     # Text similarity is never proof that the two uploads are one document. Only the file check and the
     # picture-identity check above may skip the comparison; when the words look alike the page says so
     # neutrally and the comparison stays visible.
