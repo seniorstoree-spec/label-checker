@@ -163,8 +163,17 @@ GATE_WHERE = {"glare": "لو اللمعة على جزء معين، غيّر ال
 
 def gate_page_text(codes, L="ar"):
     """The retake page: what is wrong, and exactly what to do about it."""
-    codes = [c for c in (codes or []) if c in GATE_TEXT]
+    codes = [c for c in (codes or []) if (c in GATE_TEXT or str(c).startswith("unclear:"))]
     if not codes: return None
+    if str(codes[0]).startswith("unclear:"):
+        names = str(codes[0]).split(":", 1)[1].strip()
+        head = ("في سطر مش واضح في الصورة، فمش هقارن قبل ما يتقرأ" if L == "ar"
+                else "A line is not clear in the photo, so nothing is compared until it is read")
+        if L != "ar":
+            return head, ["The line cannot be read on the photo: " + names,
+                          "Photograph that part on its own, closer, in plain light without flash."]
+        return head, ["السطر ده مش واضح: " + names,
+                      "قرّب الكاميرا على الجزء ده وصوّره لوحده في نور عادي من غير فلاش، وبعدين ارفع الصورة تاني."]
     title = GATE_TEXT[codes[0]][0 if L == "ar" else 0]
     head = "الصورة محتاجة تتصوّر تاني قبل المقارنة" if L == "ar" else "The photo needs another shot before comparing"
     lines = []
