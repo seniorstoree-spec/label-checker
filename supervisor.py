@@ -235,6 +235,51 @@ def supervise_lines(lines, L="ar", timeout=20):
     except Exception:
         return {}
 
+_AR_FOLD = {"\u0623":"\u0627","\u0625":"\u0627","\u0622":"\u0627","\u0671":"\u0627","\u0629":"\u0647",
+            "\u0649":"\u064a","\u06a9":"\u0643","\u06cc":"\u064a","\u0624":"\u0648","\u0626":"\u064a"}
+_DROP = re.compile(r"[\u064b-\u0652\u0670\u0640\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]")
+def norm_line(s):
+    """A printed line reduced to what the words are: the Arabic spelling variants folded, diacritics and invisible
+    marks gone, digits unified, punctuation and spacing dropped. Two passes of the reader that worded the same
+    printed line slightly differently come out equal here, so the line can still be found on the photo."""
+    t = _DROP.sub("", s or "")
+    t = "".join(_AR_FOLD.get(ch, ch) for ch in t)
+    t = t.translate(str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669",
+                                  "0123456789"))
+    t = re.sub(r"[^\w]+", "", t.lower())
+    return t
+
+def find_box(line, items):
+    """Where on the photo the reader placed this printed line. Exact first, then the same words ignoring spacing and
+    punctuation, then a prefix, then the closest run of matching words. Nothing is invented: a line that only
+    partly resembles several geometry lines, or that matches none of them well, is not placed."""
+    t = (line or "").strip()
+    if not t or not items: return None
+    for it in items:
+        if it[0].strip() == t: return (it[1], it[2] - it[3] / 2.0, it[4], it[3])
+    target = norm_line(t)
+    if not target: return None
+    for it in items:
+        if norm_line(it[0]) == target: return (it[1], it[2] - it[3] / 2.0, it[4], it[3])
+    if len(target) >= 8:
+        for it in items:
+            g = norm_line(it[0])
+            if g and (g.startswith(target[:8]) or target.startswith(g[:8])):
+                return (it[1], it[2] - it[3] / 2.0, it[4], it[3])
+    import difflib
+    best = None; best_r = 0.0; second = 0.0
+    for it in items:
+        g = norm_line(it[0])
+        if not g: continue
+        r = difflib.SequenceMatcher(None, target, g).ratio()
+        if r > best_r:
+            second = best_r; best_r = r; best = it
+        elif r > second:
+            second = r
+    if best is not None and best_r >= 0.75 and (best_r - second) >= 0.10:
+        return (best[1], best[2] - best[3] / 2.0, best[4], best[3])
+    return None
+
 def reread_region(img_path, box, pad=8, scale=2.0):
     """Read one printed line again from its own region of the photo, enlarged. Returns the text or ""."""
     from PIL import Image, ImageOps
@@ -289,10 +334,7 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         min_h = 9.0
     for i, why in sorted(bad.items()):
         old = lines[i]
-        box = None
-        for it in items:
-            if it[0].strip() == old.strip():
-                box = (it[1], it[2] - it[3] / 2.0, it[4], it[3]); break
+        box = find_box(old, items)
         if box is None:
             if why == "garbage":
                 # the model says this is not words at all, and the reader did not place it on the picture as a
