@@ -91,6 +91,18 @@ class SupervisorTests(unittest.TestCase):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertEqual(len(out["supervised"]["unresolved"]), 1)
 
+    def test_ink_too_small_for_the_gate_is_artwork_and_is_dropped_not_left_unconfirmed(self):
+        # a 7px run of ink on the sheet edge is below the smallest print the gate accepts anywhere else, so it is
+        # artwork, not a line of the label: it comes out of the reading instead of poisoning a field as غير حاسم
+        lab = {"text": "سطر أول\nأو بوامر السا\nسطر تالت", "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value={1: "garbage"}), \
+             patch.object(supervisor, "reread_region", return_value=""), \
+             patch.object(hosted, "_azure_items", return_value=[("أو بوامر السا", 10, 20, 7, 60)]):
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
+        self.assertEqual(out["supervised"]["unresolved"], [])
+        self.assertEqual(out["supervised"]["dropped"], 1)
+        self.assertNotIn("أو بوامر السا", out["text"])
+
     def test_the_supervisor_never_sets_a_comparison_status(self):
         # it may rewrite the text and nothing else: the rows a comparison produced must come back untouched
         rows = [{"field": "storage", "status": "Different", "spec": "أ", "label": "ب"}]

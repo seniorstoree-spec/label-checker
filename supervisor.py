@@ -282,7 +282,11 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         items = hosted._azure_items(open(img_path, "rb").read())
     except Exception:
         items = []
-    new_lines = list(lines); repaired = 0; unresolved = []
+    new_lines = list(lines); repaired = 0; unresolved = []; dropped = 0
+    try:
+        min_h = float(_gate_cfg().get("min_line_h") or 9.0)
+    except Exception:
+        min_h = 9.0
     for i, why in sorted(bad.items()):
         old = lines[i]
         box = None
@@ -292,6 +296,10 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         if box is None:
             # the line is not one the reader placed on the picture: it cannot be re-read on its own
             unresolved.append({"line": old, "why": why}); continue
+        if box[3] < min_h:
+            # print too small for the photo gate to accept anywhere else: this is ink from the artwork, not a
+            # line of the label, so it is taken out of the reading instead of being judged or left unconfirmed
+            new_lines[i] = ""; dropped += 1; continue
         got = ""
         for _ in range(max(1, int(max_per_line))):
             got = reread_region(img_path, box)
@@ -302,15 +310,17 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         if got.strip() != old.strip():
             new_lines[i] = got.strip(); repaired += 1
         # a re-read that comes back the same is a confirmation of the line, not a problem with it
-    if repaired:
-        lab["text"] = "\n".join(new_lines)
+    if repaired or dropped:
+        kept = [l for l in new_lines if l.strip()]
+        lab["text"] = "\n".join(kept)
         try:
-            remapped = hosted._map_azure(new_lines, spec)
+            remapped = hosted._map_azure(kept, spec)
             for k in ("fields", "ingredients"):
                 if remapped.get(k): lab[k] = remapped[k]
-            lab["reader"] = (lab.get("reader") or "") + " · supervisor: %d repaired" % repaired
+            if repaired:
+                lab["reader"] = (lab.get("reader") or "") + " · supervisor: %d repaired" % repaired
         except Exception:
             pass
-    lab["supervised"] = {"lines": len(lines), "flagged": len(bad), "repaired": repaired,
+    lab["supervised"] = {"lines": len(lines), "flagged": len(bad), "repaired": repaired, "dropped": dropped,
                          "unresolved": [u["line"] for u in unresolved]}
     return lab
