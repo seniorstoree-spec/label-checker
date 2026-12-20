@@ -294,6 +294,10 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
             if it[0].strip() == old.strip():
                 box = (it[1], it[2] - it[3] / 2.0, it[4], it[3]); break
         if box is None:
+            if why == "garbage":
+                # the model says this is not words at all, and the reader did not place it on the picture as a
+                # line: there is nothing to re-read, and a run of noise must not make a read field unconfirmed
+                new_lines[i] = ""; dropped += 1; continue
             # the line is not one the reader placed on the picture: it cannot be re-read on its own
             unresolved.append({"line": old, "why": why}); continue
         if box[3] < min_h:
