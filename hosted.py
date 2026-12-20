@@ -803,7 +803,7 @@ def spec_rows_from_lines(lines):
     rows=[]
     for raw in (lines or []):
         txt=(raw or "").strip()
-        if not txt: continue
+        if not txt or _page_junk(txt): continue
         cells=[c.strip() for c in re.split(r"\s{2,}|\t+|\s*\|\s*",txt) if c.strip()]
         head=None; rest=[]
         if len(cells)>=2:
@@ -871,6 +871,7 @@ def spec_rows_from_boxes(items):
     round the sheet is printed (an Arabic sheet puts the value to the left of the header), so column order and
     line breaks cannot shift a value onto the wrong field. A header with no value keeps an empty row: that field
     is reported as unread, never dropped."""
+    items=[it for it in (items or []) if not _page_junk(it[0])]
     if not items: return []
     heads=[]
     for t,x,y,h,w in items:
@@ -909,9 +910,23 @@ def spec_rows_from_boxes(items):
         _fill_row(row,hd["vals"]); rows.append(row)
     return rows
 
+# What a browser or a page prints around a label that is not the label: the PDF file name and print time in the
+# margin, a social handle, a web address, a call-us strip. A spec reader that attached these to the field above them
+# made two identical labels differ, so no reader attaches them to anything.
+_JUNK_RES=[re.compile(p,re.I) for p in (
+    r"\.pdf\b",
+    r"\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\s+\d{1,2}:?\d{2}\s*(am|pm|ص|م)?\b",
+    r"\b\d{1,2}:\d{2}\s*(am|pm)\b",
+    r"@\s?\w{3,}",
+    r"\bwww\.|https?://",
+    r"\bcall\s*us\b",
+)]
+def _page_junk(t):
+    t=str(t or "")
+    return any(r.search(t) for r in _JUNK_RES)
 BLOCK_WORDS={
  "ingredients":["ingrédients","ingredients","المكونات"],
- "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة"],
+ "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة","يحفظ","تحفظ","يخزن"],
  "origin":["fabriqué en","fabrique en","made in","origin","بلد المنشأ","صنع فى","صنع في"],
  "address":["société","societe","company","industrial zone","zone industrielle","adresse","address","المنطقة الصناعية","العنوان"],
  "registration no":["registration number","enregistrement fiscal","registration no","رقم التسجيل","التسجيل الضريبي"],
@@ -921,7 +936,7 @@ BLOCK_WORDS={
  "barcode":["barcode","باركود"],
 }
 def _bnorm(s):
-    return re.sub(r"[^\w\u0600-\u06FF]+"," ",(s or "")).strip().lower()
+    return re.sub(r"[^\w\u0600-\u06FF]+"," ",_ar_norm(s)).strip()
 def _block_field(line):
     """The field a printed block line names, from a phrase printed anywhere in it. The longest phrase wins, so
     "information de stockage" beats "storage" when a line carries both."""
@@ -951,7 +966,7 @@ def spec_rows_from_block(lines):
     rows=[]; byname={}; seen_field=False
     for raw in (lines or []):
         t=(raw or "").strip()
-        if not t: continue
+        if not t or _page_junk(t): continue
         f=_block_field(t)
         if f:
             seen_field=True

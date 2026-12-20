@@ -79,7 +79,7 @@ def plain_reference_spec(rows):
             "ingredients":[{k:r[k] for k in ("en","ar")} for r in rows if r["field"]=="Ingredients"],
             "plain_reference":True}
 
-RULE_VERSION="r5"   # bump on any change to how a reading is judged; the replay gate in test_plain.py fails until the new verdicts are confirmed
+RULE_VERSION="r6"   # bump on any change to how a reading is judged; the replay gate in test_plain.py fails until the new verdicts are confirmed
 PLAIN_FIELD_ORDER=("Product name","Ingredients","Storage information","Origin","Printed code",
                    "Manufacturer","Shelf Life","Pieces per box","Exclusivity","Other text")
 
@@ -1163,6 +1163,13 @@ def compare(spec,lab):
                 _k,_why=_value_cmp(sv,lv)
                 if _k=="same": st,note,fix="Match",(_why or "same value, the label adds words"),""
                 elif _k=="material": note=_why
+            if st=="Different" and lv and lab.get("text"):
+                # The reference's whole wording is printed on the label, word for word, on a line next to the one
+                # placed under this field: one side attached that line to the field above it and the other did not.
+                # The label does say it, so this is not a difference.
+                _ls=_loose(sv); _lt=_loose(_as_text(lab.get("text")))
+                if len(_ls)>=12 and _ls in _lt:
+                    st,note,fix="Match","the label prints this wording, on a neighbouring line",""
             if st=="Different" and lv and _num_eq(sv,lv):
                 st,note,fix="Match","same value, the unit is only written on one side",""
             if st=="Different":
