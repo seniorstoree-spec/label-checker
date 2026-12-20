@@ -192,5 +192,69 @@ class LabelMappingTests(unittest.TestCase):
         self.assertEqual(calls, ["unused.png"])
 
 
+class SameLabelBothSidesTests(unittest.TestCase):
+    """The same printed label as the reference and as the label must not differ from itself."""
+    LINES = [
+        "سكر بودرة فائق النعومة",
+        "الصلاحية: عامان من تاريخ الإنتاج المطبوع على العبوة",
+        "الوزن الصافي: ٢٥ جرام مضاف نشا بحد أقصى ٥٪ بالوزن",
+        "رقم التسجيل الضريبي: ٢٦٤ - ٦١٣ - ٨٠٥",
+        "(يحفظ في مكان بارد جاف بعيدا عن أشعة الشمس المباشرة)",
+        "(الشركة غير مسئولة عن سوء التخزين والتداول)",
+        "sugar25 gm.pdf 1 03/11/2026 21:59 PM",
+        "صنع في مصر . م . ق . م ١٩٠٣ / ٢٠٠٥",
+        "تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى",
+        "(المنطقة الصناعية - الشرابية) - (المنطقة الصناعية - أبو رواش) - القاهرة",
+        "CALL US 17111",
+        "@BabdpatisserieEgypt @Babdpatisserie",
+    ]
+
+    @staticmethod
+    def _rows(res):
+        res = [r for r in res if isinstance(r, (list, dict))][0] if isinstance(res, tuple) else res
+        return res["rows"] if isinstance(res, dict) else res
+
+    def _compare(self, spec_rows):
+        import hosted, index, checker
+        spec = index._spec_from_rows(spec_rows)
+        if isinstance(spec, tuple):
+            spec = [s for s in spec if isinstance(s, dict)][0]
+        lab = hosted._map_azure(self.LINES, spec)
+        return self._rows(checker.compare(spec, lab))
+
+    def test_page_footer_and_social_handles_are_never_attached_to_a_field(self):
+        import hosted
+        for rows in (hosted.spec_rows_from_block(self.LINES), hosted.spec_rows_from_lines(self.LINES)):
+            text = " ".join((r["en"] or "") + " " + (r["ar"] or "") for r in rows)
+            self.assertNotIn(".pdf", text)
+            self.assertNotIn("@", text)
+            self.assertNotIn("CALL US", text)
+
+    def test_storage_verb_phrase_starts_the_storage_row(self):
+        import hosted
+        rows = {r["field"]: r for r in hosted.spec_rows_from_block(self.LINES)}
+        self.assertIn("يحفظ في مكان بارد", rows["storage"]["ar"])
+
+    def test_the_same_lines_as_reference_and_label_do_not_differ(self):
+        import hosted
+        rows = hosted.spec_rows_from_block(self.LINES)
+        for r in rows: r.setdefault("conf", 0.95)
+        out = self._compare(rows)
+        self.assertEqual([r["field"] for r in out if r["status"] != "Match"], [])
+
+    def test_a_reference_line_glued_to_its_neighbour_is_not_a_difference_when_the_label_prints_it(self):
+        glued = [
+            {"field": "shelf life", "en": "", "ar": "عامان من تاريخ الإنتاج المطبوع على العبوة الوزن الصافي: ٢٥ جرام مضاف نشا بحد أقصى ٥٪ بالوزن", "conf": .95},
+            {"field": "origin", "en": "", "ar": "مصر . م . ق . م ١٩٠٣ / ٢٠٠٥ تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى", "conf": .95},
+        ]
+        out = self._compare(glued)
+        self.assertEqual([r["field"] for r in out if r["status"] != "Match"], [])
+
+    def test_a_wording_the_label_does_not_print_is_still_a_difference(self):
+        wrong = [{"field": "shelf life", "en": "", "ar": "عامان من تاريخ الإنتاج المطبوع على العبوة الوزن الصافي: ٣٠ جرام مضاف نشا بحد أقصى ٥٪ بالوزن", "conf": .95}]
+        out = self._compare(wrong)
+        self.assertTrue(any(r["status"] != "Match" for r in out))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
