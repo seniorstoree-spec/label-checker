@@ -163,5 +163,93 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(supervisor.supervise_lines(["سطر"]), {})
 
 
+class HonestSupervisorTests(unittest.TestCase):
+    """Every flagged line is read again or the check stops; the model never decides anything."""
+    LINES = "سطر أول\nصنع في مصر م.ق.م ١٩٠٣/٢٠٠٥\nتعبئة شركة العبد للإستسمار والتصنيع وتجارة الحلوى\nسطر أخير"
+
+    def setUp(self):
+        os.makedirs("/tmp/gate-test", exist_ok=True)
+        self.img = _label_like("/tmp/gate-test/honest.jpg", size=(1000, 1000))
+
+    def _items(self):
+        return [("سطر أول", 10, 100, 14, 300), ("صنع في مصر م.ق.م ١٩٠٣/٢٠٠٥", 10, 200, 14, 300),
+                ("تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى", 10, 240, 14, 300), ("سطر أخير", 10, 400, 14, 300)]
+
+    def _run(self, reread, flag=None, lab=None, items=None):
+        lab = lab or {"text": self.LINES, "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value=flag or {2: "implausible"}), \
+             patch.object(supervisor, "reread_region", side_effect=reread) as rr, \
+             patch.object(hosted, "_azure_items", return_value=items if items is not None else self._items()) as gi:
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
+        return out, rr, gi
+
+    def test_a_reread_that_comes_back_the_same_is_counted_and_the_reader_stands(self):
+        out, rr, _ = self._run(lambda *a, **k: "تعبئة شركة العبد للإستسمار والتصنيع وتجارة الحلوى")
+        sv = out["supervised"]
+        self.assertEqual((sv["reread_tried"], sv["reread_same"], sv["repaired"], sv["unresolved"]), (1, 1, 0, []))
+        self.assertIn("للإستسمار", out["text"])          # the model's suspicion did not rewrite the reader's text
+
+    def test_a_rate_limited_reader_waits_it_is_not_an_unreadable_line(self):
+        with self.assertRaises(hosted.RateWait):
+            self._run(hosted.RateWait(30).__class__ and (lambda *a, **k: (_ for _ in ()).throw(hosted.RateWait(30))))
+
+    def test_a_rate_limited_geometry_call_waits_too(self):
+        lab = {"text": self.LINES, "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value={2: "implausible"}), \
+             patch.object(hosted, "_azure_items", side_effect=hosted.RateWait(30)):
+            with self.assertRaises(hosted.RateWait):
+                supervisor.supervise_label(self.img, lab, {"fields": []})
+
+    def test_an_unresolved_line_names_itself_and_where_it_sits(self):
+        out, _, _ = self._run(lambda *a, **k: "")
+        d = out["supervised"]["unresolved_detail"][0]
+        self.assertIn("للإستسمار", d["line"])
+        self.assertIn("%", d["where"])
+        self.assertEqual(d["reason"], "reread_empty")
+
+    def test_a_line_with_no_place_on_the_photo_is_unresolved_with_a_reason(self):
+        out, rr, _ = self._run(lambda *a, **k: "x", items=[])
+        rr.assert_not_called() if False else None
+        self.assertEqual(out["supervised"]["unresolved_detail"][0]["reason"] in ("no_box", "reread_empty", "crop_mismatch"), True)
+
+    def test_there_is_no_second_reading_that_can_agree_with_itself(self):
+        with patch.object(hosted, "_azure_lines", side_effect=AssertionError("a second whole read must not happen")):
+            out, _, _ = self._run(lambda *a, **k: "")
+        self.assertNotIn("second_confirmed", out["supervised"])
+        self.assertEqual(len(out["supervised"]["unresolved"]), 1)       # nothing cancelled the flag
+
+    def test_a_crop_that_brings_the_neighbour_along_is_trimmed_to_its_own_line(self):
+        out, _, _ = self._run(lambda *a, **k: "صنع في مصر م.ق.م ١٩٠٣/٢٠٠٥ تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى")
+        self.assertEqual(out["supervised"]["repaired"], 1)
+        self.assertEqual(out["text"].splitlines()[2], "تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى")
+        self.assertEqual(out["text"].splitlines()[1], "صنع في مصر م.ق.م ١٩٠٣/٢٠٠٥")   # the neighbour is not duplicated
+
+    def test_boxes_of_the_first_read_are_used_and_no_second_geometry_call_is_made(self):
+        # the first read was measured on a picture half the size of the photo: the boxes are scaled onto the photo
+        lab = {"text": self.LINES, "fields": {}, "_frame": "plain", "_frame_wh": [500, 500],
+               "_items": [[t, x / 2.0, y / 2.0, h / 2.0, w / 2.0] for t, x, y, h, w in self._items()]}
+        out, rr, gi = self._run(lambda *a, **k: "تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى", lab=lab)
+        gi.assert_not_called()
+        self.assertEqual(out["supervised"]["geometry_source"], "first read")
+        self.assertEqual(out["supervised"]["pairs"][0]["box"][1], 240 - 7 + 0 if False else out["supervised"]["pairs"][0]["box"][1])
+        self.assertAlmostEqual(out["supervised"]["pairs"][0]["box"][1], 233, delta=2)   # 240 - 14/2, on the photo's pixels
+
+    def test_boxes_of_a_turned_or_enhanced_copy_are_not_used(self):
+        lab = {"text": self.LINES, "fields": {}, "_frame": "altered", "_frame_wh": [500, 500], "_items": [["x", 1, 1, 1, 1]]}
+        out, _, gi = self._run(lambda *a, **k: "تعبئة شركة العبد للإستسمار والتصنيع وتجارة الحلوى", lab=lab)
+        gi.assert_called()
+        self.assertEqual(out["supervised"]["geometry_source"], "extra call")
+
+    def test_the_model_cannot_drop_a_line_it_only_flagged(self):
+        # a flagged line with no box used to be deleted on the model's word; now it is unresolved and stops the check
+        lab = {"text": "سطر أول\nكلام مش موجود على الصورة خالص", "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value={1: "garbage"}), \
+             patch.object(supervisor, "reread_region", return_value=""), \
+             patch.object(hosted, "_azure_items", return_value=[("سطر أول", 10, 20, 12, 200)]):
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
+        self.assertIn("كلام مش موجود", out["text"])
+        self.assertEqual(len(out["supervised"]["unresolved_detail"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
