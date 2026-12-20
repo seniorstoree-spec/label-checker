@@ -5,7 +5,7 @@ lines of a label photo in one call (~2 s), which is the accurate route on real
 labels. The Groq / Gemini / OpenRouter chat readers were removed on purpose: no
 fallback, no provider switch, no reader setting to get wrong.
 """
-import os, json, base64, re, mimetypes, time, requests
+import os, json, base64, re, math, mimetypes, time, requests
 # One reader. Azure is not a chat API: it has its own call, see read_azure.
 PROVIDERS={"azure":("","AZURE_VISION_KEY","AZURE_VISION_ENDPOINT","")}
 PROMPT="""You transcribe a printed food label photo for a quality-control review. Copy what is printed, character for character, in the language it is printed in. Keep Arabic-Indic digits as printed.
@@ -363,7 +363,7 @@ def _sideways(items):
     """True when the printed lines run down the picture instead of across it: a label printed sideways on the page,
     or a page image exported that way. Measured on the reader's own line boxes, not guessed from the file."""
     try:
-        boxes=[(h,w) for _t,_x,_y,h,w in items if _t and len(_t)>3]
+        boxes=[(it[3],it[4]) for it in items if it[0] and len(it[0])>3]
         if len(boxes)<3: return False
         tall=sum(1 for h,w in boxes if h>w*1.15)
         return tall>=max(3,int(len(boxes)*0.6))
@@ -638,6 +638,14 @@ def read_azure(img_path,spec):
         try: best=_name_recheck(win[0],win[1],spec,best)
         except RateWait: raise
         except Exception: pass
+    try:
+        import supervisor as _sup
+        from PIL import Image as _Im
+        _W,_H=_Im.open(win[0]).size
+        _g,_skew,_lh=_sup.geometry_gate(win[1],(_W,_H))
+        best["_geom"]={"skew":_skew,"lh":_lh,"w":_W,"h":_H,"issues":_g}
+    except Exception:
+        pass
     return best
 
 def read_hosted(img_path, spec):
@@ -865,7 +873,11 @@ def _azure_items(img_bytes):
             if not t: continue
             bb=ln.get("boundingPolygon") or []
             ys=[p.get("y",0) for p in bb] or [0]; xs=[p.get("x",0) for p in bb] or [0]
-            out.append((t,min(xs),(min(ys)+max(ys))/2.0,max(1.0,max(ys)-min(ys)),max(1.0,max(xs)-min(xs))))
+            try:
+                _ang=math.degrees(math.atan2(bb[1].get("y",0)-bb[0].get("y",0), bb[1].get("x",0)-bb[0].get("x",0))) if len(bb)>=2 else 0.0
+            except Exception:
+                _ang=0.0
+            out.append((t,min(xs),(min(ys)+max(ys))/2.0,max(1.0,max(ys)-min(ys)),max(1.0,max(xs)-min(xs)),_ang))
     return out
 def spec_rows_from_boxes(items):
     """A spec table photo as rows. Each printed cell finds the header nearest to it on the picture, whichever way
@@ -876,7 +888,7 @@ def spec_rows_from_boxes(items):
     items=[it for it in items if not is_artwork_stamp(it[0])]
     if not items: return []
     heads=[]
-    for t,x,y,h,w in items:
+    for t,x,y,h,w in [it[:5] for it in items]:
         canon=field_of_header(t,loose=True)
         if canon: heads.append({"field":canon,"y":y,"h":h,"x":x,"vals":[]})
     if not heads:
@@ -899,7 +911,7 @@ def spec_rows_from_boxes(items):
                         break
                 if heads: break
         if not heads: return []
-    for t,x,y,h,w in items:
+    for t,x,y,h,w in [it[:5] for it in items]:
         if field_of_header(t,loose=True): continue
         best=None; bd=1e9
         for hd in heads:

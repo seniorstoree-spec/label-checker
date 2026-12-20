@@ -5,6 +5,7 @@ from checker import parse_spec, compare, ref_warning, to_image, label_input, LAB
 import hosted
 import sticker
 import anyfields
+import supervisor
 app=Flask(__name__)
 BUILD="2026-12-20a"   # printed on every result page: it must name the code that produced the page
 READER_VERSION="r10"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
@@ -409,6 +410,11 @@ def _dedupe_rows(rows):
         plen=len(prev.get("en") or "")+len(prev.get("ar") or ""); xlen=len(x.get("en") or "")+len(x.get("ar") or "")
         if (xc,xlen)>(pc,plen): out[pos[k]]=x
     return out
+class PhotoGate(Exception):
+    """The photo itself is not good enough to compare: a retake is asked for before any verdict."""
+    def __init__(self,codes):
+        self.codes=list(codes or [])
+        Exception.__init__(self,"," .join(self.codes))
 class SpecEmpty(ValueError):
     """The spec read produced no rows at all: that needs its own page, not a one-line error."""
 SPEC_NO_READER=("قراءة ورقة المواصفات من صورة محتاجة قارئ جداول، والتطبيق بقى بيقرا صور الملصقات بـ Azure Vision بس. "
@@ -2666,6 +2672,15 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     elif kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec,small_w=small_w,orig=label_path)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+        if not same_file:
+            # What the reader's own line boxes say about the photo: a tilt, or print too small to read. A photo
+            # that cannot be read is sent back for a retake, never compared and judged.
+            _gi=((lab.get("_geom") or {}).get("issues") or [])
+            if _gi: raise PhotoGate(_gi)
+            # The text supervisor: a line the model cannot believe is read again from its own region once, and
+            # only a line still unresolved is left as غير حاسم.
+            try: lab=supervisor.supervise_label(label_path,lab,spec)
+            except Exception: pass
         try: lab=anyfields.split_blocks(lab)      # a read that came back as blobs: one printed line, one field
         except Exception: pass
         shown=_upright(payload)
@@ -2726,6 +2741,26 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     # line is called a difference, every word of it has to be missing from the other side's whole reading.
     try:
         if plain_rows is None: rows=anyfields.reconcile(rows,spec,lab,srows,_L)
+    except Exception:
+        pass
+    # A line the supervisor flagged and could not resolve is not judged either way: it is غير حاسم with both
+    # texts shown, because the photo has not established what is printed there.
+    try:
+        _unres=[u for u in ((lab.get("supervised") or {}).get("unresolved") or []) if u]
+        if _unres and plain_rows is None:
+            from checker import _loose as _ls
+            for r in rows:
+                if r.get("status") not in ("Match","Different"): continue
+                _lv=_ls(r.get("label") or "")
+                if not _lv: continue
+                for u in _unres:
+                    _lu=_ls(u)
+                    if _lu and (_lv in _lu or _lu in _lv):
+                        r.update(status="Inconclusive",fix="",review=True,
+                                 note=("السطر ده مش مؤكد: القارئ رجّعه كده %s، والمراجعة ما قدرتش تثبته - مش فرق ومش مطابقة" % (u[:80]) if _L=="ar"
+                                       else "not confirmed: the reader returned %s and the review could not settle it - neither a match nor a difference" % (u[:80])))
+                        for k in ("hl_ref","hl_lab","hlc_ref","hlc_lab","needs_second"): r.pop(k,None)
+                        break
     except Exception:
         pass
     # A difference is never reported from one read. Verify candidate Differences with up to three fresh reads.
@@ -2963,6 +2998,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if lab.get("strip_lines"):
             _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
         if lab.get("lines"): _rl+=" · lines: %d found, %d re-read line by line"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
+        _sv=lab.get("supervised") or {}
+        if _sv.get("flagged"): _rl+=" · supervisor: %d of %d lines flagged, %d re-read"%(int(_sv.get("flagged") or 0),int(_sv.get("lines") or 0),int(_sv.get("repaired") or 0))
+        if _sv.get("unresolved"): _rl+=" · %d line(s) not confirmed"%len(_sv.get("unresolved") or [])
         if lab.get("truncated"): _rl+=" · truncated read"
         for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
     except Exception: pass
@@ -3016,6 +3054,14 @@ def _err_page(h,p,bullets=(),extra=""):
 <ul style="line-height:2;padding-inline-start:20px;margin:10px 0">{% for b in bullets %}<li>{{b}}</li>{% endfor %}</ul>
 <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class=btn href="/">{{again}}</a><button style="background:#555" onclick="history.back()">{{back}}</button></div></div></main></html>""",
 h=h,p=p,extra=extra,bullets=list(bullets),again=T("again"),back=T("back"),**ctx())
+def _gate_page(codes):
+    """The retake page: what is wrong with the photo and exactly what to do, in his own words."""
+    L0=lang()
+    got=supervisor.gate_page_text(codes,L0)
+    if not got: return _err_page(T("err"),T("badtype_lab"))
+    head,lines=got
+    return _err_page(head,lines[0] if lines else "",lines[1:] or [T("sm_b3")])
+
 def _no_text_page(slot,name=""):
     sl=T("slot_spec") if slot=="spec" else T("slot_label")
     return _err_page(T("ex_h"),T("ex_p").replace("{slot}",sl).replace("{f}",html.escape(name or sl)))
@@ -3195,6 +3241,12 @@ def check():
             spec=_retry_unclear_spec(paths["spec"],spec)      # a photographed table gets the same second look
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
+        if paths["label"].lower().endswith(_IMG_EXT) and not (stk.get("label")):
+            # The photo itself is judged before anything is read from it: a tilted, blurred, glared, shadowed,
+            # too-far or cut-off photo is sent back for a retake instead of being read and judged.
+            try: _pg=supervisor.photo_gate(paths["label"])
+            except Exception: _pg=[]
+            if _pg: raise PhotoGate(_pg)
         same=_same_file(sa,la) or _same_picture(sa,la)
         pre=None
         if extra_paths and not stk.get("label") and not spec.get("plain_reference"):
@@ -3248,6 +3300,7 @@ def check():
         _m=str(e)
         if any(c in _m for c in ("returned 4","returned 5","UNAVAILABLE","high demand","API key","quota","exceeded","No reader key","No reader available","timed out","Timeout","timed-out","Connection","generativelanguage","HTTPSConnectionPool","ConnectionError","ReadTimeout")):
             return _reader_busy_page(0),400
+        if isinstance(e,PhotoGate): return _gate_page(e.codes),200
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
