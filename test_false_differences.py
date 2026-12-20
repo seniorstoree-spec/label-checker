@@ -131,5 +131,43 @@ class FalseDifferenceTests(unittest.TestCase):
         self.assertIn(out[0]["status"], ("Match", "Spelling"))
 
 
+class LanguageTests(unittest.TestCase):
+    LAB_LINES = [
+        "سكر بودرة فائق النعومة",
+        "الصلاحية : عامان من تاريخ الإنتاج المطبوع على العبوة",
+        "sugar15 gm. . [14].pdf 1 21/10/2025",
+        "3113 PM",
+        "CALL US",
+        "17111",
+        "@BabdpatisserieEgypt",
+        "صنع فى مصر م .ق.م ١٩٠٣ / ٢٠٠٥",
+    ]
+
+    def test_latin_fragments_do_not_make_an_arabic_label_english(self):
+        import langkit
+        self.assertEqual(langkit.doc_lang(self.LAB_LINES), "ar")
+        self.assertGreater(langkit.doc_langs(self.LAB_LINES)["ar"], langkit.doc_langs(self.LAB_LINES).get("en", 0))
+
+    def test_a_pure_arabic_and_a_pure_french_document_share_no_language(self):
+        import langkit
+        ar = langkit.doc_langs(["سكر بودرة فائق النعومة", "الصلاحية: عامان من تاريخ الإنتاج", "صنع فى مصر"])
+        fr = langkit.doc_langs(["Sucre glace extra fin", "Ingredients: sucre", "Fabrique en Egypte", "Valable 24 mois"])
+        self.assertFalse(set(ar) & set(fr))
+
+    def test_the_sugar_pair_compares_and_does_not_refuse(self):
+        # the exact two documents he compared: both Arabic, one with Latin fragments inside it
+        import io, os, re, sys
+        os.environ.setdefault("DATA_BACKEND", "memory")
+        from index import app
+        c = app.test_client()
+        # both sides as text: the same check the app runs on two readings, without a reader call
+        import anyfields, checker
+        spec = {"fields": [("storage", "", "(يحفظ في مكان بارد جاف بعيدا عن أشعة الشمس المباشرة)")], "ingredients": []}
+        lab = {"fields": {"storage": {"en": (None, 0), "ar": ("(يحفظ في مكان بارد جاف بعيدا عن أشعة الشمس المباشرة)", .9)}},
+               "text": "\n".join(self.LAB_LINES)}
+        rows = anyfields.finalize(rows_for([("storage", spec["fields"][0][2], lab["fields"]["storage"]["ar"][0])]), spec, lab)
+        self.assertNotEqual(rows[0]["status"], "Languages")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

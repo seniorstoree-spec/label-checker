@@ -248,6 +248,33 @@ def lang_of(s):
     return "en" if not scores.get("fr") else "fr"
 
 
+def doc_langs(lines):
+    """The languages a document is actually printed in, counted over its content lines.
+
+    A document is not one language because one line of it is: a Latin brand handle, "CALL US", a URL, a number
+    or a file stamp inside an Arabic label is a fragment, not a language. Only lines that carry real words are
+    counted, and a line printed in two scripts counts for both."""
+    from collections import Counter
+    c = Counter()
+    for ln in (lines or []):
+        t = (ln or "").strip()
+        if not t: continue
+        letters = [ch for ch in t if ch.isalpha()]
+        if len(letters) < 3: continue
+        if re.search(r"\.(?:pdf|ai|psd|indd|eps|jpe?g|png|tiff?)\b", t, re.I): continue   # a print stamp
+        if re.match(r"^[@#]|www\.|https?://", t, re.I): continue                          # a handle or a link
+        ar = sum(1 for ch in letters if _AR.match(ch))
+        lat = sum(1 for ch in letters if ch.isascii())
+        if ar and ar >= lat: c["ar"] += 1
+        elif lat and lat > ar: c[lang_of(t)] += 1
+    return c
+
+def doc_lang(lines, default="en"):
+    """The language the document is mostly printed in."""
+    c = doc_langs(lines)
+    if not c: return default
+    return c.most_common(1)[0][0]
+
 _CODE = re.compile(r"\b(?:bc|lot|b\.?\s?no|batch|code)\b[\s.:\-]*[a-z0-9\-/]{2,}", re.I)
 _DATEISH = re.compile(r"\b\d{1,2}\s*[/\-.]\s*\d{2,4}\b")
 

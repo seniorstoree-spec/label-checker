@@ -11,7 +11,7 @@ import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checker as c
 
-EXPECT_RULE_VERSION = "r5"
+EXPECT_RULE_VERSION = "r6"
 if EXPECT_RULE_VERSION != c.RULE_VERSION:
     print("RULE VERSION MISMATCH: this gate expects " + EXPECT_RULE_VERSION + ", checker.py says " + c.RULE_VERSION + ". Confirm the new verdicts, then update EXPECT_RULE_VERSION here.")
     sys.exit(1)

@@ -942,6 +942,7 @@ def is_artwork_junk(text):
     t=(text or "").strip()
     if not t: return False
     if is_artwork_stamp(t): return True
+    if re.match(r"^call\s*us\b[\s:.\-]*[\d\s\-]*$",t,re.I): return True    # the call-us strip on its own line
     return bool(re.search(r"www\.|https?://|^@|\s@\s",t,re.I))
 
 BLOCK_WORDS={
