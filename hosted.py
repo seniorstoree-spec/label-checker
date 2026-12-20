@@ -659,6 +659,12 @@ def read_azure(img_path,spec):
         _W,_H=_Im.open(win[0]).size
         _g,_skew,_lh=_sup.geometry_gate(win[1],(_W,_H))
         best["_geom"]={"skew":_skew,"lh":_lh,"w":_W,"h":_H,"issues":_g}
+        # The boxes of the SAME call that produced these lines, and the size of the picture they are measured on.
+        # A later step that needs to find a line on the photo takes them from here: a second reader call on other
+        # pixels reads the line slightly differently, so its text cannot be matched back to this one.
+        best["_items"]=[[it[0],round(float(it[1]),1),round(float(it[2]),1),round(float(it[3]),1),round(float(it[4]),1)] for it in win[1]]
+        best["_frame_wh"]=[_W,_H]
+        best["_frame"]="plain" if win[0] is img else "altered"     # plain = only resized, so boxes scale to the original
     except Exception:
         pass
     return best
