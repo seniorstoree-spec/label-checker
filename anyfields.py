@@ -2,6 +2,7 @@
 import json, re
 from PIL import Image, ImageOps
 from sticker import _norm, _date, _num, _items, _ask, _crop, _full_box, ean13_ok, _cache_key
+import hosted
 
 # ---------- reading any picture as data, whatever fields it carries ----------
 # The sticker above has a known layout. This does not: it asks for every labelled item the
@@ -215,6 +216,7 @@ def g_spec_of(data):
     rows, unclear = [], set()
     for r in data.get("rows") or []:
         v = r.get("value") or ""
+        if v and hosted.is_artwork_junk(v): continue      # a print stamp or a file name is not a field value
         if r["status"] == "ok" and v:
             ar = bool(re.search(r"[\u0600-\u06FF]", v))
             rows.append({"field": r["name"], "en": ("" if ar else v), "ar": (v if ar else ""), "conf": 1.0,
@@ -231,6 +233,7 @@ def g_lab_of(data):
     fields, canon, gloss = {}, {}, {}
     for r in data.get("rows") or []:
         v = (r.get("value") or "") if r["status"] == "ok" else "?"
+        if v and hosted.is_artwork_junk(v): continue
         fields[r["name"]] = {"en": (v, 1.0 if r["status"] == "ok" else 0.2),
                              "ar": (v, 1.0 if r["status"] == "ok" else 0.2)}
         canon[r["name"]] = r.get("canon") or ""
@@ -761,6 +764,97 @@ def finalize(rows, spec, lab, L="ar"):
         if _no_letters(sv) or _no_letters(lv): continue
         if _lk9.lang_of(sv) != _lk9.lang_of(lv):
             r.update(status="Languages", note="", fix="")
+    return rows
+
+def _wordlist(s):
+    import langkit
+    return langkit.words(s or "")
+
+def _doc_words(spec, lab, srows):
+    """Every word each side printed, as a bag: what the whole document says, not one field of it. The print
+    stamp down the sheet edge is dropped first, so it can never make a line look present."""
+    import hosted
+    ps, pl = [], []
+    for f, en, ar in (spec.get("fields") or []):
+        ps += [en or "", ar or ""]
+    for r in (srows or []):
+        ps += [str(r.get("en") or ""), str(r.get("ar") or ""), str(r.get("raw") or "")]
+    ps.append(str(spec.get("raw_text") or ""))
+    for k, d in (lab.get("fields") or {}).items():
+        if isinstance(d, dict):
+            for sl in ("en", "ar"):
+                c = d.get(sl)
+                if isinstance(c, (list, tuple)) and c: pl.append(str(c[0] or ""))
+                elif isinstance(c, str): pl.append(c)
+    pl.append(str(lab.get("text") or ""))
+    def bag(parts):
+        out = []
+        for p in parts:
+            for ln in str(p).splitlines():
+                if not ln.strip() or hosted.is_artwork_junk(ln): continue
+                out += _wordlist(ln)
+        return out
+    from collections import Counter
+    return Counter(bag(ps)), Counter(bag(pl))
+
+def _cover(tokens, bag, vocab, allow=1):
+    """Are all these words printed in the other side's reading? A word may be covered by a spelling variant of
+    itself found there, and only a couple of them: that is the same word read slightly differently, not data
+    the other side does not carry."""
+    from collections import Counter
+    need = Counter(tokens); used = 0; variants = []
+    for w, n in need.items():
+        have = bag.get(w, 0)
+        if have >= n: continue
+        miss = n - have
+        if used + miss > allow: return False, variants
+        twin = None
+        for v in vocab:
+            if v == w or not bag.get(v): continue
+            try:
+                from checker import _spell_pair
+                if _spell_pair(w, v): twin = v; break
+            except Exception:
+                break
+        if not twin: return False, variants
+        used += miss; variants.append((w, twin))
+    return True, variants
+
+def reconcile(rows, spec, lab, srows=None, L="ar"):
+    """A field can be cut, joined or split differently on the two sides and still carry the same data: the
+    reference prints a storage instruction on one line and the label prints the same words on two, or the two
+    lines of a field come back in the other order. Before a line is called a difference, every word of it has
+    to be missing from the other side's whole reading. Nothing is invented: the words have to be there."""
+    from collections import Counter
+    try:
+        sbag, lbag = _doc_words(spec, lab, srows)
+    except Exception:
+        return rows
+    if not sbag or not lbag: return rows
+    svocab = list(sbag); lvocab = list(lbag)
+    import langkit as _lk
+    for r in rows:
+        if r.get("status") != "Different": continue
+        sv = str(r.get("spec") or ""); lv = str(r.get("label") or "")
+        if not sv or not lv or sv in ("\u2014", "?") or lv in ("\u2014", "?"): continue
+        # Arabic only. His rule for Arabic is word by word with the brackets, stops and commas ignored, so a
+        # line cut or ordered differently on the two sides is the same data. Every other language is compared
+        # letter by letter and comma by comma, exactly as he asked, and is never reconciled here.
+        if not (_lk.is_arabic_script(sv) and _lk.is_arabic_script(lv)): continue
+        a = _wordlist(sv); b = _wordlist(lv)
+        if not a or not b: continue
+        ok_s, vs = _cover(a, lbag, lvocab)
+        ok_l, vl = _cover(b, sbag, svocab)
+        if ok_s and ok_l:
+            note = ("\u0645\u0637\u0627\u0628\u0642: \u0646\u0641\u0633 \u0627\u0644\u0643\u0644\u0627\u0645 \u0645\u0637\u0628\u0648\u0639 \u0639\u0644\u0649 \u0627\u0644\u0637\u0631\u0641 \u0627\u0644\u062a\u0627\u0646\u064a\u060c \u0648\u0644\u0648 \u0645\u0642\u0633\u0648\u0645 \u0623\u0648 \u0645\u0631\u062a\u0651\u0628 \u0628\u0634\u0643\u0644 \u0645\u062e\u062a\u0644\u0641" if L == "ar"
+                    else "matched: the same words are printed on the other side, even if split or ordered differently")
+            if vs or vl:
+                _v = (vs + vl)[0]
+                note += ((" \u00b7 \u0643\u0644\u0645\u0629 \u0627\u062a\u0642\u0631\u062a \u0628\u0627\u062e\u062a\u0644\u0627\u0641 \u0628\u0633\u064a\u0637: %s / %s" % (_v[0], _v[1])) if L == "ar"
+                         else " \u00b7 one word was read slightly differently: %s / %s" % (_v[0], _v[1]))
+            r.update(status="Match", fix="", review=False, strict_ok=True, note=note)
+            for k in ("hl_ref", "hl_lab", "hlc_ref", "hlc_lab", "needs_second"):
+                r.pop(k, None)
     return rows
 
 def _cell(v):
