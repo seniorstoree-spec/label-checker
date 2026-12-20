@@ -134,6 +134,18 @@ class SupervisorTests(unittest.TestCase):
         rr.assert_not_called()
         self.assertEqual(len(out["supervised"]["unresolved"]), 1)
 
+    def test_a_reread_of_a_different_line_is_never_applied_as_a_repair(self):
+        # the enlarged crop landed beside the line and came back as a neighbouring line: the reading is not
+        # rewritten from it, and the line is reported unconfirmed rather than quietly replaced
+        lab = {"text": "صنع فى مصر م .ق.م ١٩٠٣ / ٢٠٠٥\nسطر تاني", "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value={0: "broken"}), \
+             patch.object(supervisor, "reread_region", return_value="(المنطقة الصناعية - الشرابية) - القاهرة"), \
+             patch.object(hosted, "_azure_items", return_value=[("صنع فى مصر م .ق.م ١٩٠٣ / ٢٠٠٥", 10, 20, 12, 200)]):
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
+        self.assertIn("صنع فى مصر", out["text"])
+        self.assertEqual(out["supervised"]["repaired"], 0)
+        self.assertEqual(len(out["supervised"]["unresolved"]), 1)
+
     def test_the_supervisor_never_sets_a_comparison_status(self):
         # it may rewrite the text and nothing else: the rows a comparison produced must come back untouched
         rows = [{"field": "storage", "status": "Different", "spec": "أ", "label": "ب"}]
