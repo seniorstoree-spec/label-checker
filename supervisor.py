@@ -249,6 +249,13 @@ def norm_line(s):
     t = re.sub(r"[^\w]+", "", t.lower())
     return t
 
+def line_ratio(a, b):
+    """How much two readings of one printed line are the same line, 0 to 1, on the normalised words."""
+    import difflib
+    na, nb = norm_line(a), norm_line(b)
+    if not na or not nb: return 0.0
+    return difflib.SequenceMatcher(None, na, nb).ratio()
+
 def find_box(line, items):
     """Where on the photo the reader placed this printed line. Exact first, then the same words ignoring spacing and
     punctuation, then a prefix, then the closest run of matching words. Nothing is invented: a line that only
@@ -354,6 +361,10 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
             # the region could not be read at all: the line is not established either way
             unresolved.append({"line": old, "why": why}); continue
         if got.strip() != old.strip():
+            if line_ratio(got, old) < 0.5:
+                # the region came back as a different line, not as this one read better: the enlarged crop
+                # landed beside the line. Nothing is repaired from it - the line stays as read and unconfirmed.
+                unresolved.append({"line": old, "why": why}); continue
             new_lines[i] = got.strip(); repaired += 1
         # a re-read that comes back the same is a confirmation of the line, not a problem with it
     if repaired or dropped:
