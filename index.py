@@ -807,7 +807,7 @@ if(!src){src=await new Promise(r=>{const u=URL.createObjectURL(file);const im=ne
 if(!src){if(file.size>1500000){alert({{T('badimg')|tojson}});return false;}return true;}
 const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;const k=Math.min(1,(maxpx||2000)/Math.max(w0,h0));
 const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);const g2=c.getContext('2d');g2.fillStyle='#fff';g2.fillRect(0,0,c.width,c.height);g2.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.95);if(blob&&blob.size>2600000)blob=await enc(0.85);if(blob&&blob.size>2600000)blob=await enc(0.7);
 if(blob){fd.set(nm,blob,nm+'.jpg');addSent(blob);}return true;}
 const keepOrig=x=>!!x&&((x.type||'').indexOf('image/')!==0||x.size<=1200000);let sent=0;const addSent=x=>{if(x&&x.size)sent+=x.size;};
 try{const sp0=document.getElementById('sp').files[0],lb0=document.getElementById('lab').files[0];if(sp0&&keepOrig(sp0)){fd.set('spec_orig',sp0,sp0.name||'spec');addSent(sp0);}if(lb0&&keepOrig(lb0)){fd.set('label_orig',lb0,lb0.name||'label');addSent(lb0);}}catch(x){}
@@ -816,7 +816,7 @@ if(!okL||!okS){document.getElementById('b').disabled=false;s.textContent='';retu
 for(const [ci,nm] of [['spc','spec'],['lbc','label']]){const c=document.getElementById(ci);if(c&&c.files&&c.files[0]){try{if(keepOrig(c.files[0])){fd.set(nm+'_orig',c.files[0],c.files[0].name||nm);addSent(c.files[0]);}}catch(x){}await shrink(c,nm,2000);}}
 async function shrinkTo(file,nm){if(!file)return;try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
 if(!src)return;const k=Math.min(1,2000/Math.max(src.width,src.height));const c=document.createElement('canvas');c.width=Math.round(src.width*k);c.height=Math.round(src.height*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);if(blob){fd.append(nm,blob,nm+'.jpg');addSent(blob);}}catch(x){}}
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.95);if(blob&&blob.size>2600000)blob=await enc(0.85);if(blob&&blob.size>2600000)blob=await enc(0.7);if(blob){fd.append(nm,blob,nm+'.jpg');addSent(blob);}}catch(x){}}
 try{fd.delete('label_extra');const le=document.getElementById('lbe');if(le&&le.files&&le.files.length){for(const f2 of Array.from(le.files).slice(0,4)){await shrinkTo(f2,'label_extra');}}}catch(x){}
 const spf=fd.get('spec');if(spf&&spf.size&&(spf.type||'').startsWith('image/')){try{fd.set('spec_rows',JSON.stringify(await specPre(spf,s)));}catch(x){alert(x.message);location.reload();return;}}
 if(sent>4200000){alert({{T('toobig')|tojson}});document.getElementById('b').disabled=false;s.textContent='';return;}
@@ -999,7 +999,7 @@ const fd=new FormData(f);let sent=0;
 try{let src=null;try{src=await createImageBitmap(file);}catch(x){}
 if(!src){src=await new Promise(r=>{const u=URL.createObjectURL(file);const im=new Image();im.onload=()=>{URL.revokeObjectURL(u);r(im);};im.onerror=()=>{URL.revokeObjectURL(u);r(null);};im.src=u;});}
 if(src){const w0=src.width||src.naturalWidth,h0=src.height||src.naturalHeight;const k=Math.min(1,2000/Math.max(w0,h0));const c=document.createElement('canvas');c.width=Math.round(w0*k);c.height=Math.round(h0*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
-const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.88);if(blob&&blob.size>2200000)blob=await enc(0.72);if(blob&&blob.size>2200000)blob=await enc(0.55);
+const enc=q=>new Promise(r=>c.toBlob(r,'image/jpeg',q));let blob=await enc(0.95);if(blob&&blob.size>2600000)blob=await enc(0.85);if(blob&&blob.size>2600000)blob=await enc(0.7);
 if(blob){fd.set('closeup',blob,'closeup.jpg');sent=blob.size;}}else{sent=file.size;}
 }catch(x){sent=file.size;}
 if(sent>4200000){alert({{T('toobig')|tojson}});btn.disabled=false;return;}
