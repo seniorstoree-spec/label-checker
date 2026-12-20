@@ -1128,30 +1128,41 @@ def _cond(path):
     except Exception:
         return None
 
-def _prep(path):
+def _prep(path, route_indices=None):
     """The label as the reader should see it: upright first, then cleaned copies that fight what a phone does to print.
-    Returns [(name, path)] in the order they are tried."""
+    Returns [(name, path)] in the order they are tried. Route positions: 0 gray+upscale+denoise, 1 as-is,
+    2 moire-kill, 3 ink-only, 4 conditioned copy. route_indices builds only those positions (None builds all),
+    so a check that reads one route does not pay for, or leave behind, the files of the others."""
     from PIL import Image, ImageOps, ImageFilter
+    want=None if route_indices is None else set(route_indices)
+    def need(i): return want is None or i in want
     up=_upright(path); base=os.path.splitext(path)[0]
-    out=[]
-    try:
-        im=Image.open(up).convert("L")
-        w,h=im.size; m=max(w,h) or 1
-        k=max(1.0,float(UPSCALE_TO)/m)
-        if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
-        im=ImageOps.autocontrast(im,cutoff=2)
-        g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
-        p1=base+"_r1.jpg"; g.save(p1,quality=90); out.insert(0,("gray+upscale+denoise",p1)); out.append(("as-is",up))
-        h2=im.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=3,percent=200,threshold=1))
-        p2=base+"_r2.jpg"; h2.save(p2,quality=90); out.append(("moire-kill",p2))
-        hist=im.histogram(); tot=sum(hist) or 1
-        mean=sum(i*c for i,c in enumerate(hist))/tot
-        b=h2.point(lambda v: 255 if v>mean*0.92 else 0)
-        p3=base+"_r3.jpg"; b.save(p3,quality=90); out.append(("ink-only",p3))
-    except Exception: pass
-    c=_cond(path)
-    if c: out.append((c[0],c[1]))   # the conditioned copy is a second opinion, never the first read
-    return out
+    out={}
+    if need(1): out[1]=("as-is",up)
+    if need(0) or need(2) or need(3):
+        try:
+            im=Image.open(up).convert("L")
+            w,h=im.size; m=max(w,h) or 1
+            k=max(1.0,float(UPSCALE_TO)/m)
+            if k>1: im=im.resize((int(w*k),int(h*k)),Image.LANCZOS)
+            im=ImageOps.autocontrast(im,cutoff=2)
+            if need(0):
+                g=im.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.UnsharpMask(radius=2,percent=170,threshold=2))
+                p1=base+"_r1.jpg"; g.save(p1,quality=90); out[0]=("gray+upscale+denoise",p1)
+            if need(2) or need(3):
+                h2=im.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.UnsharpMask(radius=3,percent=200,threshold=1))
+                if need(2):
+                    p2=base+"_r2.jpg"; h2.save(p2,quality=90); out[2]=("moire-kill",p2)
+                if need(3):
+                    hist=im.histogram(); tot=sum(hist) or 1
+                    mean=sum(i*c for i,c in enumerate(hist))/tot
+                    b=h2.point(lambda v: 255 if v>mean*0.92 else 0)
+                    p3=base+"_r3.jpg"; b.save(p3,quality=90); out[3]=("ink-only",p3)
+        except Exception: pass
+    if need(4):
+        c=_cond(path)
+        if c: out[4]=(c[0],c[1])   # the conditioned copy is a second opinion, never the first read
+    return [out[i] for i in sorted(out)]
 def _read_score(lab):
     f=(lab or {}).get("fields") or {}
     nf=sum(1 for k in f if any((f[k].get(l) or (None,0))[0] for l in ("en","ar")))
@@ -1162,13 +1173,14 @@ READ_GOOD=int(os.environ.get("READ_GOOD","110") or "110")
 def _read_once(path,spec,cache_bust=""):
     """Read the label through more than one cleaned copy and keep the reading that recovers the most."""
     _tp=time.time()
-    routes=_prep(path)
-    _tick("prep",_tp)
     want=request.args.get("route") or request.form.get("route")
-    if want not in (None,""):
-        try: routes=[routes[int(want)]]
-        except Exception: pass
-    if want in (None,""): routes=routes[:1]      # one whole-photo read per check
+    if want in (None,""):
+        routes=_prep(path,[0]) or _prep(path,[1])      # one whole-photo read per check; the photo as it is if the cleaned copy fails
+    else:
+        try: routes=_prep(path,[int(want)])
+        except Exception: routes=[]
+        if not routes: routes=_prep(path)             # an unusable route number reads every route, as before
+    _tick("prep",_tp)
     t0=time.time()
     best=None; best_score=-1; best_name=""; last=None
     for name,rp in routes:

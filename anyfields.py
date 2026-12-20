@@ -678,12 +678,12 @@ def g_fold(rows, spec, lab, sides, L="ar"):
         if r.get("status") != "Missing": continue
         sv = str(r.get("spec") or "")
         if not sv or sv in ("\u2014", "?"): continue
-        a = _lk9.fold(_lk9.strip_codes(sv))
+        a = _lk8.fold(_lk8.strip_codes(sv))
         if len(a) < 12: continue
         for _nm, _d in ((lab or {}).get("fields") or {}).items():
             if not isinstance(_d, dict): continue
             v = (_d.get("en") or (None, 0))[0] or (_d.get("ar") or (None, 0))[0] or ""
-            b = _lk9.fold(_lk9.strip_codes(v))
+            b = _lk8.fold(_lk8.strip_codes(v))
             if len(b) >= 12 and (b in a or a in b or _cover(sv, v)):
                 r.update(note=(("ممكن يكون موجود في سطر تاني على الملصق: " if L == "ar" else "may be printed in another label line: ") + str(v)[:80]))
                 break
