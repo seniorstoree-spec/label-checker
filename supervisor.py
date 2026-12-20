@@ -296,6 +296,19 @@ def find_box(line, items):
         return (best[1], best[2] - best[3] / 2.0, best[4], best[3])
     return None
 
+def proportional_box(i, lines, img_path):
+    """Where a flagged line must be when the geometry pass gave us nothing at all: the reading is in the order the
+    reader returned, so if it is laid out down the sheet this line sits at its own share of the height. Only the
+    text that comes back and resembles the line is used, so a wrong band costs a reader call, never a wrong line."""
+    try:
+        from PIL import Image as _Im, ImageOps as _IO
+        im = _IO.exif_transpose(_Im.open(img_path)); W, H = im.size
+    except Exception:
+        return None
+    n = max(1, len(lines)); h = max(10.0, H / float(n))
+    y = H * (i + 0.5) / float(n)
+    return (W * 0.08, y - h / 2.0, W * 0.84, h)
+
 def band_box(i, lines, placed, items):
     """Where a flagged line must be on the photo when its text cannot be matched: the reading is in the order the
     reader returned, so the line sits between the nearest line above it that was placed and the nearest one below.
@@ -388,6 +401,10 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     for i, why in sorted(bad.items()):
         old = lines[i]
         box = find_box(old, items) or band_box(i, lines, placed, items)
+        if box is None and not items:
+            # nothing came back from the geometry pass at all: the only honest thing left is the line's share
+            # of the sheet, and a re-read that has to resemble the line to be used
+            box = proportional_box(i, lines, img_path)
         if box is None:
             if why == "garbage":
                 # the model says this is not words at all, and the reader did not place it on the picture as a
