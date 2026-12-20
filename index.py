@@ -5,12 +5,13 @@ from checker import parse_spec, compare, ref_warning, to_image, label_input, LAB
 import hosted
 import sticker
 import anyfields
+import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20b"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r11"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-20c"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r12"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-20b"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-20c"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -180,7 +181,7 @@ TX={
 "xguess":("[GUESS]","[تخمين]"),
 "xfoot":("Review aid only. Not an approval or compliance verdict.","أداة مراجعة فقط. ليست اعتمادًا أو حكمًا بالمطابقة."),
 }
-ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"مش موجود في اللابل","Unreadable":"مش مقروء في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"فرق مش مؤكد","Review":"كلام مختلف محتاج تأكيد","Languages":"لغتان مختلفتان","NameReview":"راجع الاسم"}
+ST_AR={"Match":"مطابق","Different":"مختلف","Missing":"مش موجود في اللابل","Unreadable":"مش مقروء في الصورة","Reference":"مرجع فقط","Spelling":"فروق إملائية","Inconclusive":"غير حاسم","Review":"كلام مختلف محتاج تأكيد","Languages":"لغتان مختلفتان","NameReview":"راجع الاسم"}
 ST_EN={"Match":"Match","Different":"Different","Missing":"Missing","Unreadable":"Unclear","Spelling":"Spelling difference","Reference":"Reference only","Inconclusive":"Not confirmed","Review":"Needs manual review","Languages":"Different languages","NameReview":"Check the name"}
 def st_disp(k,L=None):
     L=L or lang()
@@ -384,6 +385,15 @@ def _fkey(f):
     """Field-name key for spotting the same cell emitted twice in one read."""
     t=(f or "").strip().lower().rstrip(":").strip()
     return "".join(t.split())
+def _name_key(v):
+    """A product name as the same name: the Arabic spelling variants he never counts (hamza forms, ta-marbuta,
+    alef-maksura) folded away, digits unified. Latin letters and accents stay exactly as printed."""
+    import langkit as _lk
+    t=_lk.digits(v or "")
+    for a,b in (("\u0623","\u0627"),("\u0625","\u0627"),("\u0622","\u0627"),("\u0649","\u064a"),
+                ("\u0629","\u0647"),("\u0624","\u0648"),("\u0626","\u064a")):
+        t=t.replace(a,b)
+    return "".join(ch for ch in t.lower() if ch.isalnum())
 def _dedupe_rows(rows):
     """One field name is one value in a spec sheet. If a read emits the same name twice (usually the reader re-reading a cell as a continuation line), keep the better reading and drop the other, so the same file in both slots can never differ against itself."""
     out=[]; pos={}
@@ -400,6 +410,11 @@ def _dedupe_rows(rows):
         plen=len(prev.get("en") or "")+len(prev.get("ar") or ""); xlen=len(x.get("en") or "")+len(x.get("ar") or "")
         if (xc,xlen)>(pc,plen): out[pos[k]]=x
     return out
+class PhotoGate(Exception):
+    """The photo itself is not good enough to compare: a retake is asked for before any verdict."""
+    def __init__(self,codes):
+        self.codes=list(codes or [])
+        Exception.__init__(self,"," .join(self.codes))
 class SpecEmpty(ValueError):
     """The spec read produced no rows at all: that needs its own page, not a one-line error."""
 SPEC_NO_READER=("قراءة ورقة المواصفات من صورة محتاجة قارئ جداول، والتطبيق بقى بيقرا صور الملصقات بـ Azure Vision بس. "
@@ -411,9 +426,16 @@ def _spec_from_rows(out):
     for x in out:
         if x["field"].lower().startswith("ingredient"): ing.append({"en":x["en"],"ar":x["ar"]})
         else: scal.append((x["field"],x["en"],x["ar"]))
-    return {"fields":scal,"ingredients":ing,
-            "canon":{x["field"]:(x.get("canon") or "") for x in out},
-            "gloss":{x["field"]:((x.get("en") or "").strip()) for x in out}},out
+    _raw=[]
+    for x in out:
+        for _ln in (x.get("raw") or "").splitlines():
+            _ln=_ln.strip()
+            if _ln and _ln not in _raw: _raw.append(_ln)
+    d={"fields":scal,"ingredients":ing,
+       "canon":{x["field"]:(x.get("canon") or "") for x in out},
+       "gloss":{x["field"]:((x.get("en") or "").strip()) for x in out}}
+    if _raw: d["raw_text"]="\n".join(_raw)     # every line the reference read returned, for the document check
+    return d,out
 def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     """A spec sheet photographed on paper, read with the same reader as the label: Azure AI Vision returns every
     printed line in one call, and each line is mapped to the field names it prints. No chat reader, no paging:
@@ -858,6 +880,26 @@ def _hl_chars(text,spans,cls):
     out.append(html.escape(text[last:]))
     return "".join(out)
 
+_AR_FOLD_CH={"\u0623":"\u0627","\u0625":"\u0627","\u0622":"\u0627","\u0671":"\u0627","\u0629":"\u0647",
+             "\u0649":"\u064a","\u06a9":"\u0643","\u06cc":"\u064a","\u0624":"\u0648","\u0626":"\u064a"}
+_AR_DROP=_re.compile(r"[\u064b-\u0652\u0670\u0640\u200b-\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]")
+def _fold_display(s):
+    """The same text with the Arabic spelling variants folded and the invisible marks dropped, with the map
+    back to the characters as printed. Hamza, ta-marbuta, alef-maksura and a diacritic are the same letter in
+    the same word, so they are never pointed at as a difference. Latin text is left exactly as printed."""
+    out=[]; idx=[]
+    for i,ch in enumerate(s or ""):
+        if _AR_DROP.match(ch): continue
+        out.append(_AR_FOLD_CH.get(ch,ch)); idx.append(i)
+    return "".join(out),idx
+def _map_spans(spans,idx,n):
+    out=[]
+    for i1,i2 in spans:
+        s0=idx[i1] if i1<len(idx) else n
+        e0=(idx[i2-1]+1) if (i2>i1 and i2-1<len(idx)) else s0
+        out.append((s0,e0))
+    return out
+
 def _diff_spans(a,b):
     """The character spans that differ between the reference line and the label line, on each side, so the
     report can point at the exact characters instead of describing them in a note."""
@@ -883,7 +925,9 @@ def _mark_rows(rows):
         sv=str(r.get("spec") or ""); lv=str(r.get("label") or "")
         if not sv or not lv or lv in ("\u2014","-",""): continue
         try:
-            a,b=_diff_spans(sv,lv)
+            fa,ia=_fold_display(sv); fb,ib=_fold_display(lv)
+            a,b=_diff_spans(fa,fb)
+            a=_map_spans(a,ia,len(sv)); b=_map_spans(b,ib,len(lv))
         except Exception:
             continue
         if a: r["hlc_ref"]=a
@@ -2628,6 +2672,15 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     elif kind=="image":
         lab=(lab_from_rows(srows) if srows else lab_from_spec(spec)) if same_file else _read_best(payload,spec,small_w=small_w,orig=label_path)
         if _empty_reading(lab): raise RuntimeError(T("lab_empty"))
+        if not same_file:
+            # What the reader's own line boxes say about the photo: a tilt, or print too small to read. A photo
+            # that cannot be read is sent back for a retake, never compared and judged.
+            _gi=((lab.get("_geom") or {}).get("issues") or [])
+            if _gi: raise PhotoGate(_gi)
+            # The text supervisor: a line the model cannot believe is read again from its own region once, and
+            # only a line still unresolved is left as غير حاسم.
+            try: lab=supervisor.supervise_label(label_path,lab,spec)
+            except Exception: pass
         try: lab=anyfields.split_blocks(lab)      # a read that came back as blobs: one printed line, one field
         except Exception: pass
         shown=_upright(payload)
@@ -2684,6 +2737,55 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if plain_rows is None: rows=anyfields.finalize(rows,spec,lab,_L)
     except Exception:
         rows=[dict(r,status="Unreadable",note="the comparison could not run on this line",fix="") for r in rows] if rows else rows
+    # A field can be cut, joined or split differently on the two sides and still carry the same data. Before a
+    # line is called a difference, every word of it has to be missing from the other side's whole reading.
+    try:
+        if plain_rows is None: rows=anyfields.reconcile(rows,spec,lab,srows,_L)
+    except Exception:
+        pass
+    # Two documents are only "in different languages" when their own text says so. One Latin fragment inside an
+    # Arabic label (a brand handle, CALL US, a file stamp) is not a language: when the two sides share a
+    # language, a row that met the other script is a mapping artifact, not a reason to refuse the comparison.
+    try:
+        import langkit as _lk2
+        _slines=[x for f,en,ar in (spec.get("fields") or []) for x in (en,ar) if x]
+        _slines.append(str(spec.get("raw_text") or ""))
+        _llines=list((lab.get("text") or "").splitlines())
+        for _d in (lab.get("fields") or {}).values():
+            if isinstance(_d,dict):
+                for _sl in ("en","ar"):
+                    _c=_d.get(_sl)
+                    if isinstance(_c,(list,tuple)) and _c: _llines.append(str(_c[0] or ""))
+        _sl=_lk2.doc_langs(_slines); _ll=_lk2.doc_langs(_llines)
+        if set(_sl) & set(_ll):
+            for r in rows:
+                if r.get("status")=="Languages":
+                    r.update(status="Inconclusive",fix="",review=True,
+                             note=("السطر ده في الطرفين بلغتين، والوثيقة نفسها فيها اللغة دي على الطرف التاني - مش فرق ومش مطابقة" if _L=="ar"
+                                   else "this line meets two scripts, but the other side does carry that language - neither a match nor a difference"))
+                    for k in ("hl_ref","hl_lab","hlc_ref","hlc_lab","needs_second"): r.pop(k,None)
+    except Exception:
+        pass
+    # A line the supervisor flagged and could not resolve is not judged either way: it is غير حاسم with both
+    # texts shown, because the photo has not established what is printed there.
+    try:
+        _unres=[u for u in ((lab.get("supervised") or {}).get("unresolved") or []) if u]
+        if _unres and plain_rows is None:
+            from checker import _loose as _ls
+            for r in rows:
+                if r.get("status") not in ("Match","Different"): continue
+                _lv=_ls(r.get("label") or "")
+                if not _lv: continue
+                for u in _unres:
+                    _lu=_ls(u)
+                    if _lu and (_lv in _lu or _lu in _lv):
+                        r.update(status="Inconclusive",fix="",review=True,
+                                 note=("السطر ده مش مؤكد: القارئ رجّعه كده %s، والمراجعة ما قدرتش تثبته - مش فرق ومش مطابقة" % (u[:80]) if _L=="ar"
+                                       else "not confirmed: the reader returned %s and the review could not settle it - neither a match nor a difference" % (u[:80])))
+                        for k in ("hl_ref","hl_lab","hlc_ref","hlc_lab","needs_second"): r.pop(k,None)
+                        break
+    except Exception:
+        pass
     # A difference is never reported from one read. Verify candidate Differences with up to three fresh reads.
     try:
         _sec=[r for r in rows if r.get("needs_second") and r.get("status")=="Different"]
@@ -2706,7 +2808,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                 finally:
                     try: hosted.FORCE_READER=_prev
                     except Exception: pass
-                _l2=anyfields.g_lab_of(_lab2) if _lab2 else {}
+                if not _lab2: continue
+                if "rows" in _lab2: _l2=anyfields.g_lab_of(_lab2) or {}
+                else: _l2=_lab2                     # a field-list reading: the fields are already the answer
                 _f2=(_l2 or {}).get("fields") or {}; _c2=(_l2 or {}).get("canon") or {}
                 for r in _sec:
                     if id(r) in _confirmed: continue
@@ -2746,7 +2850,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                         # reference itself, and it is not a finding about the product.
                         r.update(status="Match", note="", fix="")
                     else:
-                        r.update(status="Different",fix="",
+                        # No second reading came back, so the difference is not confirmed: it is shown as
+                        # unconfirmed with both texts, never as a verdict about the label.
+                        r.update(status="Inconclusive",fix="",review=True,
                                  note="the reference says %s, the label says %s - one reading: the second read of the photo did not come back" % (_sv, _lv))
                     r.pop("hl_ref",None); r.pop("hl_lab",None); r.pop("needs_second",None)
     except Exception:
@@ -2761,7 +2867,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                 if _fmt:
                     r.update(status="Match", note="", fix="")
                 else:
-                    r.update(status="Different",fix="",
+                    r.update(status="Inconclusive",fix="",review=True,
                              note="the reference says %s, the label says %s - one reading: the second read of the photo did not come back" % (_sv, _lv))
                 r.pop("needs_second",None)
     # Every line the reference carries is in the report, whatever the fold or the comparison did with it.
@@ -2809,7 +2915,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                 if _lv in ("","\u2014","?"):
                     _doubt=True
                 else:
-                    _a=_fkey(_lv); _b=_fkey(_sv)
+                    _a=_name_key(_lv); _b=_name_key(_sv)
                     _rr=_dl.SequenceMatcher(None,_a,_b).ratio() if (_a and _b) else 0.0
                     _doubt=("?" in _lv) or (0.45<=_rr<0.999)
                 if _doubt:
@@ -2819,7 +2925,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     except Exception: pass
     cnt={}
     for r in rows: cnt[r["status"]]=cnt.get(r["status"],0)+1
-    _pn=cnt.pop("Review",0)+cnt.pop("Inconclusive",0)+cnt.pop("Languages",0)+cnt.pop("Spelling",0)+cnt.pop("Reference",0)
+    _inc=cnt.pop("Inconclusive",0)
+    _pn=cnt.pop("Review",0)+cnt.pop("Languages",0)+cnt.pop("Spelling",0)+cnt.pop("Reference",0)
     if _pn: cnt["Unreadable"]=cnt.get("Unreadable",0)+_pn
     # A doubtful name is its own chip: it is not a wrong verdict and it is not an unread line either - the
     # reader did read something, we just cannot stand behind the word.
@@ -2830,11 +2937,11 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     issues=[r for r in issues if r not in _photo]
     photo_note=""
     if _photo:
-        _by={"blind":[],"ink":[],"dis":[]}
+        _by={"blind":[],"ink":[],"dis":[],"unconf":[]}
         _seen=[]
         for r in _photo:
             _nt=r.get("note") or ""
-            _k="ink" if "not complete in the photo" in _nt else ("dis" if ("do not agree" in _nt or "differ" in _nt) else "blind")
+            _k="unconf" if r.get("status")=="Inconclusive" else ("ink" if "not complete in the photo" in _nt else ("dis" if ("do not agree" in _nt or "differ" in _nt) else "blind"))
             _n=tfield(r["field"],L0)
             if _n in _seen: continue
             _seen.append(_n); _by[_k].append(_n)
@@ -2846,8 +2953,13 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             _lines.append(("في كلمة ناقصة في الصورة هنا: " if L0=="ar" else "A word is not complete in the photo here: ")+_sep.join(_by["ink"]))
         if _by["dis"]:
             _lines.append(("السطر ده اتقرأ بشكلين مختلفين: " if L0=="ar" else "This line was read two different ways: ")+_sep.join(_by["dis"]))
+        if _by["unconf"]:
+            _lines.append(("السطر ده مش مؤكد، مش فرق: " if L0=="ar" else "Not confirmed, not a difference: ")+_sep.join(_by["unconf"]))
         _fix=("قرّب الكاميرا على السطر ده وصوّره لوحده في نور عادي من غير فلاش." if L0=="ar"
               else "Move the camera closer to that line and photograph it on its own, in plain light without flash.")
+        if _by["unconf"] and not (_by["blind"] or _by["ink"] or _by["dis"]):
+            _fix=("القراءة التانية للصورة مش رجعت، فمش بحسبه فرق. جرّب الفحص تاني بعد شوية، أو صوّر السطر ده لوحده." if L0=="ar"
+                  else "The second reading of the photo did not come back, so this is not counted as a difference. Run the check again in a moment, or photograph that line on its own.")
         photo_note=('<div class=warn style="border-inline-start:6px solid #6a1b9a;margin:0 0 14px">'
                     +"<br>".join(_lines)+"<br>"+_fix+'</div>')
         _allf=[]
@@ -2909,6 +3021,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if lab.get("strip_lines"):
             _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
         if lab.get("lines"): _rl+=" · lines: %d found, %d re-read line by line"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
+        _sv=lab.get("supervised") or {}
+        if _sv.get("flagged"): _rl+=" · supervisor: %d of %d lines flagged, %d re-read"%(int(_sv.get("flagged") or 0),int(_sv.get("lines") or 0),int(_sv.get("repaired") or 0))
+        if _sv.get("unresolved"): _rl+=" · %d line(s) not confirmed"%len(_sv.get("unresolved") or [])
         if lab.get("truncated"): _rl+=" · truncated read"
         for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
     except Exception: pass
@@ -2928,6 +3043,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _FOUR=("Match","Different","Missing","Unreadable")
     _cd={k:cnt.get(k,0) for k in _FOUR}
     _chips=[(st_disp(k,L0),COL[k],_cd[k]) for k in _FOUR]
+    if _inc: _chips.append((st_disp("Inconclusive",L0),COL["Inconclusive"],_inc))
     if _nr: _chips.append((("راجع الاسم" if L0=="ar" else "Check the name"),COL["NameReview"],_nr))
     out=render_template_string(REP,COL=COL,ST=ST_AR,legend=legend,rfail=rfail,read_fail=read_fail,langwarn=langwarn,ownnotes=ownnotes,**ctx(),img=limg,n=len(rows),n_issue=len(issues),cnt=_chips,rules_note=rules_note,reader=_rl,ev=ev,smn=smn,issues=issues,rows=rows,tbl=tbl,fold_match=fold_match,label_only_note=label_only_note,photo_note=photo_note,rj=json.dumps(rows,ensure_ascii=False),srows=srows,sdata=sdata,sr=sr_html(srows) if srows else "",lr=lr,ul=ul,us=us,refs=(extra or {}).get("refs"),pname=(extra or {}).get("pname",""),srt=((extra or {}).get("srt") or T("sr_t")),mtext=((extra or {}).get("mtext") or ""))
     if _unc:
@@ -2961,6 +3077,14 @@ def _err_page(h,p,bullets=(),extra=""):
 <ul style="line-height:2;padding-inline-start:20px;margin:10px 0">{% for b in bullets %}<li>{{b}}</li>{% endfor %}</ul>
 <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class=btn href="/">{{again}}</a><button style="background:#555" onclick="history.back()">{{back}}</button></div></div></main></html>""",
 h=h,p=p,extra=extra,bullets=list(bullets),again=T("again"),back=T("back"),**ctx())
+def _gate_page(codes):
+    """The retake page: what is wrong with the photo and exactly what to do, in his own words."""
+    L0=lang()
+    got=supervisor.gate_page_text(codes,L0)
+    if not got: return _err_page(T("err"),T("badtype_lab"))
+    head,lines=got
+    return _err_page(head,lines[0] if lines else "",lines[1:] or [T("sm_b3")])
+
 def _no_text_page(slot,name=""):
     sl=T("slot_spec") if slot=="spec" else T("slot_label")
     return _err_page(T("ex_h"),T("ex_p").replace("{slot}",sl).replace("{f}",html.escape(name or sl)))
@@ -3140,6 +3264,12 @@ def check():
             spec=_retry_unclear_spec(paths["spec"],spec)      # a photographed table gets the same second look
         if srows and paths["spec"].lower().endswith((".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")): spec_store(paths["spec"],srows)
         sa=paths.get("spec_orig") or paths["spec"]; la=paths.get("label_orig") or paths["label"]
+        if paths["label"].lower().endswith(_IMG_EXT) and not (stk.get("label")):
+            # The photo itself is judged before anything is read from it: a tilted, blurred, glared, shadowed,
+            # too-far or cut-off photo is sent back for a retake instead of being read and judged.
+            try: _pg=supervisor.photo_gate(paths["label"])
+            except Exception: _pg=[]
+            if _pg: raise PhotoGate(_pg)
         same=_same_file(sa,la) or _same_picture(sa,la)
         pre=None
         if extra_paths and not stk.get("label") and not spec.get("plain_reference"):
@@ -3193,6 +3323,7 @@ def check():
         _m=str(e)
         if any(c in _m for c in ("returned 4","returned 5","UNAVAILABLE","high demand","API key","quota","exceeded","No reader key","No reader available","timed out","Timeout","timed-out","Connection","generativelanguage","HTTPSConnectionPool","ConnectionError","ReadTimeout")):
             return _reader_busy_page(0),400
+        if isinstance(e,PhotoGate): return _gate_page(e.codes),200
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
