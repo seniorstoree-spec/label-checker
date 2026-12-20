@@ -7,12 +7,12 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20o"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r24"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-20p"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r25"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-20n"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-20p"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2704,6 +2704,18 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             # The text supervisor: a line the model cannot believe is read again from its own region once, and
             # only a line still unresolved is left as غير حاسم.
             try: lab=supervisor.supervise_label(label_path,lab,spec)
+            except (hosted.RateWait,hosted.Busy): raise
+            except Exception as _se: _note_error(lab,"supervisor",_se)
+            # A line that could not be read is never compared around: the check stops here and asks for a better
+            # photo, naming the line and where it sits. The text model has no say in any verdict - it only chose
+            # which lines to read again.
+            _unres=((lab.get("supervised") or {}).get("unresolved_detail") or [])
+            if _unres:
+                raise PhotoGate(["unclear:"+" ؛ ".join("«%s» (%s)"%(str(u.get("line") or "")[:70],u.get("where") or "") for u in _unres[:4])])
+            try:
+                import hashlib as _hl
+                _rb=open(label_path,"rb").read()
+                lab["_input"]={"source":("original file" if (preview_path and label_path!=preview_path) else "page copy"),"bytes":len(_rb),"sha":_hl.sha1(_rb).hexdigest()[:8]}
             except Exception: pass
         try: lab=anyfields.split_blocks(lab)      # a read that came back as blobs: one printed line, one field
         except Exception: pass
@@ -2790,28 +2802,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                     for k in ("hl_ref","hl_lab","hlc_ref","hlc_lab","needs_second"): r.pop(k,None)
     except Exception:
         pass
-    # A line the supervisor flagged and could not resolve is not judged either way: it is غير حاسم with both
-    # texts shown, because the photo has not established what is printed there.
-    try:
-        _unres=[u for u in ((lab.get("supervised") or {}).get("unresolved") or []) if u]
-        if _unres and plain_rows is None:
-            from checker import _loose as _ls
-            for r in rows:
-                if r.get("status") not in ("Match","Different"): continue
-                _lv=_ls(r.get("label") or "")
-                if not _lv: continue
-                for u in _unres:
-                    _lu=_ls(u)
-                    # only a line whose words are actually in this row can hold it unconfirmed: a flagged line
-                    # that belongs to no field must never make a fully read row look unconfirmed
-                    if _lu and len(_lu)>=8 and (_lu in _lv or _lv in _lu):
-                        r.update(status="Inconclusive",fix="",review=True,
-                                 note=("السطر ده مش مؤكد: القارئ رجّعه كده %s، والمراجعة ما قدرتش تثبته - مش فرق ومش مطابقة" % (u[:80]) if _L=="ar"
-                                       else "not confirmed: the reader returned %s and the review could not settle it - neither a match nor a difference" % (u[:80])))
-                        for k in ("hl_ref","hl_lab","hlc_ref","hlc_lab","needs_second"): r.pop(k,None)
-                        break
-    except Exception:
-        pass
+    # No flagged line holds a row here any more. A line that could not be read stops the check before this point
+    # (PhotoGate above); a line that was read stands as the reader read it. The text model only flags lines to read again.
     # A difference is never reported from one read. Verify candidate Differences with up to three fresh reads.
     try:
         _sec=[r for r in rows if r.get("needs_second") and r.get("status")=="Different"]
@@ -3048,10 +3040,10 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
         if lab.get("lines"): _rl+=" · lines: %d found, %d re-read line by line"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
         _sv=lab.get("supervised") or {}
-        if _sv.get("flagged"): _rl+=" · supervisor: %d of %d lines flagged, %d re-read"%(int(_sv.get("flagged") or 0),int(_sv.get("lines") or 0),int(_sv.get("repaired") or 0))
-        if _sv.get("unresolved"): _rl+=" · %d line(s) not confirmed"%len(_sv.get("unresolved") or [])
-        if _sv.get("second_confirmed"): _rl+=" · %d line(s) confirmed by the second reading"%int(_sv.get("second_confirmed") or 0)
-        _rl+=" · geometry: %s item(s)"%int(_sv.get("geometry") or 0)
+        if _sv.get("flagged"): _rl+=" · supervisor: %d of %d lines flagged, %d read again, %d came back the same, %d repaired, %d unresolved"%(int(_sv.get("flagged") or 0),int(_sv.get("lines") or 0),int(_sv.get("reread_tried") or 0),int(_sv.get("reread_same") or 0),int(_sv.get("repaired") or 0),len(_sv.get("unresolved") or []))
+        _rl+=" · geometry: %s item(s) from %s"%(int(_sv.get("geometry") or 0),_sv.get("geometry_source") or "-")
+        if lab.get("_input"): _rl+=" · read input: %s, %d B, sha %s"%(lab["_input"].get("source"),int(lab["_input"].get("bytes") or 0),lab["_input"].get("sha"))
+        if lab.get("_frame_wh"): _rl+=" · frame %dx%d (%s), %d line boxes"%(int(lab["_frame_wh"][0]),int(lab["_frame_wh"][1]),lab.get("_frame") or "-",len(lab.get("_items") or []))
         if _sv.get("geometry_sample"): _rl+=" [%s]"%", ".join(_sv.get("geometry_sample") or [])
         if lab.get("truncated"): _rl+=" · truncated read"
         for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
@@ -3091,18 +3083,18 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             out=out.replace("<main>","<main>"+_rblk,1)
         _pairs=[x for x in ((lab.get("supervised") or {}).get("pairs") or []) if x]
         if _pairs:
-            _rows="".join("<tr><td dir=auto style='padding:6px 8px;border-bottom:1px solid #eee'>"+html.escape(str(x.get("line") or ""))+"</td>"
-                          "<td dir=auto style='padding:6px 8px;border-bottom:1px solid #eee'>"+html.escape(str(x.get("second") or "—"))+"</td>"
-                          "<td dir=auto style='padding:6px 8px;border-bottom:1px solid #eee'>"+html.escape(str(x.get("reread") or "—"))+"</td>"
-                          "<td style='padding:6px 8px;border-bottom:1px solid #eee;font-size:13px;color:#666'>"+html.escape(("نعم "+str(x.get("box")) if x.get("box") else "لا"))+"</td></tr>" for x in _pairs)
-            _dhead="تشخيص: كل سطر معلَّم مع القراءة التانية وإعادة قراءة الجزء (%d)"%len(_pairs)
+            _td="<td dir=auto style='padding:6px 8px;border-bottom:1px solid #eee'>"
+            _rows="".join("<tr>"+_td+html.escape(str(x.get("line") or ""))+"</td>"+_td+html.escape(str(x.get("reread") or "—"))+"</td>"
+                          +_td+html.escape(("نعم "+str(x.get("box")) if x.get("box") else "لا"))+"</td>"
+                          +_td+html.escape(str(x.get("result") or "—"))+"</td></tr>" for x in _pairs)
+            _dhead="تشخيص: كل سطر معلَّم وإعادة قراءة جزئه (%d)"%len(_pairs)
             _sv2=(lab.get("supervised") or {})
-            _dnote=("السطر الأول = اللي القراءة الأولى رجّعته. التاني = نفس الترتيب في القراءة التانية (رجعت %s سطر). التالت = اللي إعادة قراءة الجزء رجّعته. الآخر = هل اتلقى صندوق للسطر ده من هندسة الصورة (%s صندوق). %s"%(int(_sv2.get("second_lines") or 0),int(_sv2.get("geometry") or 0),("خطأ في القراءة التانية: "+str(_sv2.get("second_err"))) if _sv2.get("second_err") else ""))
+            _dnote=("السطر = اللي القراءة الأولى رجّعته. إعادة القراءة = اللي رجع من قراءة الجزء ده لوحده مكبَّر. صندوق = هل اتلقى للسطر مكان على الصورة (%s صندوق من %s). النتيجة: same = رجع زي ما هو فالسطر زي ما قراه القارئ، repaired = اتصلح، unresolved:<سبب> = السطر ما اتثبتش فالتطبيق بيقف ويطلب صورة أفضل."%(int(_sv2.get("geometry") or 0),_sv2.get("geometry_source") or "-"))
             _dblk=('<details class="card" style="margin-top:16px"><summary style="cursor:pointer;font-weight:700">'+_dhead+'</summary>'
                    '<p class=note style="margin:8px 0 0">'+html.escape(_dnote)+'</p>'
                    '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:14px"><thead><tr>'
-                   '<th style="text-align:start;padding:6px 8px">السطر المعلَّم (قراءة ١)</th><th style="text-align:start;padding:6px 8px">نفس الترتيب (قراءة ٢)</th>'
-                   '<th style="text-align:start;padding:6px 8px">إعادة قراءة الجزء</th><th style="text-align:start;padding:6px 8px">صندوق</th>'
+                   '<th style="text-align:start;padding:6px 8px">السطر المعلَّم</th><th style="text-align:start;padding:6px 8px">إعادة قراءة الجزء</th>'
+                   '<th style="text-align:start;padding:6px 8px">صندوق</th><th style="text-align:start;padding:6px 8px">النتيجة</th>'
                    '</tr></thead><tbody>'+_rows+'</tbody></table></details>')
             out=out.replace("<main>","<main>"+_dblk,1)
     except Exception: pass
