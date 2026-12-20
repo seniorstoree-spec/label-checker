@@ -441,6 +441,28 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
                 lab["reader"] = (lab.get("reader") or "") + " · supervisor: %d repaired" % repaired
         except Exception:
             pass
+    # second reading, aligned by order: the same photo read twice keeps the same line order, so line n of the
+    # second reading is the second opinion on line n of the first. Agreement confirms the line; disagreement
+    # leaves it as it is, flagged for his eye.
+    confirmed_by_second = 0
+    if unresolved:
+        try:
+            import hosted as _h2
+            _raw2 = open(img_path, "rb").read()
+            _l2 = [x for x in (_h2._azure_lines(_raw2) or []) if str(x).strip()]
+            if _l2:
+                for u in list(unresolved):
+                    try:
+                        k = lines.index(u["line"])
+                    except ValueError:
+                        continue
+                    if k < len(_l2) and norm_line(_l2[k]) == norm_line(u["line"]):
+                        unresolved.remove(u); confirmed_by_second += 1
+        except Exception:
+            pass
     lab["supervised"] = {"lines": len(lines), "flagged": len(bad), "repaired": repaired, "dropped": dropped,
-                         "unresolved": [u["line"] for u in unresolved]}
+                         "unresolved": [u["line"] for u in unresolved],
+                         "second_confirmed": confirmed_by_second,
+                         "geometry": len(items or []),
+                         "geometry_sample": [str((it or [""])[0])[:24] for it in (items or [])[:3]]}
     return lab
