@@ -190,6 +190,32 @@ FIELD_WORDS={
  "pieces per box":["عدد القطع","قطع في الكرتونة","pieces"],
  "ingredients":["المكونات","المكونات:"],
 }
+# Printed Arabic and a typed reference spell the same word differently (الإنتاج / الانتاج, مصرى / مصري, مدة / مده,
+# Arabic-Indic digits, tatweel, harakat). Every comparison of printed words goes through this one spelling.
+_AR_DIAC=re.compile(r"[\u064B-\u065F\u0670\u0640]")
+_AR_MAP=str.maketrans({"أ":"ا","إ":"ا","آ":"ا","ٱ":"ا","ى":"ي","ئ":"ي","ؤ":"و","ة":"ه",
+    **{chr(0x0660+i):str(i) for i in range(10)}, **{chr(0x06F0+i):str(i) for i in range(10)}})
+def _ar_norm(s):
+    return _AR_DIAC.sub("",(s or "")).translate(_AR_MAP).lower()
+def _canon_key(name):
+    """The English field key a reference's field name stands for ('تاريخ الإنتاج' -> 'production date'), else None."""
+    k=(name or "").lower().strip()
+    if k in FIELD_WORDS: return k
+    try:
+        c=field_of_header(name)
+        if c: return c
+        # a longer name that contains one header phrase ('رقم التسجيل الضريبي' holds 'رقم التسجيل'): the longest
+        # phrase it holds names the field, and only when exactly one field has that longest phrase
+        low=_ar_norm(name); best=0; got=set()
+        for canon,ws in FIELD_WORDS.items():
+            for w in ws:
+                wn=_ar_norm(w).strip()
+                if len(wn)>=4 and wn in low:
+                    if len(wn)>best: best=len(wn); got={canon}
+                    elif len(wn)==best: got.add(canon)
+        return next(iter(got)) if len(got)==1 else None
+    except Exception:
+        return None
 DATE_RE=re.compile(r"\d{4}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{1,2}")
 CODE_RE=re.compile(r"[\d٠-٩]{2,4}\s*[-–]\s*[\d٠-٩]{2,4}\s*[-–]\s*[\d٠-٩]{2,4}")
 def _head(t):
@@ -198,19 +224,21 @@ def _head(t):
     return (m.group(1).strip(),m.group(2).strip()) if m else ("",(t or "").strip())
 def _field_of(line,names):
     """Which spec field this printed line belongs to, from the words the line itself prints."""
-    low=(line or "").lower()
+    low=_ar_norm(line)
     best=None;bestlen=0
     for n in names:
         for w in FIELD_WORDS.get(n.lower().strip(),[n.lower().strip()]):
-            if w and w.lower() in low and len(w)>bestlen:
-                best=n;bestlen=len(w)
+            wn=_ar_norm(w).strip()
+            if wn and wn in low and len(wn)>bestlen:
+                best=n;bestlen=len(wn)
     return best
 def _clean_value(field,value):
     """The printed value on its own: no header, and for a date or a code only the date or the code."""
     v=(value or "").strip(" :：-–|")
-    if field.lower() in ("production date","expiry date"):
+    fk=_canon_key(field) or str(field).lower()
+    if fk in ("production date","expiry date"):
         m=DATE_RE.search(v); return m.group(0) if m else v
-    if field.lower() in ("registration no","barcode"):
+    if fk in ("registration no","barcode"):
         m=CODE_RE.search(v)
         if m: return m.group(0)
     return v
@@ -350,6 +378,25 @@ def _rotated(img_path,deg):
     if im.mode not in ("RGB","L"): im=im.convert("RGB")
     buf=io.BytesIO(); im.save(buf,"JPEG",quality=88,optimize=True); return buf.getvalue()
 
+def _printed_phrase(lines,name):
+    """A reference field that is just a printed phrase (a branch, a standard number) found among the label's own
+    lines, whatever else shares the line. Returns the label's printed words, never the reference's. Spelling
+    differences are ignored, and so is a table row that came back as one line with its cells side by side."""
+    import difflib
+    sq=lambda t:re.sub(r"[^\w]+","",_ar_norm(t))
+    target=sq(name); k=len(str(name).split())
+    if len(target)<3 or k==0: return None
+    best=None; bestr=0.0
+    for ln in lines:
+        words=str(ln).split()
+        for size in sorted({max(1,k-1),k,k+1}):
+            for i in range(0,len(words)-size+1):
+                cand=sq("".join(words[i:i+size]))
+                if not cand: continue
+                r=1.0 if cand==target else difflib.SequenceMatcher(None,cand,target).ratio()
+                if r>bestr: bestr=r; best=" ".join(words[i:i+size])
+    return best if bestr>=0.88 else None
+
 def _map_azure(lines,spec):
     """The printed lines placed in the reference's own fields. A line is placed by the words the label prints,
     never by the reference's values, so the reference can never be echoed back as a reading. A field no line
@@ -406,9 +453,24 @@ def _map_azure(lines,spec):
                 if v: placed[f.lower()]=(f,_clean_value(f,v) if f.lower() in ("registration no","barcode","production date","expiry date") else v)
     except Exception:
         pass
+    # A reference row that is only a printed phrase (a branch name, "م.ق.م 1185/2005") has no header on the label:
+    # it is placed when the label prints that phrase on any line, so it is not reported unread while printed.
+    try:
+        for n in names:
+            if n.lower() in placed or str(n).lower()=="ingredients" or _canon_key(n): continue
+            hit=_printed_phrase(lines,n)
+            if hit: placed[n.lower()]=(n,hit)
+        # a phrase placed by the header pass took its whole printed line ("طلعت حرب | مول العرب | ..."): cut it
+        # down to the phrase itself, so the other cells of that row do not become its value
+        for key,(f,val) in list(placed.items()):
+            if _canon_key(f): continue
+            hit=_printed_phrase([val],f)
+            if hit and hit!=val: placed[key]=(f,hit)
+    except Exception:
+        pass
     for f,val in list(placed.values()):
         # a date field is only a date: a shelf-life sentence that happens to mention "production date" is not one
-        if f.lower() in ("production date","expiry date") and not DATE_RE.search(val or ""):
+        if (_canon_key(f) or f.lower()) in ("production date","expiry date") and not DATE_RE.search(val or ""):
             placed.pop(f.lower(),None); continue
         ar=bool(re.search(r"[\u0600-\u06FF]",val)); lat=bool(re.search(r"[A-Za-z]",val))
         num=bool(DATE_RE.search(val) or CODE_RE.search(val)) and not (ar or lat)
@@ -530,7 +592,8 @@ def read_azure(img_path,spec):
     # lines, or few fields placed - gets the enhanced copy as well, and then the two sets of lines are put
     # together so a line the enhanced copy loses can never disappear from the report.
     try:
-        _weak=(len(best.get("fields") or {})<5) or (len(p_lines)<8)
+        _n_spec=len(spec.get("fields") or [])
+        _weak=(len(best.get("fields") or {})<max(5,int(_n_spec*0.8+0.5))) or (len(p_lines)<8)
     except Exception:
         _weak=False
     if _weak:
@@ -702,7 +765,7 @@ async function specPre(blob, st, hdr){
 def _has_ar(s): return bool(re.search(r"[\u0600-\u06FF]",s or ""))
 def _has_lat(s): return bool(re.search(r"[A-Za-z]",s or ""))
 def _hdr_norm(s):
-    return re.sub(r"[^\w\u0600-\u06FF]+","",(s or "")).strip().lower()
+    return re.sub(r"[^\w\u0600-\u06FF]+","",_ar_norm(s)).strip()
 _HDR={}
 for _k,_ws in FIELD_WORDS.items():
     _HDR[_hdr_norm(_k)]=_k
