@@ -397,12 +397,27 @@ def _printed_phrase(lines,name):
                 if r>bestr: bestr=r; best=" ".join(words[i:i+size])
     return best if bestr>=0.88 else None
 
+_DIGITS_ONLY=re.compile(r"^[\d\s\u0660-\u0669]{4,}$")
+_HANDLE_ONLY=re.compile(r"^[A-Za-z][A-Za-z0-9_.]{7,}$")
+def is_artwork_value(text):
+    """A printed run on the sheet's artwork that is not a value of any field: the call-strip number on its own
+    ("17111") and a social handle printed without its @ ("abdpatisserieEgypt"). Kept out of the fields only -
+    the line stays in the reading the page shows him. A printed number that carries separators, like the tax
+    registration number, is printed data and is never treated this way."""
+    t=(text or "").strip()
+    if not t: return False
+    core=t.strip(" .-|:()[]")
+    if _DIGITS_ONLY.match(core) and not re.search(r"[-/.]", core): return True
+    if _HANDLE_ONLY.match(core) and re.search(r"[a-z][A-Z]", core): return True
+    return False
+
 def _map_azure(lines,spec):
     """The printed lines placed in the reference's own fields. A line is placed by the words the label prints,
     never by the reference's values, so the reference can never be echoed back as a reading. A field no line
     belongs to stays empty and is reported as unread, with the whole printed text kept alongside."""
     text="\n".join(lines)
     lines=[l for l in lines if not is_artwork_junk(l)]      # the print stamp down the sheet edge is not label data
+    lines=[l for l in lines if not is_artwork_value(l)]     # the call-strip number and a bare handle are artwork
     names=[f for f,_,_ in (spec.get("fields") or [])] or list(FIELD_WORDS)
     # the ingredients block is read even when the reference has no row for it: it is printed on the label
     if not any(str(n).lower()=="ingredients" for n in names): names=names+["Ingredients"]
