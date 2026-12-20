@@ -402,6 +402,7 @@ def _map_azure(lines,spec):
     never by the reference's values, so the reference can never be echoed back as a reading. A field no line
     belongs to stays empty and is reported as unread, with the whole printed text kept alongside."""
     text="\n".join(lines)
+    lines=[l for l in lines if not is_artwork_junk(l)]      # the print stamp down the sheet edge is not label data
     names=[f for f,_,_ in (spec.get("fields") or [])] or list(FIELD_WORDS)
     # the ingredients block is read even when the reference has no row for it: it is printed on the label
     if not any(str(n).lower()=="ingredients" for n in names): names=names+["Ingredients"]
@@ -477,8 +478,8 @@ def _map_azure(lines,spec):
         if num or (ar and not lat): fields[f]={"en":((val,0.95) if (num or lat) else (None,0)),"ar":(val,0.95)}
         else: fields[f]={"en":(val,0.95),"ar":((val,0.95) if num else (None,0))}
 
-    return {"fields":fields,"ingredients":ing,"reader":"Azure Vision · %d printed lines"%len(lines),
-            "lines":len(lines),"text":text}
+    return {"fields":fields,"ingredients":ing,"reader":"Azure Vision · %d printed lines"%len(text.splitlines()),
+            "lines":len(text.splitlines()),"text":text}
 
 
 def _name_field(spec):
@@ -803,7 +804,7 @@ def spec_rows_from_lines(lines):
     rows=[]
     for raw in (lines or []):
         txt=(raw or "").strip()
-        if not txt: continue
+        if not txt or is_artwork_junk(txt): continue
         cells=[c.strip() for c in re.split(r"\s{2,}|\t+|\s*\|\s*",txt) if c.strip()]
         head=None; rest=[]
         if len(cells)>=2:
@@ -872,6 +873,8 @@ def spec_rows_from_boxes(items):
     line breaks cannot shift a value onto the wrong field. A header with no value keeps an empty row: that field
     is reported as unread, never dropped."""
     if not items: return []
+    items=[it for it in items if not is_artwork_stamp(it[0])]
+    if not items: return []
     heads=[]
     for t,x,y,h,w in items:
         canon=field_of_header(t,loose=True)
@@ -909,9 +912,29 @@ def spec_rows_from_boxes(items):
         _fill_row(row,hd["vals"]); rows.append(row)
     return rows
 
+_STAMP_FILE=re.compile(r"\.(?:pdf|ai|psd|indd|eps|qxd|cdr|svg|jpe?g|png|tiff?|docx?|xlsx?|pptx?)\b",re.I)
+_STAMP_DATE=re.compile(r"\b\d{1,2}\s*[/.\-]\s*\d{1,2}\s*[/.\-]\s*\d{2,4}\b")
+_STAMP_TIME=re.compile(r"\b\d{1,2}\s*[:.]?\s*\d{2}\s*(?:am|pm|fm)\b|\b\d{4}\s*(?:am|pm|fm)\b",re.I)
+_STAMP_ONLY_TIME=re.compile(r"^\d{1,2}\s*[:.]?\s*\d{2}\s*(?:am|pm|fm)$",re.I)
+def is_artwork_stamp(text):
+    """The print stamp the artwork file puts down the edge of a sheet - file name, sheet number, date, time.
+    It says which file was printed and when, not what the label prints, so it never enters a comparison."""
+    t=(text or "").strip()
+    if not t: return False
+    if _STAMP_FILE.search(t): return True                       # "sugar25 gm.pdf 1 03/11/2026 2:59 FM"
+    if _STAMP_DATE.search(t) and _STAMP_TIME.search(t): return True
+    return bool(_STAMP_ONLY_TIME.match(t.strip(" .-|")))        # "3113 PM", the stamp's second line
+def is_artwork_junk(text):
+    """A file name, a print stamp, a web address or a social handle: printed on the sheet's edge or its artwork,
+    never a value of a field on the label."""
+    t=(text or "").strip()
+    if not t: return False
+    if is_artwork_stamp(t): return True
+    return bool(re.search(r"www\.|https?://|^@|\s@\s",t,re.I))
+
 BLOCK_WORDS={
  "ingredients":["ingrédients","ingredients","المكونات"],
- "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة"],
+ "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة","يحفظ","تحفظ","يُحفظ"],
  "origin":["fabriqué en","fabrique en","made in","origin","بلد المنشأ","صنع فى","صنع في"],
  "address":["société","societe","company","industrial zone","zone industrielle","adresse","address","المنطقة الصناعية","العنوان"],
  "registration no":["registration number","enregistrement fiscal","registration no","رقم التسجيل","التسجيل الضريبي"],
@@ -951,7 +974,7 @@ def spec_rows_from_block(lines):
     rows=[]; byname={}; seen_field=False
     for raw in (lines or []):
         t=(raw or "").strip()
-        if not t: continue
+        if not t or is_artwork_junk(t): continue
         f=_block_field(t)
         if f:
             seen_field=True
@@ -959,13 +982,25 @@ def spec_rows_from_block(lines):
             v=_clean_value(f,v)
             if f in byname:
                 r=byname[f]
-                if not (r["en"] or r["ar"]): _fill_row(r,[v])
+                _v=(v or "").strip()
+                if not (r["en"] or r["ar"]): _fill_row(r,[_v])
+                elif _v:
+                    # A field printed on more than one line ("(يحفظ في مكان بارد...)") keeps every line of it:
+                    # only a line in the same language as the value already there continues it, so a French and
+                    # an English version of one field never become one value.
+                    _ar=bool(re.search(r"[\u0600-\u06FF]",_v)); _lat=bool(re.search(r"[A-Za-z]",_v))
+                    _same=(_ar and r["ar"] and not _lat) or (_lat and r["en"] and not _ar)
+                    if _same and _fkey(_v) not in _fkey((r["ar"] if _ar else r["en"]) or ""):
+                        _fill_row(r,[_v])
+                r["raw"]=(r.get("raw","")+"\n"+t).strip()
                 continue
-            r={"field":f,"en":"","ar":"","conf":0.9}
+            r={"field":f,"en":"","ar":"","conf":0.9,"raw":t}
             _fill_row(r,[v]); rows.append(r); byname[f]=r
             continue
         if rows:
-            _fill_row(rows[-1],[t]); continue     # a printed line with no field name continues the field above it
+            _fill_row(rows[-1],[t])               # a printed line with no field name continues the field above it
+            rows[-1]["raw"]=(rows[-1].get("raw","")+"\n"+t).strip()
+            continue
         if not seen_field and len(t)<=60 and ":" not in t and "product name" not in byname:
             r={"field":"product name","en":"","ar":"","conf":0.9}
             _fill_row(r,[t]); rows.append(r); byname["product name"]=r
