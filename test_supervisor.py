@@ -103,6 +103,37 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(out["supervised"]["dropped"], 1)
         self.assertNotIn("أو بوامر السا", out["text"])
 
+    def test_a_line_that_only_differs_in_spacing_is_still_placed_and_reread(self):
+        lab = {"text": "سطر أول\nيح فظ في مكا ن بارد\nسطر تالت", "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
+             patch.object(supervisor, "reread_region", return_value="يحفظ في مكان بارد") as rr, \
+             patch.object(hosted, "_azure_items", return_value=[("يحفظ في مكان بارد", 10, 20, 12, 200)]):
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
+        rr.assert_called()
+        self.assertEqual(out["supervised"]["repaired"], 1)
+
+    def test_a_line_with_one_misread_letter_is_still_placed_and_reread(self):
+        # the reader returned الإستسمار where the label prints الإستثمار: the same printed line, one letter misread
+        lab = {"text": "صنع فى مصر\nتعبئة شركة العبد للإستسمار والتصنيع وتجارة الحلوى", "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
+             patch.object(supervisor, "reread_region", return_value="تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى") as rr, \
+             patch.object(hosted, "_azure_items",
+                          return_value=[("تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى", 10, 20, 12, 200),
+                                        ("صنع فى مصر", 10, 60, 12, 200)]):
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
+        rr.assert_called()
+        self.assertIn("استثمار", supervisor.norm_line(out["text"]))
+        self.assertEqual(out["supervised"]["repaired"], 1)
+
+    def test_a_line_with_no_counterpart_on_the_photo_is_not_guessed_at(self):
+        lab = {"text": "سطر أول\nكلام مش موجود على الصورة خالص\nسطر تالت", "fields": {}}
+        with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
+             patch.object(supervisor, "reread_region", return_value="") as rr, \
+             patch.object(hosted, "_azure_items", return_value=[("سطر أول", 10, 20, 12, 200)]):
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
+        rr.assert_not_called()
+        self.assertEqual(len(out["supervised"]["unresolved"]), 1)
+
     def test_the_supervisor_never_sets_a_comparison_status(self):
         # it may rewrite the text and nothing else: the rows a comparison produced must come back untouched
         rows = [{"field": "storage", "status": "Different", "spec": "أ", "label": "ب"}]
