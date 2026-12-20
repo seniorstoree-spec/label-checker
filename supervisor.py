@@ -296,6 +296,31 @@ def find_box(line, items):
         return (best[1], best[2] - best[3] / 2.0, best[4], best[3])
     return None
 
+def band_box(i, lines, placed, items):
+    """Where a flagged line must be on the photo when its text cannot be matched: the reading is in the order the
+    reader returned, so the line sits between the nearest line above it that was placed and the nearest one below.
+    The band is split by how many lines lie between them, and this line takes its own slice. With a placed line on
+    only one side, or none, there is no band to read and nothing is guessed."""
+    if not items or not placed: return None
+    above = None; below = None
+    for j in range(i - 1, -1, -1):
+        if j in placed: above = j; break
+    for j in range(i + 1, len(lines)):
+        if j in placed: below = j; break
+    if above is None or below is None: return None
+    a = placed[above]; b = placed[below]        # each box is (x, y, w, h), y is the line's middle
+    y0 = a[1]; y1 = b[1]
+    if y1 <= y0: return None
+    between = [j for j in range(above + 1, below) if j not in placed]
+    if i not in between: return None
+    k = between.index(i)
+    step = (y1 - y0) / float(len(between) + 1)
+    y = y0 + step * (k + 1)
+    h = max(6.0, min(a[3], b[3]) if a[3] and b[3] else step * 0.9)
+    w = max(a[2] or 0, b[2] or 0) or 200.0
+    x = (a[0] + b[0]) / 2.0
+    return (x, y - h / 2.0, w, h)
+
 def reread_region(img_path, box, pad=8, scale=2.0):
     """Read one printed line again from its own region of the photo, enlarged. Returns the text or ""."""
     from PIL import Image, ImageOps
@@ -348,9 +373,14 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         min_h = float(_gate_cfg().get("min_line_h") or 9.0)
     except Exception:
         min_h = 9.0
+    placed = {}
+    for j, l in enumerate(lines):
+        if j in bad: continue
+        b = find_box(l, items)
+        if b: placed[j] = b
     for i, why in sorted(bad.items()):
         old = lines[i]
-        box = find_box(old, items)
+        box = find_box(old, items) or band_box(i, lines, placed, items)
         if box is None:
             if why == "garbage":
                 # the model says this is not words at all, and the reader did not place it on the picture as a
