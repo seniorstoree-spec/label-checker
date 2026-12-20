@@ -2743,6 +2743,29 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if plain_rows is None: rows=anyfields.reconcile(rows,spec,lab,srows,_L)
     except Exception:
         pass
+    # Two documents are only "in different languages" when their own text says so. One Latin fragment inside an
+    # Arabic label (a brand handle, CALL US, a file stamp) is not a language: when the two sides share a
+    # language, a row that met the other script is a mapping artifact, not a reason to refuse the comparison.
+    try:
+        import langkit as _lk2
+        _slines=[x for f,en,ar in (spec.get("fields") or []) for x in (en,ar) if x]
+        _slines.append(str(spec.get("raw_text") or ""))
+        _llines=list((lab.get("text") or "").splitlines())
+        for _d in (lab.get("fields") or {}).values():
+            if isinstance(_d,dict):
+                for _sl in ("en","ar"):
+                    _c=_d.get(_sl)
+                    if isinstance(_c,(list,tuple)) and _c: _llines.append(str(_c[0] or ""))
+        _sl=_lk2.doc_langs(_slines); _ll=_lk2.doc_langs(_llines)
+        if set(_sl) & set(_ll):
+            for r in rows:
+                if r.get("status")=="Languages":
+                    r.update(status="Inconclusive",fix="",review=True,
+                             note=("السطر ده في الطرفين بلغتين، والوثيقة نفسها فيها اللغة دي على الطرف التاني - مش فرق ومش مطابقة" if _L=="ar"
+                                   else "this line meets two scripts, but the other side does carry that language - neither a match nor a difference"))
+                    for k in ("hl_ref","hl_lab","hlc_ref","hlc_lab","needs_second"): r.pop(k,None)
+    except Exception:
+        pass
     # A line the supervisor flagged and could not resolve is not judged either way: it is غير حاسم with both
     # texts shown, because the photo has not established what is printed there.
     try:
