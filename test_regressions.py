@@ -256,5 +256,35 @@ class SameLabelBothSidesTests(unittest.TestCase):
         self.assertTrue(any(r["status"] != "Match" for r in out))
 
 
+class UnreadableLineStopsTheCheckTests(unittest.TestCase):
+    def test_an_unresolved_line_stops_before_any_comparison_and_names_line_and_place(self):
+        import index as app, supervisor
+        from PIL import Image
+        d = tempfile.mkdtemp(); p = os.path.join(d, "label.png"); Image.new("RGB", (900, 1200), "white").save(p)
+        lab = {"text": "سطر أول\nسطر تاني", "fields": {"x": {"ar": ("سطر", 0.9), "en": ("", 0)}}, "ingredients": {"ar": [], "en": []}, "reader": "Azure"}
+        unres = [{"line": "تعبئة شركة العبد للإستسمار", "why": "implausible", "reason": "reread_empty",
+                  "where": "أسفل الصورة، حوالي 78% من فوق"}]
+        def fake(path, lab, spec):
+            lab["supervised"] = {"lines": 2, "flagged": 1, "unresolved": [u["line"] for u in unres], "unresolved_detail": unres}
+            return lab
+        compared = []
+        with app.app.test_request_context("/"), \
+             patch.object(app, "_read_best", return_value=lab), \
+             patch.object(supervisor, "supervise_label", side_effect=fake), \
+             patch.object(app, "_weak_fields", return_value=0), \
+             patch("checker.compare", side_effect=lambda *a, **k: compared.append(1)):
+            with self.assertRaises(app.PhotoGate) as cm:
+                app.run_report(p, {"fields": [("x", "", "")]}, None, {}, preview_path=p)
+        head, lines = supervisor.gate_page_text(cm.exception.codes, "ar")
+        self.assertIn("تعبئة شركة العبد للإستسمار", " ".join(lines))
+        self.assertIn("78%", " ".join(lines))
+        self.assertEqual(compared, [])
+
+    def test_the_model_flag_alone_never_changes_a_row(self):
+        import inspect, index as app
+        src = inspect.getsource(app.run_report)
+        self.assertNotIn("not confirmed: the reader returned", src)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
