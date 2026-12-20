@@ -307,7 +307,14 @@ def band_box(i, lines, placed, items):
         if j in placed: above = j; break
     for j in range(i + 1, len(lines)):
         if j in placed: below = j; break
-    if above is None or below is None: return None
+    if above is None and below is None: return None
+    if above is None or below is None:
+        # one neighbour only: read outwards from it towards the edge of the sheet, no further than two lines -
+        # a band wider than that would be a guess at which line is which
+        n = placed[below] if above is None else placed[above]
+        h = max(6.0, n[3] or 6.0)
+        y = n[1] + (h * 1.2 if above is not None else -h * 1.2)
+        return (n[0], y - h / 2.0, n[2] or 200.0, h)
     a = placed[above]; b = placed[below]        # each box is (x, y, w, h), y is the line's middle
     y0 = a[1]; y1 = b[1]
     if y1 <= y0: return None
