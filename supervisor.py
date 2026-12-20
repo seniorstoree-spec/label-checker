@@ -389,6 +389,7 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     except Exception:
         items = []
     new_lines = list(lines); repaired = 0; unresolved = []; dropped = 0
+    _tried = {}; _boxes = {}
     try:
         min_h = float(_gate_cfg().get("min_line_h") or 9.0)
     except Exception:
@@ -401,6 +402,7 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     for i, why in sorted(bad.items()):
         old = lines[i]
         box = find_box(old, items) or band_box(i, lines, placed, items)
+        if box: _boxes[i] = [int(box[0]), int(box[1]), int(box[2]), int(box[3])]
         if box is None and not items:
             # nothing came back from the geometry pass at all: the only honest thing left is the line's share
             # of the sheet, and a re-read that has to resemble the line to be used
@@ -420,6 +422,7 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         for _ in range(max(1, int(max_per_line))):
             got = reread_region(img_path, box)
             if got and got.strip(): break
+        _tried[i] = (got or "").strip()
         if not (got or "").strip():
             # the region could not be read at all: the line is not established either way
             unresolved.append({"line": old, "why": why}); continue
@@ -445,24 +448,30 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     # second reading is the second opinion on line n of the first. Agreement confirms the line; disagreement
     # leaves it as it is, flagged for his eye.
     confirmed_by_second = 0
-    if unresolved:
+    _l2 = []
+    _err2 = ""
+    if bad:
         try:
             import hosted as _h2
             _raw2 = open(img_path, "rb").read()
             _l2 = [x for x in (_h2._azure_lines(_raw2) or []) if str(x).strip()]
-            if _l2:
-                for u in list(unresolved):
-                    try:
-                        k = lines.index(u["line"])
-                    except ValueError:
-                        continue
-                    if k < len(_l2) and norm_line(_l2[k]) == norm_line(u["line"]):
-                        unresolved.remove(u); confirmed_by_second += 1
-        except Exception:
-            pass
+        except Exception as _e:
+            _err2 = "%s: %s" % (type(_e).__name__, str(_e)[:60])
+    if _l2 and unresolved:
+        for u in list(unresolved):
+            try:
+                k = lines.index(u["line"])
+            except ValueError:
+                continue
+            if k < len(_l2) and norm_line(_l2[k]) == norm_line(u["line"]):
+                unresolved.remove(u); confirmed_by_second += 1
     lab["supervised"] = {"lines": len(lines), "flagged": len(bad), "repaired": repaired, "dropped": dropped,
                          "unresolved": [u["line"] for u in unresolved],
                          "second_confirmed": confirmed_by_second,
                          "geometry": len(items or []),
-                         "geometry_sample": [str((it or [""])[0])[:24] for it in (items or [])[:3]]}
+                         "geometry_sample": [str((it or [""])[0])[:24] for it in (items or [])[:3]],
+                         "second_lines": len(_l2), "second_err": _err2,
+                         "pairs": [{"line": lines[i], "second": (_l2[i] if i < len(_l2) else ""),
+                                    "reread": _tried.get(i, ""), "box": _boxes.get(i)}
+                                   for i in sorted(bad)]}
     return lab
