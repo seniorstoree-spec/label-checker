@@ -656,7 +656,12 @@ def read_azure(img_path,spec):
     try:
         import supervisor as _sup
         from PIL import Image as _Im
-        _W,_H=_Im.open(win[0]).size
+        import io as _io
+        # the prepared picture is bytes, not a path: opening it as a file object is what lets the boxes of this
+        # very call be kept. Without this the whole block raised, the boxes were dropped, and every later step
+        # had to buy a second reader call that could come back empty.
+        _src=_io.BytesIO(win[0]) if isinstance(win[0],(bytes,bytearray)) else win[0]
+        _W,_H=_Im.open(_src).size
         _g,_skew,_lh=_sup.geometry_gate(win[1],(_W,_H))
         best["_geom"]={"skew":_skew,"lh":_lh,"w":_W,"h":_H,"issues":_g}
         # The boxes of the SAME call that produced these lines, and the size of the picture they are measured on.

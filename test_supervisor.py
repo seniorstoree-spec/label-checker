@@ -69,7 +69,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "سطر أول\nيح فظ في مكا ن بارد\nسطر تالت", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
              patch.object(supervisor, "reread_region", return_value="يحفظ في مكان بارد"), \
-             patch.object(hosted, "_azure_items", return_value=[("يح فظ في مكا ن بارد", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("يح فظ في مكا ن بارد", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertIn("يحفظ في مكان بارد", out["text"])
         self.assertEqual(out["supervised"]["repaired"], 1)
@@ -78,7 +78,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "سطر أول\nسطر تاني", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
              patch.object(supervisor, "reread_region", return_value="سطر تاني"), \
-             patch.object(hosted, "_azure_items", return_value=[("سطر تاني", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("سطر تاني", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertEqual(out["supervised"]["unresolved"], [])
         self.assertEqual(out["text"], "سطر أول\nسطر تاني")
@@ -87,7 +87,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "سطر أول\nسطر تاني", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "garbage"}), \
              patch.object(supervisor, "reread_region", return_value=""), \
-             patch.object(hosted, "_azure_items", return_value=[("سطر تاني", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("سطر تاني", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertEqual(len(out["supervised"]["unresolved"]), 1)
 
@@ -97,7 +97,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "سطر أول\nأو بوامر السا\nسطر تالت", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "garbage"}), \
              patch.object(supervisor, "reread_region", return_value=""), \
-             patch.object(hosted, "_azure_items", return_value=[("أو بوامر السا", 10, 20, 7, 60)]):
+             patch.object(supervisor, "_test_items", return_value=[("أو بوامر السا", 10, 20, 7, 60)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertEqual(out["supervised"]["unresolved"], [])
         self.assertEqual(out["supervised"]["dropped"], 1)
@@ -107,7 +107,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "سطر أول\nيح فظ في مكا ن بارد\nسطر تالت", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
              patch.object(supervisor, "reread_region", return_value="يحفظ في مكان بارد") as rr, \
-             patch.object(hosted, "_azure_items", return_value=[("يحفظ في مكان بارد", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("يحفظ في مكان بارد", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         rr.assert_called()
         self.assertEqual(out["supervised"]["repaired"], 1)
@@ -117,7 +117,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "صنع فى مصر\nتعبئة شركة العبد للإستسمار والتصنيع وتجارة الحلوى", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
              patch.object(supervisor, "reread_region", return_value="تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى") as rr, \
-             patch.object(hosted, "_azure_items",
+             patch.object(supervisor, "_test_items",
                           return_value=[("تعبئة شركة العبد للإستثمار والتصنيع وتجارة الحلوى", 10, 20, 12, 200),
                                         ("صنع فى مصر", 10, 60, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
@@ -129,7 +129,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "سطر أول\nكلام مش موجود على الصورة خالص\nسطر تالت", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
              patch.object(supervisor, "reread_region", return_value="") as rr, \
-             patch.object(hosted, "_azure_items", return_value=[("سطر أول", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("سطر أول", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         rr.assert_not_called()
         self.assertEqual(len(out["supervised"]["unresolved"]), 1)
@@ -140,7 +140,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "صنع فى مصر م .ق.م ١٩٠٣ / ٢٠٠٥\nسطر تاني", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={0: "broken"}), \
              patch.object(supervisor, "reread_region", return_value="(المنطقة الصناعية - الشرابية) - القاهرة"), \
-             patch.object(hosted, "_azure_items", return_value=[("صنع فى مصر م .ق.م ١٩٠٣ / ٢٠٠٥", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("صنع فى مصر م .ق.م ١٩٠٣ / ٢٠٠٥", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertIn("صنع فى مصر", out["text"])
         self.assertEqual(out["supervised"]["repaired"], 0)
@@ -153,7 +153,7 @@ class SupervisorTests(unittest.TestCase):
         lab = {"text": "سطر أول\nسطر تاني", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "broken"}), \
              patch.object(supervisor, "reread_region", return_value="سطر مختلف"), \
-             patch.object(hosted, "_azure_items", return_value=[("سطر تاني", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("سطر تاني", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertEqual(rows, before)
         self.assertNotIn("status", out)
@@ -179,7 +179,7 @@ class HonestSupervisorTests(unittest.TestCase):
         lab = lab or {"text": self.LINES, "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value=flag or {2: "implausible"}), \
              patch.object(supervisor, "reread_region", side_effect=reread) as rr, \
-             patch.object(hosted, "_azure_items", return_value=items if items is not None else self._items()) as gi:
+             patch.object(supervisor, "_test_items", return_value=items if items is not None else self._items()) as gi:
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         return out, rr, gi
 
@@ -196,7 +196,7 @@ class HonestSupervisorTests(unittest.TestCase):
     def test_a_rate_limited_geometry_call_waits_too(self):
         lab = {"text": self.LINES, "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={2: "implausible"}), \
-             patch.object(hosted, "_azure_items", side_effect=hosted.RateWait(30)):
+             patch.object(supervisor, "_test_items", side_effect=hosted.RateWait(30)):
             with self.assertRaises(hosted.RateWait):
                 supervisor.supervise_label(self.img, lab, {"fields": []})
 
@@ -235,17 +235,22 @@ class HonestSupervisorTests(unittest.TestCase):
         self.assertAlmostEqual(out["supervised"]["pairs"][0]["box"][1], 233, delta=2)   # 240 - 14/2, on the photo's pixels
 
     def test_boxes_of_a_turned_or_enhanced_copy_are_not_used(self):
+        # a turned or enhanced copy's boxes do not lie on this photo's pixels: they are not used, and no second
+        # geometry call is bought to replace them - the line simply has no box and says so
         lab = {"text": self.LINES, "fields": {}, "_frame": "altered", "_frame_wh": [500, 500], "_items": [["x", 1, 1, 1, 1]]}
-        out, _, gi = self._run(lambda *a, **k: "تعبئة شركة العبد للإستسمار والتصنيع وتجارة الحلوى", lab=lab)
+        with patch.object(supervisor, "supervise_lines", return_value={2: "implausible"}), \
+             patch.object(supervisor, "reread_region", return_value="تعبئة شركة العبد للإستسمار والتصنيع وتجارة الحلوى"), \
+             patch.object(supervisor, "_test_items", return_value=None) as gi:
+            out = supervisor.supervise_label(self.img, lab, {"fields": []})
         gi.assert_called()
-        self.assertEqual(out["supervised"]["geometry_source"], "extra call")
+        self.assertEqual(out["supervised"]["geometry_source"], "no boxes in the reading")
 
     def test_the_model_cannot_drop_a_line_it_only_flagged(self):
         # a flagged line with no box used to be deleted on the model's word; now it is unresolved and stops the check
         lab = {"text": "سطر أول\nكلام مش موجود على الصورة خالص", "fields": {}}
         with patch.object(supervisor, "supervise_lines", return_value={1: "garbage"}), \
              patch.object(supervisor, "reread_region", return_value=""), \
-             patch.object(hosted, "_azure_items", return_value=[("سطر أول", 10, 20, 12, 200)]):
+             patch.object(supervisor, "_test_items", return_value=[("سطر أول", 10, 20, 12, 200)]):
             out = supervisor.supervise_label(self.img, lab, {"fields": []})
         self.assertIn("كلام مش موجود", out["text"])
         self.assertEqual(len(out["supervised"]["unresolved_detail"]), 1)
