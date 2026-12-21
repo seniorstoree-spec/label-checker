@@ -8,11 +8,11 @@ import anyfields
 import supervisor
 app=Flask(__name__)
 BUILD="2026-12-21c"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r40"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+READER_VERSION="r41"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-21e"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21f"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2732,7 +2732,15 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                 _rb=open(label_path,"rb").read()
                 lab["_input"]={"source":("original file" if (preview_path and label_path!=preview_path) else "page copy"),"bytes":len(_rb),"sha":_hl.sha1(_rb).hexdigest()[:8]}
             except Exception: pass
+        try: _fk0=set((lab.get("fields") or {}).keys())
+        except Exception: _fk0=set()
         try: lab=anyfields.split_blocks(lab)      # a read that came back as blobs: one printed line, one field
+        except Exception: pass
+        try:
+            _fk1=set((lab.get("fields") or {}).keys())
+            if _fk0 and _fk1!=_fk0:
+                lab["_split_note"]="split_blocks %d->%d keys, lost: %s"%(len(_fk0),len(_fk1),", ".join(sorted(_fk0-_fk1))[:90])
+        except Exception: pass
         except Exception: pass
         shown=_upright(preview_path or payload)
         data=base64.b64encode(open(shown,"rb").read()).decode()
@@ -3073,6 +3081,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         except Exception: pass
         try:
             if _pre: _rl+=" · rows: "+"; ".join("%s=%s"%(str(r.get("field") or "")[:18], r.get("status") or "?") for r in _pre[:8])
+            if rows: _rl+=" · final rows: "+"; ".join("%s=%s"%(str(r.get("field") or "")[:18], r.get("status") or "?") for r in rows[:8])
+            if lab.get("_split_note"): _rl+=" · "+lab["_split_note"]
         except Exception: pass
         if lab.get("truncated"): _rl+=" · truncated read"
         for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
