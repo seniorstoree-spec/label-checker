@@ -7,12 +7,12 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-21o"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r50"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-21p"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r51"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-21o"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21p"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2613,12 +2613,29 @@ def _ensure_every_field(rows,spec,lab,L):
     try:
         out=list(rows or [])
         have=set()
+        # A row's field is its MEANING, not the language it is shown in: the page prints a known English field
+        # name in Arabic, and the reference carries the English name, so the two spellings must be the same field
+        # or a row that already matched is added again as an unread line and stops the whole comparison.
+        try:
+            import hosted as _hs
+        except Exception:
+            _hs=None
         for r in out:
             k=_fkey(r.get("field") or "")
             if k: have.add(k)
+            if _hs is not None:
+                try:
+                    c=_hs._canon_key(r.get("field") or "")
+                    if c: have.add(_fkey(c))
+                except Exception: pass
         for f,en,ar in (spec.get("fields") or []):
             k=_fkey(f)
             if not k or k in have: continue
+            if _hs is not None:
+                try:
+                    c=_hs._canon_key(f)
+                    if c and _fkey(c) in have: continue
+                except Exception: pass
             sv=(en or ar or "")
             out.append({"field":f,"lang":("ar" if L=="ar" else "en"),"spec":sv,"label":"",
                         "status":"Unreadable",
