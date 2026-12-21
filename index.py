@@ -7,12 +7,12 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20z"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r35"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-21a"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r36"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-20z"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21a"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2782,6 +2782,7 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         try:
             _SETTLED=("Match","Different")
             _open=[r for r in (rows or []) if str(r.get("status") or "") not in _SETTLED]
+            lab["reader"]=(lab.get("reader") or "")+" · GATE-SITE: %d row(s): %s"%(len(rows or []),"; ".join("%s=%s"%(str(r.get("field") or "")[:16], r.get("status") or "?") for r in (rows or [])[:8]))
             if _open:
                 lab["unread_rows"]=[str(r.get("field") or "") for r in _open]
                 lab["reader"]=(lab.get("reader") or "")+" · %d row(s) not settled: %s"%(len(_open),"، ".join(str(r.get("field") or "") for r in _open[:6]))
