@@ -7,12 +7,12 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20t"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r29"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-20u"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r30"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-20t"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-20u"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2722,17 +2722,13 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                         len(_noise),"، ".join("«%s»"%str(u.get("line") or "")[:40] for u in _noise[:4]))
             # A row whose printed line never came back from the reader is unresolved too: the absence of a line is
             # not a match and not a difference, and it must stop the report exactly like a flagged line does.
-            _missing=[]
-            for _k,_en,_ar in (spec.get("fields") or []):
-                _v=((lab.get("fields") or {}).get(_k) or {})
-                _best=0.0
-                for _l in ("ar","en"):
-                    try: _best=max(_best,float((_v.get(_l) or (None,0))[1] or 0))
-                    except Exception: pass
-                if _best<0.5: _missing.append(_k)
-            if _missing:
-                lab["unread_rows"]=list(_missing)
-                raise PhotoGate(["unclear:"+" ؛ ".join("«%s» (%s)"%(str(m), "السطر ده مش رجع من الصورة") for m in _missing[:4])])
+            _pre=[]
+            try: _pre=compare(spec,lab) or []
+            except Exception: _pre=[]
+            _unread=[r for r in _pre if str(r.get("status") or "")=="Unreadable"]
+            if _unread:
+                lab["unread_rows"]=[str(r.get("field") or "") for r in _unread]
+                raise PhotoGate(["unclear:"+" ؛ ".join("«%s» (%s)"%(str(r.get("field") or ""), "السطر ده مش رجع من الصورة") for r in _unread[:4])])
             try:
                 import hashlib as _hl
                 _rb=open(label_path,"rb").read()
