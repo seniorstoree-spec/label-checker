@@ -243,7 +243,7 @@ def _clean_value(field,value):
         if m: return m.group(0)
     return v
 AZ_MAX_PX=int(os.environ.get("AZ_MAX_PX","2600") or "2600")
-AZ_MIN_PX=int(os.environ.get("AZ_MIN_PX","2100") or "2100")   # below this the picture is enlarged 2x before the read: the foot of the label is too small to read otherwise   # long side sent to Azure: a phone photo is 4000-8000 px
+AZ_MIN_PX=int(os.environ.get("AZ_MIN_PX","3000") or "3000")   # below this the picture is enlarged 2x before the read: the foot of the label is too small to read otherwise   # long side sent to Azure: a phone photo is 4000-8000 px
 def _label_block(im):
     """The box around the block of print on one picture, or None when the picture has no clear block. Found
     from the ink itself: the rows and columns where the page carries print, with the page around it dropped."""
