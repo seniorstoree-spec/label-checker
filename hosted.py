@@ -182,20 +182,22 @@ def _azure_lines(img_bytes):
 # What a printed label calls each field, so a line finds its own field by what it says, never by what the
 # reference says. Arabic first: that is what his labels print.
 FIELD_WORDS={
- "product name":["الصنف","اسم المنتج","الاسم التجاري","product name"],
+ "product name":["الصنف","اسم المنتج","الاسم التجاري","product name","produktname","warenbezeichnung"],
  "allergens":["مسببات الحساسية","الحساسية","allergen"],
- "storage":["التخزين","درجة حرارة","storage","يحفظ","تحفظ","يُحفظ"],
- "origin":["إنتاج شركة","بلد المنشأ","صنع فى","صنع في","origin","manufacturer"],
- "address":["العنوان","المنطقة الصناعية","address"],
+ "storage":["التخزين","درجة حرارة","storage","يحفظ","تحفظ","يُحفظ","an einem kühlen","aufbewahrung","kühl und trocken"],
+ "origin":["إنتاج شركة","بلد المنشأ","صنع فى","صنع في","origin","hergestellt in","herkunft","ursprungsland"],
+ "address":["العنوان","المنطقة الصناعية","address","adresse","anschrift"],
+ "manufacturer":["الشركة","المستورد","manufacturer","hersteller","importeur","import durch","imported by"],
  "registration no":["رقم التسجيل","التسجيل الضريبي","registration"],
  "production date":["تاريخ الإنتاج","تاريخ الانتاج","production date"],
- "expiry date":["تاريخ الانتهاء","تاريخ انتهاء","expiry","expiration"],
- "net weight":["الوزن الصافي","الوزن الصافى","الوزن","net weight","net wt"],
+ "expiry date":["تاريخ الانتهاء","تاريخ انتهاء","expiry","expiration","ablaufdatum","ablaufsdatum","mindesthaltbarkeitsdatum","haltbar bis"],
+ "net weight":["الوزن الصافي","الوزن الصافى","الوزن","net weight","net wt","nettogewicht","nettofüllmenge"],
+ "gross weight":["الوزن الإجمالي","الوزن الكلي","gross weight","bruttogewicht","gesamtgewicht"],
  "barcode":["باركود","الباركود","barcode"],
- "shelf life":["صلاحية","الصلاحية","shelf life"],
+ "shelf life":["صلاحية","الصلاحية","shelf life","haltbarkeit","ablaufdatum","ablaufsdatum","mindesthaltbarkeitsdatum","haltbar bis"],
  "standard":["المواصفات","المواصفة","standard"],
- "pieces per box":["عدد القطع","قطع في الكرتونة","pieces"],
- "ingredients":["المكونات","المكونات:"],
+ "pieces per box":["عدد القطع","قطع في الكرتونة","pieces","stück","stueck","stücke","stuecke"],
+ "ingredients":["المكونات","المكونات:","zutaten","inhaltsstoffe"],
 }
 # Printed Arabic and a typed reference spell the same word differently (الإنتاج / الانتاج, مصرى / مصري, مدة / مده,
 # Arabic-Indic digits, tatweel, harakat). Every comparison of printed words goes through this one spelling.
@@ -243,8 +245,16 @@ def _field_of(line,names):
     return best
 def _clean_value(field,value):
     """The printed value on its own: no header, and for a date or a code only the date or the code."""
-    v=(value or "").strip(" :：-–|")
+    v=(value or "").strip(" :：-–|").lstrip(" .,:;")
     fk=_canon_key(field) or str(field).lower()
+    # A German header can be printed inline without a colon ("Hergestellt in Ägypten" or
+    # "An einem kühlen, trockenen Ort ..."). Keep the value, not the words that name its field.
+    for w in sorted(FIELD_WORDS.get(fk,[]),key=len,reverse=True):
+        if v.lower().startswith(w.lower()):
+            rest=v[len(w):]
+            if not rest or rest[0].isspace() or rest[0] in ",.:;|–-":
+                v=rest.lstrip(" .,:;|–-")
+                break
     if fk in ("production date","expiry date"):
         m=DATE_RE.search(v); return m.group(0) if m else v
     if fk in ("registration no","barcode"):
@@ -500,9 +510,10 @@ def _map_azure(lines,spec):
             if c: canon_to_spec.setdefault(c,n)
         for r in spec_rows_from_block(lines):
             f=canon_to_spec.get(r["field"])
-            if f and f.lower() not in placed:
+            if f and (f.lower() not in placed or f.lower()=="manufacturer"):
                 v=(r["en"] or r["ar"] or "").strip()
-                if v: placed[f.lower()]=(f,_clean_value(f,v) if f.lower() in ("registration no","barcode","production date","expiry date") else v)
+                if v and (f.lower() not in placed or len(v)>len(placed[f.lower()][1])):
+                    placed[f.lower()]=(f,_clean_value(f,v))
     except Exception:
         pass
     # A reference row that is only a printed phrase (a branch name, "م.ق.م 1185/2005") has no header on the label:
@@ -1093,14 +1104,16 @@ def is_artwork_junk(text):
     return bool(re.search(r"www\.|https?://|^@|\s@\s",t,re.I))
 
 BLOCK_WORDS={
- "ingredients":["ingrédients","ingredients","المكونات"],
- "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة","يحفظ","تحفظ","يُحفظ"],
- "origin":["fabriqué en","fabrique en","made in","origin","بلد المنشأ","صنع فى","صنع في"],
- "address":["société","societe","company","industrial zone","zone industrielle","adresse","address","المنطقة الصناعية","العنوان"],
+ "ingredients":["ingrédients","ingredients","zutaten","inhaltsstoffe","المكونات"],
+ "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة","يحفظ","تحفظ","يُحفظ","an einem kühlen","aufbewahrung","kühl und trocken"],
+ "origin":["fabriqué en","fabrique en","made in","origin","بلد المنشأ","صنع فى","صنع في","hergestellt in","herkunft","ursprungsland"],
+ "address":["société","societe","company","industrial zone","zone industrielle","adresse","address","المنطقة الصناعية","العنوان","anschrift"],
+ "manufacturer":["manufacturer","company","importeur","import durch","imported by","hersteller","المستورد","الشركة"],
  "registration no":["registration number","enregistrement fiscal","registration no","رقم التسجيل","التسجيل الضريبي"],
- "shelf life":["valid for","valable","shelf life","صلاحية"],
- "pieces per box":["pièces","pieces","عدد القطع"],
+ "shelf life":["valid for","valable","shelf life","ablaufdatum","ablaufsdatum","mindesthaltbarkeitsdatum","haltbar bis","صلاحية"],
+ "pieces per box":["pièces","pieces","stück","stueck","عدد القطع"],
  "net weight":["net weight","poids net","الوزن الصافي"],
+ "gross weight":["gross weight","poids brut","bruttogewicht","gesamtgewicht","الوزن الإجمالي","الوزن الكلي"],
  "barcode":["barcode","باركود"],
 }
 def _bnorm(s):
@@ -1122,10 +1135,11 @@ def _block_value(line,field):
     for sep in (":","："):
         if sep in t:
             return t.split(sep,1)[1].strip(" :：-–|")
+    t=t.lstrip(" .,:;|–-")
     low=t.lower()
     for w in BLOCK_WORDS.get(field,[]):
         if low.startswith(w.lower()):
-            return t[len(w):].strip(" :：-–|")
+            return t[len(w):].lstrip(" .,:;|–-")
     return t
 def spec_rows_from_block(lines):
     """A spec sheet that is a printed block rather than a table: each printed line that names a field starts that

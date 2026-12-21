@@ -329,5 +329,74 @@ class UnreadableLineStopsTheCheckTests(unittest.TestCase):
         self.assertNotIn("not confirmed: the reader returned", src)
 
 
+class GermanReferenceCompletenessTests(unittest.TestCase):
+    LINES = [
+        "Plain Biscuits 1/2Kg",
+        "Zutaten: Mehl- Puderzucker-Margarine-Pflanzenfett-Milchpulver-Wasser-Speisestärke-Vanillien-Sesam-Packpulver.",
+        "36 Stück Kekse Sada",
+        ". An einem kühlen, trockenen ort aufbewahren.",
+        "Hergestellt in Ägypten.",
+        "Ablaufsdatum: 7 Monate ab Produktionsdatum.",
+        "Bruttogewicht: ca. 500 g",
+        "Import durch Al-Ahram Markt",
+        "Soha Hassan.",
+        "Westpreußenstr. 6-8",
+        "60388 Frankfurt am Main",
+    ]
+
+    def test_german_reference_keeps_every_printed_field_and_continuation(self):
+        import hosted
+        rows = {r["field"]: r for r in hosted.spec_rows_from_block(self.LINES)}
+        self.assertEqual(rows["product name"]["en"], "Plain Biscuits 1/2Kg")
+        self.assertIn("Packpulver", rows["ingredients"]["en"])
+        self.assertIn("36 Stück Kekse Sada", rows["pieces per box"]["en"])
+        self.assertIn("trockenen ort aufbewahren", rows["storage"]["en"])
+        self.assertEqual(rows["origin"]["en"], "Ägypten.")
+        self.assertIn("7 Monate ab Produktionsdatum", rows["shelf life"]["en"])
+        self.assertEqual(rows["gross weight"]["en"], "ca. 500 g")
+        self.assertIn("Soha Hassan", rows["manufacturer"]["en"])
+        self.assertIn("60388 Frankfurt am Main", rows["manufacturer"]["en"])
+
+    def test_german_headers_are_recognised_for_label_matching(self):
+        import hosted
+        checks = {
+            "Zutaten": "ingredients",
+            "An einem kühlen, trockenen ort aufbewahren.": "storage",
+            "Hergestellt in Ägypten.": "origin",
+            "Ablaufsdatum": "expiry date",
+            "Bruttogewicht": "gross weight",
+            "Import durch Al-Ahram Markt": "manufacturer",
+        }
+        for text, field in checks.items():
+            self.assertEqual(hosted._field_of(text, [field]), field, text)
+
+    def test_full_spec_read_keeps_all_german_rows(self):
+        import hosted
+        items = [(line, 0, 20.0 * i, 10.0, 300.0, 0.0) for i, line in enumerate(self.LINES)]
+        with tempfile.NamedTemporaryFile() as source, patch.object(hosted, "_azure_items", return_value=items):
+            rows, more, total = hosted.read_spec_pass(source.name)
+        fields = {row["field"] for row in rows}
+        self.assertFalse(more)
+        self.assertEqual(total, len(rows))
+        self.assertTrue({"product name", "ingredients", "pieces per box", "storage", "origin",
+                         "shelf life", "gross weight", "manufacturer"}.issubset(fields))
+
+    def test_german_reference_and_label_values_match_after_field_cleanup(self):
+        import hosted
+        rows = hosted.spec_rows_from_block(self.LINES)
+        spec = {
+            "fields": [(r["field"], r["en"], r["ar"]) for r in rows if r["field"] != "ingredients"],
+            "ingredients": [{"en": r["en"], "ar": r["ar"]} for r in rows if r["field"] == "ingredients"],
+        }
+        label = hosted._map_azure(self.LINES, spec)
+        for row in rows:
+            if row["field"] == "ingredients":
+                self.assertEqual(label["ingredients"]["en"][0], row["en"])
+            else:
+                self.assertEqual(label["fields"][row["field"]]["en"][0], row["en"], row["field"])
+        verdicts = checker.compare(spec, label)
+        self.assertEqual([row for row in verdicts if row["status"] != "Match"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
