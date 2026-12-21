@@ -7,12 +7,12 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20q"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r26"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-20r"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r27"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-20p"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-20r"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -3049,6 +3049,8 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if lab.get("lines"): _rl+=" · lines: %d found, %d re-read line by line"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
         _sv=lab.get("supervised") or {}
         if _sv.get("flagged"): _rl+=" · supervisor: %d of %d lines flagged, %d read again, %d came back the same, %d repaired, %d unresolved"%(int(_sv.get("flagged") or 0),int(_sv.get("lines") or 0),int(_sv.get("reread_tried") or 0),int(_sv.get("reread_same") or 0),int(_sv.get("repaired") or 0),len(_sv.get("unresolved") or []))
+        _ud=[u for u in (_sv.get("unresolved_detail") or []) if u]
+        if _ud: _rl+=" · reasons: "+" ؛ ".join("«%s»: %s"%(str(u.get("line") or "")[:24], u.get("reason") or u.get("why") or "?") for u in _ud[:3])
         _rl+=" · geometry: %s item(s) from %s"%(int(_sv.get("geometry") or 0),_sv.get("geometry_source") or "-")
         if lab.get("_input"): _rl+=" · read input: %s, %d B, sha %s"%(lab["_input"].get("source"),int(lab["_input"].get("bytes") or 0),lab["_input"].get("sha"))
         if lab.get("_frame_wh"): _rl+=" · frame %dx%d (%s), %d line boxes"%(int(lab["_frame_wh"][0]),int(lab["_frame_wh"][1]),lab.get("_frame") or "-",len(lab.get("_items") or []))
