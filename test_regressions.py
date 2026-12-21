@@ -268,17 +268,41 @@ class UnreadableLineStopsTheCheckTests(unittest.TestCase):
             lab["supervised"] = {"lines": 2, "flagged": 1, "unresolved": [u["line"] for u in unres], "unresolved_detail": unres}
             return lab
         compared = []
+        spec = {"fields": [("x", "", "تعبئة شركة العبد للإستثمار")], "ingredients": []}
         with app.app.test_request_context("/"), \
              patch.object(app, "_read_best", return_value=lab), \
              patch.object(supervisor, "supervise_label", side_effect=fake), \
              patch.object(app, "_weak_fields", return_value=0), \
              patch("checker.compare", side_effect=lambda *a, **k: compared.append(1)):
             with self.assertRaises(app.PhotoGate) as cm:
-                app.run_report(p, {"fields": [("x", "", "")]}, None, {}, preview_path=p)
+                app.run_report(p, spec, None, {}, preview_path=p)
         head, lines = supervisor.gate_page_text(cm.exception.codes, "ar")
         self.assertIn("تعبئة شركة العبد للإستسمار", " ".join(lines))
         self.assertIn("78%", " ".join(lines))
         self.assertEqual(compared, [])
+
+
+    def test_junk_that_belongs_to_no_row_does_not_stop_the_comparison(self):
+        import index as app, supervisor
+        from PIL import Image
+        d = tempfile.mkdtemp(); p = os.path.join(d, "label.png"); Image.new("RGB", (900, 1200), "white").save(p)
+        lab = {"text": "سكر بودرة فائق النعومة", "fields": {"x": {"ar": ("سكر", 0.9), "en": ("", 0)}},
+               "ingredients": {"ar": [], "en": []}, "reader": "Azure"}
+        noise = [{"line": "زورابرتنا", "why": "implausible", "reason": "crop_mismatch", "box": [180, 681, 81, 12],
+                  "where": "أسفل الصورة، حوالي 86% من فوق"}]
+        def fake(path, lab, spec):
+            lab["supervised"] = {"lines": 1, "flagged": 1, "unresolved": [u["line"] for u in noise],
+                                 "unresolved_detail": noise, "pairs": [], "line_boxes": [[10, 10, 200, 20]]}
+            return lab
+        compared = []
+        spec = {"fields": [("x", "", "سكر بودرة فائق النعومة")], "ingredients": []}
+        with app.app.test_request_context("/"), \
+             patch.object(app, "_read_best", return_value=lab), \
+             patch.object(supervisor, "supervise_label", side_effect=fake), \
+             patch.object(app, "_weak_fields", return_value=0), \
+             patch("index.compare", side_effect=lambda *a, **k: compared.append(1)):
+            app.run_report(p, spec, None, {}, preview_path=p)
+        self.assertEqual(compared, [1])
 
     def test_the_model_flag_alone_never_changes_a_row(self):
         import inspect, index as app

@@ -7,8 +7,8 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20p"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r25"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-20q"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r26"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
@@ -2711,7 +2711,15 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             # which lines to read again.
             _unres=((lab.get("supervised") or {}).get("unresolved_detail") or [])
             if _unres:
-                raise PhotoGate(["unclear:"+" ؛ ".join("«%s» (%s)"%(str(u.get("line") or "")[:70],u.get("where") or "") for u in _unres[:4])])
+                # Only a line that belongs to a row being compared can stop the report. Junk in the footer or the
+                # print stamp that names no row is listed in the reading, never a reason to withhold the comparison.
+                try: _blocking,_noise=supervisor.split_unresolved(lab,spec)
+                except Exception: _blocking,_noise=_unres,[]
+                if _blocking:
+                    raise PhotoGate(["unclear:"+" ؛ ".join("«%s» (%s)"%(str(u.get("line") or "")[:70],u.get("where") or "") for u in _blocking[:4])])
+                if _noise:
+                    lab["reader"]=(lab.get("reader") or "")+" · %d line(s) not read, tied to no row: %s"%(
+                        len(_noise),"، ".join("«%s»"%str(u.get("line") or "")[:40] for u in _noise[:4]))
             try:
                 import hashlib as _hl
                 _rb=open(label_path,"rb").read()
