@@ -370,6 +370,16 @@ class GermanReferenceCompletenessTests(unittest.TestCase):
         for text, field in checks.items():
             self.assertEqual(hosted._field_of(text, [field]), field, text)
 
+    def test_a_german_storage_sentence_printed_without_a_header_is_still_that_field(self):
+        # his German label prints the storage instruction as a sentence, with no "Lagerung:" in front of it.
+        # The line is the field, and the whole sentence is its value: the words that open it are not a header.
+        import hosted, checker
+        spec = {"fields": [("Lagerung", "An einem kühlen, trockenen Ort aufzubewahren.", "")], "ingredients": []}
+        lab = hosted._map_azure(["An einem kühlen, trockenen Ort aufzubewahren."], spec)
+        self.assertEqual(lab["fields"]["Lagerung"]["en"][0], "An einem kühlen, trockenen Ort aufzubewahren.")
+        verdicts = checker.compare(spec, lab)
+        self.assertEqual([r["status"] for r in verdicts], ["Match"])
+
     def test_full_spec_read_keeps_all_german_rows(self):
         import hosted
         items = [(line, 0, 20.0 * i, 10.0, 300.0, 0.0) for i, line in enumerate(self.LINES)]
