@@ -8,11 +8,11 @@ import anyfields
 import supervisor
 app=Flask(__name__)
 BUILD="2026-12-21c"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r38"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+READER_VERSION="r39"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-21c"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21d"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2775,31 +2775,6 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     rows=plain_rows if plain_rows is not None else compare(spec,lab)
     if plain_rows is None:
         rows=_dedupe_result_rows(_mark_disagree(rows,lab))
-    # The gate, on the rows the page is about to show. Inverted on purpose: a row may only pass when it is a
-    # settled comparison - the two sides match, or they differ. Every other status (unread, unconfirmed, absent,
-    # needs review, or a status added later) stops the report and is named, so nothing partial gets a verdict.
-    if lab.get("_gate_checked") != True:
-        def _rget(r,k,dflt=""):
-            try:
-                if isinstance(r,dict): return r.get(k) or dflt
-                idx={"field":0,"status":4}.get(k)
-                if idx is not None and isinstance(r,(list,tuple)) and len(r)>idx: return r[idx] or dflt
-            except Exception: pass
-            return dflt
-        lab["reader"]=(lab.get("reader") or "")+" · GATE-SITE reached, %d row(s) of type %s"%(
-            len(rows or []), type((rows or [None])[0]).__name__)
-        try:
-            _SETTLED=("Match","Different")
-            _open=[r for r in (rows or []) if str(_rget(r,"status")) not in _SETTLED]
-            lab["reader"]=(lab.get("reader") or "")+" · GATE-ROWS: "+"; ".join("%s=%s"%(str(_rget(r,"field"))[:16], _rget(r,"status") or "?") for r in (rows or [])[:8])
-            if _open:
-                lab["unread_rows"]=[str(_rget(r,"field")) for r in _open]
-                lab["reader"]=(lab.get("reader") or "")+" · %d row(s) not settled: %s"%(len(_open),"، ".join(str(r.get("field") or "") for r in _open[:6]))
-                raise PhotoGate(["unclear:"+" ؛ ".join("«%s» (%s)"%(str(_rget(r,"field")), "السطر ده مش رجع من الصورة") for r in _open[:4])])
-        except PhotoGate:
-            raise
-        except Exception:
-            pass
     if stk and plain_rows is None:
         try:
             _gen=any((d or {}).get("kind")=="generic" for d in stk.values())
@@ -3072,8 +3047,47 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _mix=any(r.get("status")=="Languages" for r in rows)
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
+    # THE GATE, on the rows this page is about to show: after the fold, the reconcile, the rows that absence
+    # added and the difference marks. Inverted on purpose - a row passes only when it is a settled comparison,
+    # the two sides match or they differ. Every other status (unread, not confirmed, absent, needs review, a
+    # doubtful name, a spelling difference, or a status added later) stops the page here and names the line and
+    # where it sits on the photo, so no row is ever given a partial verdict.
+    _settled=("Match","Different")
+    _open=[r for r in rows if str(r.get("status")) not in _settled]
+    _open=[r for r in _open if not (r.get("status")=="Missing" and str(r.get("spec") or "\u2014") in ("\u2014","-",""))]
+    _gate_seen=(len(rows),len(_open))
+    if _open:
+        def _where_of(r):
+            """Where this row's line sits on the sheet, from the reader's own line boxes."""
+            try:
+                _t=supervisor.norm_line(r.get("label") or "")
+                _its=lab.get("_items") or []; _fr=lab.get("_frame_wh")
+                if _t and _its and _fr:
+                    for _i,_it in enumerate(_its):
+                        _lt=supervisor.norm_line(_it[0] or "")
+                        if _lt and (_lt in _t or _t in _lt or (len(_lt)>=8 and _lt[:8]==_t[:8])):
+                            return supervisor.where_text([_it[1],_it[2],_it[4],_it[3]],_fr,_i,len(_its))
+            except Exception: pass
+            try:
+                # a row whose line never came back has no box of its own: say where the reading stopped, which is
+                # the place on the photo to look at and photograph
+                _its=lab.get("_items") or []; _fr=lab.get("_frame_wh")
+                if _its and _fr:
+                    _low=max(_its,key=lambda it: it[2]+it[3])
+                    _pct=int(round(100.0*min(1.0,(_low[2]+_low[3])/float(_fr[1]))))
+                    return (("مش رجع من الصورة؛ آخر سطر اتقرأ كان عند حوالي %d%% من فوق"%_pct) if L0=="ar"
+                            else ("did not come back from the photo; the last line that was read sits about %d%% down"%_pct))
+            except Exception: pass
+            return ""
+        _gmsg=[]
+        for r in _open[:4]:
+            _w=_where_of(r) or ("السطر ده مش رجع من الصورة" if L0=="ar" else "this line did not come back from the photo")
+            _gmsg.append("«%s» (%s)"%(tfield(r.get("field") or "",L0),_w))
+        raise PhotoGate(["unclear:"+" ؛ ".join(_gmsg)])
     _rl=_reader_line(lab["reader"],L0)
     try: _rl=_rl+" · "+_build_mark()+" · reader %s · calls=%d"%(READER_VERSION,_PROBE.get("calls",0),)
+    except Exception: pass
+    try: _rl+=" · gate: %d row(s), %d not settled"%(_gate_seen[0],_gate_seen[1])
     except Exception: pass
     try:
         if lab.get("strip_lines"):
