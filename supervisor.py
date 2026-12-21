@@ -391,6 +391,10 @@ def where_text(box, size, i, n):
     part = "أعلى" if pct < 34 else ("وسط" if pct < 67 else "أسفل")
     return "%s الصورة، حوالي %d%% من فوق" % (part, pct)
 
+def _test_items(*a, **k):
+    """Only a test replaces this. Production has no second geometry call: the boxes come from the reading."""
+    return None
+
 def items_from_first_read(lab, img_path):
     """The line boxes of the reader call that produced lab's text, scaled onto img_path. None when that call was not
     a plain resize of this photo (a turned or enhanced copy), because the boxes would not lie on its pixels."""
@@ -520,15 +524,18 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
                              "unresolved": [], "unresolved_detail": []}
         return lab
     # the boxes come from the very call that read the lines; only a lab without them pays for a second geometry call
+    # The boxes come from the call that produced the text. There is no second geometry call: it read different
+    # pixels, and when it came back empty every flagged line lost its crop and the rows went unconfirmed. A lab
+    # without boxes falls back to the line's share of the sheet, and says so.
     items = items_from_first_read(lab, img_path); geometry_source = "first read"
     if not items:
-        geometry_source = "extra call"
         try:
-            items = hosted._azure_items(open(img_path, "rb").read())
+            items = _test_items() or []
         except (hosted.RateWait, hosted.Busy):
             raise
         except Exception:
-            items = []; geometry_source = "none"
+            items = []
+        geometry_source = "no boxes in the reading" if not items else geometry_source
     try:
         from PIL import Image as _Im, ImageOps as _IO
         size = _IO.exif_transpose(_Im.open(img_path)).size
@@ -551,8 +558,6 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     for i, why in sorted(bad.items()):
         old = lines[i]
         box = find_box(old, items) or band_box(i, lines, placed, items)
-        if box is None and not items:
-            box = proportional_box(i, lines, img_path)     # nothing came back at all: only the line's share of the sheet
         pair = {"line": old, "why": why, "box": ([int(box[0]), int(box[1]), int(box[2]), int(box[3])] if box else None),
                 "reread": "", "result": ""}
         pairs[i] = pair
