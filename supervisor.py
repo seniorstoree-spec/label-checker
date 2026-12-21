@@ -342,29 +342,79 @@ def band_box(i, lines, placed, items):
     return (x, y - h / 2.0, w, h)
 
 def reread_region(img_path, box, pad=8, scale=2.0):
-    """Read one printed line again from its own region of the photo, enlarged. Returns the text or ""."""
+    """Read one printed line again from its own region of the photo, enlarged. Returns the text, or "" when the region
+    holds nothing the reader returns. A reader that is rate-limited or unreachable is not an empty region: that
+    error goes up, so the check waits or fails in the open instead of quietly reporting a partial reading."""
     from PIL import Image, ImageOps
+    x, y, w, h = box
+    im = ImageOps.exif_transpose(Image.open(img_path)).convert("RGB")
+    x0 = max(0, int(x - pad)); y0 = max(0, int(y - pad))
+    x1 = min(im.width, int(x + w + pad)); y1 = min(im.height, int(y + h + pad))
+    if x1 - x0 < 8 or y1 - y0 < 6: return ""
+    crop = im.crop((x0, y0, x1, y1))
+    crop = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), Image.LANCZOS)
+    import io
+    b = io.BytesIO(); crop.save(b, format="PNG"); b.seek(0)
+    import hosted
+    lines = hosted._azure_lines(b.read())
+    return " ".join(x.strip() for x in lines if x.strip())
+
+def _trim_neighbours(got, lines, i):
+    """A crop that is a little too tall brings the printed line above or below it along. Words at the start or the
+    end of the crop that are exactly a neighbouring line belong to that line, so they are taken off; nothing else is
+    changed."""
+    words = (got or "").split()
+    for j in (i - 1, i + 1):
+        if not (0 <= j < len(lines)): continue
+        nw = lines[j].split()
+        if not nw or len(norm_line(lines[j])) < 8: continue
+        n = len(nw)
+        if len(words) > n and [norm_line(w) for w in words[:n]] == [norm_line(w) for w in nw]: words = words[n:]
+        elif len(words) > n and [norm_line(w) for w in words[-n:]] == [norm_line(w) for w in nw]: words = words[:-n]
+    return " ".join(words)
+
+def _swallows_neighbour(got, old, lines, i):
+    ng, no = norm_line(got), norm_line(old)
+    for j in (i - 1, i + 1):
+        if 0 <= j < len(lines):
+            nn = norm_line(lines[j])
+            if len(nn) >= 8 and nn in ng and nn not in no: return True
+    return False
+
+def where_text(box, size, i, n):
+    """Where a line sits on the sheet, in words a person can use to find it and photograph it."""
     try:
-        x, y, w, h = box
-        im = ImageOps.exif_transpose(Image.open(img_path)).convert("RGB")
-        x0 = max(0, int(x - pad)); y0 = max(0, int(y - pad))
-        x1 = min(im.width, int(x + w + pad)); y1 = min(im.height, int(y + h + pad))
-        if x1 - x0 < 8 or y1 - y0 < 6: return ""
-        crop = im.crop((x0, y0, x1, y1))
-        crop = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), Image.LANCZOS)
-        import io
-        b = io.BytesIO(); crop.save(b, format="PNG"); b.seek(0)
-        import hosted
-        lines = hosted._azure_lines(b.read())
-        return " ".join(x.strip() for x in lines if x.strip())
+        frac = (box[1] + box[3] / 2.0) / float(size[1]) if (box and size and size[1]) else (i + 0.5) / float(max(1, n))
     except Exception:
-        return ""
+        frac = (i + 0.5) / float(max(1, n))
+    pct = int(round(max(0.0, min(1.0, frac)) * 100))
+    part = "أعلى" if pct < 34 else ("وسط" if pct < 67 else "أسفل")
+    return "%s الصورة، حوالي %d%% من فوق" % (part, pct)
+
+def items_from_first_read(lab, img_path):
+    """The line boxes of the reader call that produced lab's text, scaled onto img_path. None when that call was not
+    a plain resize of this photo (a turned or enhanced copy), because the boxes would not lie on its pixels."""
+    its = (lab or {}).get("_items"); fr = (lab or {}).get("_frame_wh")
+    if not its or not fr or (lab or {}).get("_frame") != "plain": return None
+    try:
+        from PIL import Image, ImageOps
+        W, H = ImageOps.exif_transpose(Image.open(img_path)).size
+        sx = W / float(fr[0]); sy = H / float(fr[1])
+        return [(it[0], it[1] * sx, it[2] * sy, max(1.0, it[3] * sy), max(1.0, it[4] * sx)) for it in its]
+    except Exception:
+        return None
 
 def supervise_label(img_path, lab, spec, max_per_line=2):
-    """Run the supervisor over a label reading and repair the lines it cannot believe.
+    """Run the text check over a label reading.
 
-    The comparison then works on the better text. A line that is still not resolved is kept in
-    lab["unresolved"] so the report can say غير حاسم for it instead of judging it."""
+    The model only says WHICH printed lines it cannot believe. This function never accepts its opinion as a result:
+    a flagged line is read again from its own region of the photo, enlarged, and
+      - the same text back  -> the reader's text stands (the model is overruled, nothing is held);
+      - a better reading    -> that reading replaces the line, if it is this line and no neighbour;
+      - anything else       -> the line is UNRESOLVED: lab["supervised"]["unresolved_detail"] names it and where it
+                               sits, and the caller stops before any comparison and asks for a better photo.
+    A reader that is rate-limited or unreachable raises, it is never counted as an unreadable line."""
+    import hosted
     try:
         text = (lab or {}).get("text") or ""
         lines = [l for l in text.splitlines() if l.strip()]
@@ -372,8 +422,7 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         return lab
     if not lines: return lab
     try:
-        import hosted as _h
-        keep = [i for i, l in enumerate(lines) if not _h.is_artwork_junk(l)]
+        keep = [i for i, l in enumerate(lines) if not hosted.is_artwork_junk(l)]
     except Exception:
         keep = list(range(len(lines)))
     bad0 = supervise_lines([lines[i] for i in keep])
@@ -381,15 +430,26 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     if len(bad) > 6:                      # a model that flags everything is not telling us anything
         bad = {}
     if not bad:
-        lab["supervised"] = {"lines": len(lines), "flagged": 0, "repaired": 0, "unresolved": []}
+        lab["supervised"] = {"lines": len(lines), "flagged": 0, "reread_tried": 0, "reread_same": 0, "repaired": 0,
+                             "unresolved": [], "unresolved_detail": []}
         return lab
+    # the boxes come from the very call that read the lines; only a lab without them pays for a second geometry call
+    items = items_from_first_read(lab, img_path); geometry_source = "first read"
+    if not items:
+        geometry_source = "extra call"
+        try:
+            items = hosted._azure_items(open(img_path, "rb").read())
+        except (hosted.RateWait, hosted.Busy):
+            raise
+        except Exception:
+            items = []; geometry_source = "none"
     try:
-        import hosted
-        items = hosted._azure_items(open(img_path, "rb").read())
+        from PIL import Image as _Im, ImageOps as _IO
+        size = _IO.exif_transpose(_Im.open(img_path)).size
     except Exception:
-        items = []
-    new_lines = list(lines); repaired = 0; unresolved = []; dropped = 0
-    _tried = {}; _boxes = {}
+        size = None
+    new_lines = list(lines); repaired = same = tried = 0
+    unresolved = []; dropped_lines = []; pairs = {}
     try:
         min_h = float(_gate_cfg().get("min_line_h") or 9.0)
     except Exception:
@@ -402,38 +462,41 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     for i, why in sorted(bad.items()):
         old = lines[i]
         box = find_box(old, items) or band_box(i, lines, placed, items)
-        if box: _boxes[i] = [int(box[0]), int(box[1]), int(box[2]), int(box[3])]
         if box is None and not items:
-            # nothing came back from the geometry pass at all: the only honest thing left is the line's share
-            # of the sheet, and a re-read that has to resemble the line to be used
-            box = proportional_box(i, lines, img_path)
+            box = proportional_box(i, lines, img_path)     # nothing came back at all: only the line's share of the sheet
+        pair = {"line": old, "why": why, "box": ([int(box[0]), int(box[1]), int(box[2]), int(box[3])] if box else None),
+                "reread": "", "result": ""}
+        pairs[i] = pair
+        def _unres(reason):
+            pair["result"] = "unresolved:" + reason
+            unresolved.append({"line": old, "why": why, "reason": reason, "where": where_text(box, size, i, len(lines))})
         if box is None:
-            if why == "garbage":
-                # the model says this is not words at all, and the reader did not place it on the picture as a
-                # line: there is nothing to re-read, and a run of noise must not make a read field unconfirmed
-                new_lines[i] = ""; dropped += 1; continue
-            # the line is not one the reader placed on the picture: it cannot be re-read on its own
-            unresolved.append({"line": old, "why": why}); continue
+            _unres("no_box"); continue
         if box[3] < min_h:
-            # print too small for the photo gate to accept anywhere else: this is ink from the artwork, not a
-            # line of the label, so it is taken out of the reading instead of being judged or left unconfirmed
-            new_lines[i] = ""; dropped += 1; continue
-        got = ""
+            # print too small for the photo gate to accept anywhere: ink from the artwork, decided on the reader's
+            # own box height, never on the model's say-so
+            new_lines[i] = ""; dropped_lines.append(old); pair["result"] = "dropped:too_small"; continue
+        tried += 1
+        got = ""; err = ""
         for _ in range(max(1, int(max_per_line))):
-            got = reread_region(img_path, box)
+            try:
+                got = reread_region(img_path, box)
+            except (hosted.RateWait, hosted.Busy):
+                raise
+            except Exception as e:
+                err = "%s: %s" % (type(e).__name__, str(e)[:60]); got = ""
             if got and got.strip(): break
-        _tried[i] = (got or "").strip()
-        if not (got or "").strip():
-            # the region could not be read at all: the line is not established either way
-            unresolved.append({"line": old, "why": why}); continue
-        if got.strip() != old.strip():
-            if line_ratio(got, old) < 0.5:
-                # the region came back as a different line, not as this one read better: the enlarged crop
-                # landed beside the line. Nothing is repaired from it - the line stays as read and unconfirmed.
-                unresolved.append({"line": old, "why": why}); continue
-            new_lines[i] = got.strip(); repaired += 1
-        # a re-read that comes back the same is a confirmation of the line, not a problem with it
-    if repaired or dropped:
+        got = _trim_neighbours((got or "").strip(), lines, i)
+        pair["reread"] = got or err
+        if not got:
+            _unres("reread_error" if err else "reread_empty"); continue
+        if got == old.strip():
+            same += 1; pair["result"] = "same"             # read twice, read alike: the reader's text stands
+            continue
+        if line_ratio(got, old) < 0.5 or _swallows_neighbour(got, old, lines, i):
+            _unres("crop_mismatch"); continue              # the crop landed beside the line, or on two lines
+        new_lines[i] = got; repaired += 1; pair["result"] = "repaired"
+    if repaired or dropped_lines:
         kept = [l for l in new_lines if l.strip()]
         lab["text"] = "\n".join(kept)
         try:
@@ -444,34 +507,10 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
                 lab["reader"] = (lab.get("reader") or "") + " · supervisor: %d repaired" % repaired
         except Exception:
             pass
-    # second reading, aligned by order: the same photo read twice keeps the same line order, so line n of the
-    # second reading is the second opinion on line n of the first. Agreement confirms the line; disagreement
-    # leaves it as it is, flagged for his eye.
-    confirmed_by_second = 0
-    _l2 = []
-    _err2 = ""
-    if bad:
-        try:
-            import hosted as _h2
-            _raw2 = open(img_path, "rb").read()
-            _l2 = [x for x in (_h2._azure_lines(_raw2) or []) if str(x).strip()]
-        except Exception as _e:
-            _err2 = "%s: %s" % (type(_e).__name__, str(_e)[:60])
-    if _l2 and unresolved:
-        for u in list(unresolved):
-            try:
-                k = lines.index(u["line"])
-            except ValueError:
-                continue
-            if k < len(_l2) and norm_line(_l2[k]) == norm_line(u["line"]):
-                unresolved.remove(u); confirmed_by_second += 1
-    lab["supervised"] = {"lines": len(lines), "flagged": len(bad), "repaired": repaired, "dropped": dropped,
-                         "unresolved": [u["line"] for u in unresolved],
-                         "second_confirmed": confirmed_by_second,
-                         "geometry": len(items or []),
+    lab["supervised"] = {"lines": len(lines), "flagged": len(bad), "reread_tried": tried, "reread_same": same,
+                         "repaired": repaired, "dropped": len(dropped_lines), "dropped_lines": dropped_lines,
+                         "unresolved": [u["line"] for u in unresolved], "unresolved_detail": unresolved,
+                         "geometry": len(items or []), "geometry_source": geometry_source,
                          "geometry_sample": [str((it or [""])[0])[:24] for it in (items or [])[:3]],
-                         "second_lines": len(_l2), "second_err": _err2,
-                         "pairs": [{"line": lines[i], "second": (_l2[i] if i < len(_l2) else ""),
-                                    "reread": _tried.get(i, ""), "box": _boxes.get(i)}
-                                   for i in sorted(bad)]}
+                         "pairs": [pairs[i] for i in sorted(pairs)]}
     return lab
