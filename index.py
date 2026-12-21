@@ -8,11 +8,11 @@ import anyfields
 import supervisor
 app=Flask(__name__)
 BUILD="2026-12-21c"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r39"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+READER_VERSION="r40"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-21d"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21e"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -3047,6 +3047,36 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _mix=any(r.get("status")=="Languages" for r in rows)
     langwarn=('<div class=card style="margin-top:12px;border:2px solid #7b1fa2"><h3 style="color:#7b1fa2;margin:0 0 6px">'+T("p_cmp",L0)+'</h3><p style="margin:0;font-weight:700">'+T("lang_mix",L0)+'</p></div>') if _mix else ""
     rows=_mark_rows(rows); issues=_mark_rows(issues)
+
+    _rl=_reader_line(lab["reader"],L0)
+    try: _rl=_rl+" · "+_build_mark()+" · reader %s · calls=%d"%(READER_VERSION,_PROBE.get("calls",0),)
+    except Exception: pass
+    try: _rl+=" · gate: %d row(s), %d not settled"%(_gate_seen[0],_gate_seen[1])
+    except Exception: pass
+    try:
+        if lab.get("strip_lines"):
+            _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
+        if lab.get("lines"): _rl+=" · lines: %d found, %d re-read line by line"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
+        _sv=lab.get("supervised") or {}
+        if _sv.get("flagged"): _rl+=" · supervisor: %d of %d lines flagged, %d read again, %d came back the same, %d repaired, %d unresolved"%(int(_sv.get("flagged") or 0),int(_sv.get("lines") or 0),int(_sv.get("reread_tried") or 0),int(_sv.get("reread_same") or 0),int(_sv.get("repaired") or 0),len(_sv.get("unresolved") or []))
+        _ud=[u for u in (_sv.get("unresolved_detail") or []) if u]
+        if _ud: _rl+=" · reasons: "+" ؛ ".join("«%s»: %s"%(str(u.get("line") or "")[:24], u.get("reason") or u.get("why") or "?") for u in _ud[:3])
+        _rl+=" · geometry: %s item(s) from %s"%(int(_sv.get("geometry") or 0),_sv.get("geometry_source") or "-")
+        if lab.get("_input"): _rl+=" · read input: %s, %d B, sha %s"%(lab["_input"].get("source"),int(lab["_input"].get("bytes") or 0),lab["_input"].get("sha"))
+        if lab.get("_frame_wh"): _rl+=" · frame %dx%d (%s), %d line boxes"%(int(lab["_frame_wh"][0]),int(lab["_frame_wh"][1]),lab.get("_frame") or "-",len(lab.get("_items") or []))
+        if _sv.get("geometry_sample"): _rl+=" [%s]"%", ".join(_sv.get("geometry_sample") or [])
+        if lab.get("_union_second"): _rl+=" · extra reads added %d line(s)"%int(lab.get("_union_second") or 0)
+        if lab.get("_union_note"): _rl+=" · passes: "+"; ".join(lab.get("_union_note") or [])
+        try:
+            _snt=getattr(hosted,"SENT",None) or []
+            if _snt: _rl+=" · sent: "+", ".join("%d KB %dx%d"%(max(1,int(_b//1024)),int(_w),int(_h)) for _b,_w,_h in _snt[-6:])
+        except Exception: pass
+        try:
+            if _pre: _rl+=" · rows: "+"; ".join("%s=%s"%(str(r.get("field") or "")[:18], r.get("status") or "?") for r in _pre[:8])
+        except Exception: pass
+        if lab.get("truncated"): _rl+=" · truncated read"
+        for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
+    except Exception: pass
     # THE GATE, on the rows this page is about to show: after the fold, the reconcile, the rows that absence
     # added and the difference marks. Inverted on purpose - a row passes only when it is a settled comparison,
     # the two sides match or they differ. Every other status (unread, not confirmed, absent, needs review, a
@@ -3083,32 +3113,10 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         for r in _open[:4]:
             _w=_where_of(r) or ("السطر ده مش رجع من الصورة" if L0=="ar" else "this line did not come back from the photo")
             _gmsg.append("«%s» (%s)"%(tfield(r.get("field") or "",L0),_w))
-        raise PhotoGate(["unclear:"+" ؛ ".join(_gmsg)])
-    _rl=_reader_line(lab["reader"],L0)
-    try: _rl=_rl+" · "+_build_mark()+" · reader %s · calls=%d"%(READER_VERSION,_PROBE.get("calls",0),)
-    except Exception: pass
-    try: _rl+=" · gate: %d row(s), %d not settled"%(_gate_seen[0],_gate_seen[1])
-    except Exception: pass
-    try:
-        if lab.get("strip_lines"):
-            _rl+=" · strips: %d tried, %d read, of %d lines"%(lab.get("strip_tried") or 0,lab.get("strip_pass") or 0,lab.get("strip_lines") or 0)
-        if lab.get("lines"): _rl+=" · lines: %d found, %d re-read line by line"%(lab.get("lines") or 0,lab.get("lines_tried") or 0)
-        _sv=lab.get("supervised") or {}
-        if _sv.get("flagged"): _rl+=" · supervisor: %d of %d lines flagged, %d read again, %d came back the same, %d repaired, %d unresolved"%(int(_sv.get("flagged") or 0),int(_sv.get("lines") or 0),int(_sv.get("reread_tried") or 0),int(_sv.get("reread_same") or 0),int(_sv.get("repaired") or 0),len(_sv.get("unresolved") or []))
-        _ud=[u for u in (_sv.get("unresolved_detail") or []) if u]
-        if _ud: _rl+=" · reasons: "+" ؛ ".join("«%s»: %s"%(str(u.get("line") or "")[:24], u.get("reason") or u.get("why") or "?") for u in _ud[:3])
-        _rl+=" · geometry: %s item(s) from %s"%(int(_sv.get("geometry") or 0),_sv.get("geometry_source") or "-")
-        if lab.get("_input"): _rl+=" · read input: %s, %d B, sha %s"%(lab["_input"].get("source"),int(lab["_input"].get("bytes") or 0),lab["_input"].get("sha"))
-        if lab.get("_frame_wh"): _rl+=" · frame %dx%d (%s), %d line boxes"%(int(lab["_frame_wh"][0]),int(lab["_frame_wh"][1]),lab.get("_frame") or "-",len(lab.get("_items") or []))
-        if _sv.get("geometry_sample"): _rl+=" [%s]"%", ".join(_sv.get("geometry_sample") or [])
-        if lab.get("_union_second"): _rl+=" · extra reads added %d line(s)"%int(lab.get("_union_second") or 0)
-        if lab.get("_union_note"): _rl+=" · passes: "+"; ".join(lab.get("_union_note") or [])
-        try:
-            if _pre: _rl+=" · rows: "+"; ".join("%s=%s"%(str(r.get("field") or "")[:18], r.get("status") or "?") for r in _pre[:8])
+        _pg=PhotoGate(["unclear:"+" ؛ ".join(_gmsg)])
+        try: _pg.reader=_rl          # the stop page carries what the reader did, so a stop can be diagnosed
         except Exception: pass
-        if lab.get("truncated"): _rl+=" · truncated read"
-        for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
-    except Exception: pass
+        raise _pg
     _ca=_meta.get("captured_at") or 0
     if _ca:
         try: _rl+=" · "+("القراءة من " if L0=="ar" else "read on ")+time.strftime("%d/%m/%Y %H:%M",time.localtime(_ca))
@@ -3175,13 +3183,17 @@ def _err_page(h,p,bullets=(),extra=""):
 <ul style="line-height:2;padding-inline-start:20px;margin:10px 0">{% for b in bullets %}<li>{{b}}</li>{% endfor %}</ul>
 <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class=btn href="/">{{again}}</a><button style="background:#555" onclick="history.back()">{{back}}</button></div></div></main></html>""",
 h=h,p=p,extra=extra,bullets=list(bullets),again=T("again"),back=T("back"),**ctx())
-def _gate_page(codes):
-    """The retake page: what is wrong with the photo and exactly what to do, in his own words."""
+def _gate_page(codes,reader=""):
+    """The retake page: what is wrong with the photo and exactly what to do, in his own words. The reader line
+    goes under it, so a stop still says which passes ran and what was sent - a stop that hides its own evidence
+    cannot be diagnosed from the outside."""
     L0=lang()
     got=supervisor.gate_page_text(codes,L0)
     if not got: return _err_page(T("err"),T("badtype_lab"))
     head,lines=got
-    return _err_page(head,lines[0] if lines else "",lines[1:] or [T("sm_b3")])
+    _b=list(lines[1:] or [T("sm_b3")])
+    if reader: _b=_b+[("تقني: " if L0=="ar" else "technical: ")+reader]
+    return _err_page(head,lines[0] if lines else "",_b)
 
 def _no_text_page(slot,name=""):
     sl=T("slot_spec") if slot=="spec" else T("slot_label")
@@ -3435,7 +3447,7 @@ def check():
         _m=str(e)
         if any(c in _m for c in ("returned 4","returned 5","UNAVAILABLE","high demand","API key","quota","exceeded","No reader key","No reader available","timed out","Timeout","timed-out","Connection","generativelanguage","HTTPSConnectionPool","ConnectionError","ReadTimeout")):
             return _reader_busy_page(0),400
-        if isinstance(e,PhotoGate): return _gate_page(e.codes),200
+        if isinstance(e,PhotoGate): return _gate_page(e.codes,getattr(e,"reader","")),200
         if isinstance(e,SpecEmpty): return _spec_empty_page(),400
         if isinstance(e,EmptyExtract): return _no_text_page(e.slot,(nm or {}).get(e.slot) or ""),400
         if isinstance(e,hosted.RateWait): return _reader_busy_page(getattr(e,"secs",0)),400
