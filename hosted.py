@@ -605,6 +605,22 @@ def _name_recheck(img_bytes,items,spec,lab):
     except Exception:
         return lab
 
+def _azure_enlarged(img_path, factor=2):
+    """The same picture on a canvas twice the size, for the second read of the union. A small photo loses the
+    small print at the foot of the label; the enlarged copy is where those lines come back."""
+    try:
+        import io
+        from PIL import Image, ImageOps
+        im=ImageOps.exif_transpose(Image.open(img_path))
+        w,h=im.size
+        if max(w,h)*factor>6000: return None
+        im=im.resize((max(1,w*factor),max(1,h*factor)),Image.LANCZOS)
+        if im.mode not in ("RGB","L"): im=im.convert("RGB")
+        buf=io.BytesIO(); im.save(buf,"JPEG",quality=92,optimize=True)
+        return buf.getvalue() or None
+    except Exception:
+        return None
+
 def read_azure(img_path,spec):
     """The label read by Azure. A page image whose text runs down the picture is turned before it is read, and
     the reading that places more fields wins: a sideways label is read, not refused."""
@@ -612,7 +628,26 @@ def read_azure(img_path,spec):
     p_items=_azure_items(img)
     items=p_items
     p_lines=[it[0] for it in p_items]
+    # A second read on a bigger canvas. One canvas is not a foundation: the same photo read at 1x and at 2x
+    # returns different line sets, and a row whose line came back on only one of them was being reported as
+    # unread. Both readings are kept and their lines are put together, so nothing a single read found is lost.
+    _union_second=0
+    try:
+        _big=_azure_enlarged(img_path)
+        if _big:
+            _items2=_azure_items(_big)
+            _have={_fkey(x[0]) for x in items}
+            for _it in _items2:
+                if _fkey(_it[0]) not in _have:
+                    items=list(items)+[_it]; _union_second+=1
+            p_lines=[it[0] for it in items]
+    except RateWait:
+        raise
+    except Exception:
+        pass
     best=_map_azure(p_lines,spec)
+    if _union_second:
+        best["_union_second"]=_union_second
     win=(img,p_items)
     # A photo that already reads well is left alone: one reader call, no extra work. Only a weak photo - few
     # lines, or few fields placed - gets the enhanced copy as well, and then the two sets of lines are put
