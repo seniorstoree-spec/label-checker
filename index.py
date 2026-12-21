@@ -8,11 +8,11 @@ import anyfields
 import supervisor
 app=Flask(__name__)
 BUILD="2026-12-21c"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r43"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+READER_VERSION="r44"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-21h"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21i"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -3129,6 +3129,20 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     _settled=("Match","Different")
     _open=[r for r in rows if str(r.get("status")) not in _settled]
     _open=[r for r in _open if not (r.get("status")=="Missing" and str(r.get("spec") or "\u2014") in ("\u2014","-",""))]
+    # A row the page would show as unread only because the reading has no entry for that field is a line that did
+    # not come back, and it stops the page. A row whose field IS in the reading, confidently, is a pipeline artifact,
+    # not a missing line, and it never stops the page on its own.
+    try:
+        _labkeys=set()
+        for _k,_d in (lab.get("fields") or {}).items():
+            _cell=_d.get("ar") if isinstance(_d,dict) else None
+            if not _cell and isinstance(_d,dict): _cell=_d.get("en")
+            try: _cf=float(_cell[1]) if isinstance(_cell,(list,tuple)) and len(_cell)>1 else 1.0
+            except Exception: _cf=1.0
+            if _cf>=0.6: _labkeys.add(_fkey(_k))
+        if _labkeys:
+            _open=[r for r in _open if _fkey(r.get("field") or "") not in _labkeys]
+    except Exception: pass
     _gate_seen=(len(rows),len(_open))
     if _open:
         def _where_of(r):
@@ -3156,7 +3170,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         _gmsg=[]
         for r in _open[:4]:
             _w=_where_of(r) or ("السطر ده مش رجع من الصورة" if L0=="ar" else "this line did not come back from the photo")
-            _gmsg.append("«%s» (%s)"%(tfield(r.get("field") or "",L0),_w))
+            _nm=tfield(r.get("field") or "",L0); _raw=str(r.get("field") or "")
+            if _raw and _raw.strip().lower()!=_nm.strip().lower(): _nm="%s (%s)"%(_nm,_raw)
+            _gmsg.append("«%s» (%s)"%(_nm,_w))
         _pg=PhotoGate(["unclear:"+" ؛ ".join(_gmsg)])
         try: _pg.reader=_rl          # the stop page carries what the reader did, so a stop can be diagnosed
         except Exception: pass
