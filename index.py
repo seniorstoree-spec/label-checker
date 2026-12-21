@@ -7,12 +7,12 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-20w"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r32"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-20x"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r33"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-20w"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-20x"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2725,20 +2725,14 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
             _pre=[]
             try: _pre=compare(spec,lab) or []
             except Exception: _pre=[]
-            _unread=[r for r in _pre if str(r.get("status") or "") in ("Unreadable","Inconclusive")]
-            try:
-                import supervisor as _sp3
-                _txt=_sp3._wordset(lab.get("text") or "")
-                for _r in _pre:
-                    if str(_r.get("status") or "")!="Missing" or _r in _unread: continue
-                    _sv2=str(_r.get("spec") or "")
-                    if _txt & _sp3._wordset(_sv2):
-                        # the sheet says this line is printed and part of it was read, so the row is unresolved,
-                        # not "not on the label"
-                        _unread.append(_r)
-            except Exception: pass
+            # Inverted on purpose: a row may only pass when it is a settled comparison - the two sides match, or
+            # they differ. Every other status (unread, unconfirmed, absent, needs review, a status added later)
+            # stops the report, so a new name can never slip past this.
+            _SETTLED=("Match","Different")
+            _unread=[r for r in _pre if str(r.get("status") or "") not in _SETTLED]
             if _unread:
                 lab["unread_rows"]=[str(r.get("field") or "") for r in _unread]
+                lab["reader"]=(lab.get("reader") or "")+" · %d row(s) not settled: %s"%(len(_unread),"، ".join(str(r.get("field") or "") for r in _unread[:6]))
                 raise PhotoGate(["unclear:"+" ؛ ".join("«%s» (%s)"%(str(r.get("field") or ""), "السطر ده مش رجع من الصورة") for r in _unread[:4])])
             try:
                 import hashlib as _hl
@@ -3077,6 +3071,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
         if _sv.get("geometry_sample"): _rl+=" [%s]"%", ".join(_sv.get("geometry_sample") or [])
         if lab.get("_union_second"): _rl+=" · extra reads added %d line(s)"%int(lab.get("_union_second") or 0)
         if lab.get("_union_note"): _rl+=" · passes: "+"; ".join(lab.get("_union_note") or [])
+        try:
+            if _pre: _rl+=" · rows: "+"; ".join("%s=%s"%(str(r.get("field") or "")[:18], r.get("status") or "?") for r in _pre[:8])
+        except Exception: pass
         if lab.get("truncated"): _rl+=" · truncated read"
         for _e in (lab.get("read_errors") or [])[:3]: _rl+=" · error "+_e
     except Exception: pass
