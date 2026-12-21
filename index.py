@@ -7,12 +7,12 @@ import sticker
 import anyfields
 import supervisor
 app=Flask(__name__)
-BUILD="2026-12-21l"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r47"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+BUILD="2026-12-21m"   # printed on every result page: it must name the code that produced the page
+READER_VERSION="r48"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-21l"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21m"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -3151,10 +3151,9 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
                 _t=supervisor.norm_line(r.get("label") or "")
                 _its=lab.get("_items") or []; _fr=lab.get("_frame_wh")
                 if _t and _its and _fr:
-                    for _i,_it in enumerate(_its):
-                        _lt=supervisor.norm_line(_it[0] or "")
-                        if _lt and (_lt in _t or _t in _lt or (len(_lt)>=8 and _lt[:8]==_t[:8])):
-                            return supervisor.where_text([_it[1],_it[2],_it[4],_it[3]],_fr,_i,len(_its))
+                    _i,_it=supervisor.match_line(_its,_t)
+                    if _it is not None:
+                        return supervisor.where_text([_it[1],_it[2],_it[4],_it[3]],_fr,_i,len(_its))
             except Exception: pass
             try:
                 # a row whose line never came back has no box of its own: say where the reading stopped, which is
