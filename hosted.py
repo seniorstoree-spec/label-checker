@@ -242,7 +242,8 @@ def _clean_value(field,value):
         m=CODE_RE.search(v)
         if m: return m.group(0)
     return v
-AZ_MAX_PX=int(os.environ.get("AZ_MAX_PX","2600") or "2600")   # long side sent to Azure: a phone photo is 4000-8000 px
+AZ_MAX_PX=int(os.environ.get("AZ_MAX_PX","2600") or "2600")
+AZ_MIN_PX=int(os.environ.get("AZ_MIN_PX","2100") or "2100")   # below this the picture is enlarged 2x before the read: the foot of the label is too small to read otherwise   # long side sent to Azure: a phone photo is 4000-8000 px
 def _label_block(im):
     """The box around the block of print on one picture, or None when the picture has no clear block. Found
     from the ink itself: the rows and columns where the page carries print, with the page around it dropped."""
@@ -349,6 +350,15 @@ def _azure_prepared(img_path):
         from PIL import Image
         im=Image.open(io.BytesIO(raw))
         w,h=im.size; m=max(w,h) or 1
+        if m<AZ_MIN_PX:
+            # A small photo: the small print at the foot of the label (the tax registration line, the origin line)
+            # is only a few pixels tall and the reader drops it. Enlarging the picture 2x with a good filter is
+            # what makes those lines legible - the same bytes read whole on a bigger canvas.
+            im=im.resize((max(1,w*2),max(1,h*2)),Image.LANCZOS)
+            if im.mode not in ("RGB","L"): im=im.convert("RGB")
+            buf=io.BytesIO(); im.save(buf,"JPEG",quality=92,optimize=True)
+            out=buf.getvalue()
+            return out if out else raw
         if m<=AZ_MAX_PX and len(raw)<=3*1024*1024: return raw
         k=min(1.0,float(AZ_MAX_PX)/m)
         if k<1.0: im=im.resize((max(1,int(w*k)),max(1,int(h*k))),Image.LANCZOS)
