@@ -381,6 +381,25 @@ def _swallows_neighbour(got, old, lines, i):
             if len(nn) >= 8 and nn in ng and nn not in no: return True
     return False
 
+def match_line(items, text):
+    """Which printed line a row's text is, among the reader's line boxes: the line that carries it, chosen by
+    overlap. A short value that merely sits inside a longer line is not that line, which is how a stop page sent
+    him to photograph the top of the label for a line printed two thirds of the way down. (index, item) or (None, None)."""
+    t = norm_line(text or "")
+    if not t or not items: return (None, None)
+    best = None; best_score = 0.0
+    for i, it in enumerate(items):
+        try: lt = norm_line(it[0] or "")
+        except Exception: continue
+        if not lt: continue
+        if lt == t: score = 2.0
+        elif len(t) >= 12 and (t in lt or lt in t): score = 1.0 + min(len(t), len(lt)) / float(max(len(t), len(lt)))
+        elif len(t) >= 12 and len(lt) >= 12 and lt[:12] == t[:12]: score = 1.0
+        else: continue
+        if score > best_score: best, best_score = i, score
+    return (best, items[best]) if best is not None else (None, None)
+
+
 def where_text(box, size, i, n):
     """Where a line sits on the sheet, in words a person can use to find it and photograph it."""
     try:
