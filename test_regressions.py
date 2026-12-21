@@ -419,7 +419,7 @@ class GermanReferenceCompletenessTests(unittest.TestCase):
             os.unlink(path)
         fields = {field: value for field, value, _ in spec["fields"]}
         self.assertIn("36 Stück Kekse Sada", fields["Pieces per box"])
-        self.assertIn("trockenen ort aufbewahren", fields["storage"])
+        self.assertEqual(fields["storage"], "An einem kühlen, trockenen ort aufbewahren.")
         self.assertEqual(fields["Origin"], "Ägypten.")
         self.assertIn("Soha Hassan", fields["manufacturer"])
         self.assertEqual(fields["gross weight"], "ca. 500 g")

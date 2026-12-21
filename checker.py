@@ -815,7 +815,8 @@ def _field_rows(rows,free=False):
                 value=re.sub(r"^\s*[.,;:–-]*\s*(?:hergestellt in|\bherkunft\b|ursprungsland)\s*","",subline,flags=re.I)
             elif re.search(r"\ban einem kühlen\b|\baufbewahrung\b|\blagerung\b|\bkühl und trocken\b",subline,re.I):
                 nm="storage"
-                value=re.sub(r"^\s*[.,;:–-]*\s*(?:an einem kühlen|aufbewahrung|lagerung|kühl und trocken)[\s,.:;–-]*","",subline,flags=re.I)
+                # On an unheaded German line these words open the instruction itself; they are not a field label.
+                value=re.sub(r"^\s*[.,;:–-]+\s*", "", subline)
             elif re.search(r"\bimport\s+durch\b|\bimporteur\b|\bhersteller\b",subline,re.I):
                 nm="manufacturer"
                 value=re.sub(r"^\s*(?:import\s+durch|importeur|hersteller)\s*[:：-]?\s*","",subline,flags=re.I)
@@ -1456,4 +1457,3 @@ def _build(segs,spec,reader):
 
 def read_easyocr(img_path, spec):
     return _build(_segs_v1(img_path),spec,"EasyOCR local (single pass)")
-
