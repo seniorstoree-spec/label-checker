@@ -407,6 +407,28 @@ class GermanReferenceCompletenessTests(unittest.TestCase):
         verdicts = checker.compare(spec, label)
         self.assertEqual([row for row in verdicts if row["status"] != "Match"], [])
 
+    def test_german_txt_reference_keeps_all_fields_and_compares(self):
+        import hosted
+        text = "\n".join(self.LINES[1:])
+        with tempfile.NamedTemporaryFile(suffix=".txt", mode="w", encoding="utf-8", delete=False) as source:
+            source.write(text)
+            path = source.name
+        try:
+            spec = checker.parse_spec(path)
+        finally:
+            os.unlink(path)
+        fields = {field: value for field, value, _ in spec["fields"]}
+        self.assertIn("36 Stück Kekse Sada", fields["Pieces per box"])
+        self.assertIn("trockenen ort aufbewahren", fields["storage"])
+        self.assertEqual(fields["Origin"], "Ägypten.")
+        self.assertIn("Soha Hassan", fields["manufacturer"])
+        self.assertEqual(fields["gross weight"], "ca. 500 g")
+        self.assertIn("Packpulver", spec["ingredients"][0]["en"])
+
+        label = hosted._map_azure(self.LINES, spec)
+        verdicts = checker.compare(spec, label)
+        self.assertEqual([row for row in verdicts if row["status"] != "Match"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

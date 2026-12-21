@@ -23,7 +23,16 @@ def _fkey(s):
     return _loose("".join(words))
 def _is_ing(f):
     k=_loose(f)
-    return k.startswith("ingredient") or k in ("المكونات","مكونات","المكون","مكون","قائمةالمكونات")
+    return k.startswith("ingredient") or k.startswith(("zutaten","inhaltsstoffe")) or k in ("المكونات","مكونات","المكون","مكون","قائمةالمكونات")
+def _german_field_name(name):
+    """Canonical field names used by the free-text German spec sheet reader."""
+    k=re.sub(r"[^a-zäöüß]+","",(name or "").casefold())
+    if k in ("zutaten","inhaltsstoffe"): return "Ingredients"
+    if k in ("bruttogewicht","gesamtgewicht"): return "gross weight"
+    if k in ("nettogewicht","nettofüllmenge","nettofullmenge"): return "net weight"
+    if k in ("ablaufdatum","ablaufsdatum","haltbarbis","mindesthaltbarkeitsdatum"): return "shelf life"
+    if k in ("importdurch","importeur","hersteller"): return "manufacturer"
+    return ""
 def _script_value(en,ar):
     """A two-column file has no language columns: decide from the text itself."""
     if not ar and en and _AR.search(en): return "", en
@@ -790,21 +799,36 @@ def _field_rows(rows,free=False):
             subline=subline.strip()
             head=subline.split(":",1)[0]
             if ":" in subline and len(head)<=45 and "(" not in head:
-                out.append([head.strip(),subline.split(":",1)[1].strip()]); continue
+                nm=_german_field_name(head) or ("Ingredients" if _is_ing(head) else head.strip())
+                out.append([nm,subline.split(":",1)[1].strip()])
+                section="manufacturer" if nm.lower()=="manufacturer" else ""
+                continue
             n+=1
             import langkit as _lkline
             lang=_lkline.lang_of(subline)
+            value=subline
             if _is_ing(head) or re.search(r"\bingr[eé]dients?\b",subline,re.I): nm="Ingredients"
             elif re.search(r"يحتوي|يحتوى|allergen",subline,re.I): nm="Allergens"
             elif re.search(r"م\s*\.?\s*ق\s*\.?\s*م|EOS|\bstandard\b|مواصفة|قياسي|\bnorme\b",subline,re.I) or re.match(r"^\s*\d{3,4}\s*/",subline): nm="Standard"
-            elif re.search(r"صنع\s*(في|فى)|منتج\s*(في|فى)|made in|product of|origin|fabriqu[eé] en|\borigine\b",subline,re.I): nm="Origin"
+            elif re.search(r"صنع\s*(في|فى)|منتج\s*(في|فى)|made in|product of|origin|fabriqu[eé] en|\borigine\b|hergestellt in|\bherkunft\b|ursprungsland",subline,re.I):
+                nm="Origin"
+                value=re.sub(r"^\s*[.,;:–-]*\s*(?:hergestellt in|\bherkunft\b|ursprungsland)\s*","",subline,flags=re.I)
+            elif re.search(r"\ban einem kühlen\b|\baufbewahrung\b|\blagerung\b|\bkühl und trocken\b",subline,re.I):
+                nm="storage"
+                value=re.sub(r"^\s*[.,;:–-]*\s*(?:an einem kühlen|aufbewahrung|lagerung|kühl und trocken)[\s,.:;–-]*","",subline,flags=re.I)
+            elif re.search(r"\bimport\s+durch\b|\bimporteur\b|\bhersteller\b",subline,re.I):
+                nm="manufacturer"
+                value=re.sub(r"^\s*(?:import\s+durch|importeur|hersteller)\s*[:：-]?\s*","",subline,flags=re.I)
+            elif re.search(r"\bstück(?:e)?\b|\bstueck(?:e)?\b",subline,re.I): nm="Pieces per box"
             elif re.search(r"\bstorage\b|\bstockage\b|\bconservation\b",subline,re.I): nm="Storage information" if lang=="en" else "Information de stockage"
             elif re.search(r"\bvalid\b|\bvalable\b|\bshelf life\b|\bvalidity\b",subline,re.I): nm="Validity" if lang=="en" else "Validité"
             elif re.search(r"\bpieces?\b|\bpi[eè]ces?\b|\bpcs\b",subline,re.I): nm="Pieces" if lang=="en" else "Pièces"
             elif section: nm=section
             elif n==1: nm="Product name"
             else: nm="Line %d"%n
-            out.append([nm,subline])
+            if nm.lower()=="manufacturer": section="manufacturer"
+            elif not (section=="manufacturer" and nm==section): section=""
+            out.append([nm,value])
     fin=[]
     for row in out:                       # one ingredient list, however many lines carried it
         nm=row[0]; val=row[1] if len(row)>1 else ""
@@ -815,6 +839,8 @@ def _field_rows(rows,free=False):
             if prior is not None:
                 if val: prior[1]=((prior[1]+" ، "+val) if prior[1] else val)
             else: fin.append([nm,val])
+        elif nm.lower()=="manufacturer" and fin and fin[-1][0].lower()=="manufacturer":
+            if val: fin[-1][1]=((fin[-1][1]+" "+val).strip())
         else: fin.append(row)
     return fin
 def _file_rows(path):
@@ -1430,5 +1456,4 @@ def _build(segs,spec,reader):
 
 def read_easyocr(img_path, spec):
     return _build(_segs_v1(img_path),spec,"EasyOCR local (single pass)")
-
 
