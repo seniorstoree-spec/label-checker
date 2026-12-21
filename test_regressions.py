@@ -304,6 +304,25 @@ class UnreadableLineStopsTheCheckTests(unittest.TestCase):
             app.run_report(p, spec, None, {}, preview_path=p)
         self.assertTrue(compared)          # the comparison ran; how many times it is worked out is not the contract
 
+
+    def test_a_row_with_no_reading_stops_the_check_and_the_page_names_it(self):
+        import index as app, supervisor
+        from PIL import Image
+        d = tempfile.mkdtemp(); p = os.path.join(d, "label.png"); Image.new("RGB", (900, 1200), "white").save(p)
+        # the origin line came back with a confidence the app will not judge on
+        lab = {"text": "سكر بودرة فائق النعومة", "fields": {"product name": {"ar": ("سكر بودرة", 0.9)},
+               "origin": {"ar": ("صنع فى مصر", 0.3)}}, "ingredients": {"ar": [], "en": []}, "reader": "Azure"}
+        spec = {"fields": [("product name", "", "سكر بودرة"), ("origin", "", "صنع فى مصر")], "ingredients": []}
+        with app.app.test_request_context("/"), \
+             patch.object(app, "_read_best", return_value=lab), \
+             patch.object(supervisor, "supervise_label", side_effect=lambda path, lab, spec: lab), \
+             patch.object(app, "_weak_fields", return_value=0):
+            with self.assertRaises(app.PhotoGate) as cm:
+                app.run_report(p, spec, None, {}, preview_path=p)
+        head, lines = supervisor.gate_page_text(cm.exception.codes, "ar")
+        self.assertIn("مش واضح", head)
+        self.assertIn("origin", " ".join(lines))
+
     def test_the_model_flag_alone_never_changes_a_row(self):
         import inspect, index as app
         src = inspect.getsource(app.run_report)
