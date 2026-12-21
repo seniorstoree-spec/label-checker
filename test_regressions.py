@@ -380,6 +380,21 @@ class GermanReferenceCompletenessTests(unittest.TestCase):
         verdicts = checker.compare(spec, lab)
         self.assertEqual([r["status"] for r in verdicts], ["Match"])
 
+    def test_a_german_table_row_named_zutaten_stays_the_field_the_label_prints(self):
+        # his German reference is a two-column table, and a row named «Zutaten» is that field on the label.
+        # Reading it as the ingredient list on the reference side left the label's row with nothing to meet,
+        # which stopped the German pair on a line that had matched.
+        import checker, tempfile, os
+        csv = "Field,Deutsch\nProduktname,Zuckerpuder extrafein\nZutaten,\"Zucker, St\u00e4rke\"\nLagerung,\"An einem k\u00fchlen, trockenen Ort aufzubewahren.\"\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8") as f:
+            f.write(csv); path = f.name
+        try:
+            spec = checker.parse_spec(path)
+        finally:
+            os.unlink(path)
+        self.assertIn("Zutaten", [row[0] for row in spec["fields"]])
+        self.assertEqual(spec.get("ingredients"), [])
+
     def test_full_spec_read_keeps_all_german_rows(self):
         import hosted
         items = [(line, 0, 20.0 * i, 10.0, 300.0, 0.0) for i, line in enumerate(self.LINES)]
