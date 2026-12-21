@@ -184,7 +184,7 @@ def _azure_lines(img_bytes):
 FIELD_WORDS={
  "product name":["الصنف","اسم المنتج","الاسم التجاري","product name","produktname","warenbezeichnung"],
  "allergens":["مسببات الحساسية","الحساسية","allergen"],
- "storage":["التخزين","درجة حرارة","storage","يحفظ","تحفظ","يُحفظ","an einem kühlen","aufbewahrung","kühl und trocken"],
+ "storage":["التخزين","درجة حرارة","storage","يحفظ","تحفظ","يُحفظ","an einem kühlen","lagerung","aufbewahrung","kühl und trocken"],
  "origin":["إنتاج شركة","بلد المنشأ","صنع فى","صنع في","origin","hergestellt in","herkunft","ursprungsland"],
  "address":["العنوان","المنطقة الصناعية","address","adresse","anschrift"],
  "manufacturer":["الشركة","المستورد","manufacturer","hersteller","importeur","import durch","imported by"],
@@ -243,6 +243,10 @@ def _field_of(line,names):
                 if wn and wn in low and len(wn)>bestlen:
                     best=n;bestlen=len(wn)
     return best
+# A printed storage sentence often opens with the words a header list would call its name ("An einem kühlen,
+# trockenen Ort aufzubewahren.", "Kühl und trocken lagern."). Those words are the start of the VALUE: cutting them
+# out leaves a sentence that no longer says what the reference says, which was a false difference in German.
+VALUE_START_PHRASES={"an einem kühlen","kühl und trocken"}
 def _clean_value(field,value):
     """The printed value on its own: no header, and for a date or a code only the date or the code."""
     v=(value or "").strip(" :：-–|").lstrip(" .,:;")
@@ -250,6 +254,7 @@ def _clean_value(field,value):
     # A German header can be printed inline without a colon ("Hergestellt in Ägypten" or
     # "An einem kühlen, trockenen Ort ..."). Keep the value, not the words that name its field.
     for w in sorted(FIELD_WORDS.get(fk,[]),key=len,reverse=True):
+        if w.lower() in VALUE_START_PHRASES: continue
         if v.lower().startswith(w.lower()):
             rest=v[len(w):]
             if not rest or rest[0].isspace() or rest[0] in ",.:;|–-":
@@ -514,6 +519,21 @@ def _map_azure(lines,spec):
                 v=(r["en"] or r["ar"] or "").strip()
                 if v and (f.lower() not in placed or len(v)>len(placed[f.lower()][1])):
                     placed[f.lower()]=(f,_clean_value(f,v))
+    except Exception:
+        pass
+    # A label line can print a field's text without naming it ("An einem kühlen, trockenen Ort aufzubewahren.").
+    # When an unplaced reference field's own value is printed word for word on a label line, that line IS the
+    # field: nothing is guessed, the text is there. The whole printed line is the value, never a slice of it -
+    # cutting the words that name a field out of a sentence that names none was a false difference in German.
+    try:
+        for _f,_en,_ar in (spec.get("fields") or []):
+            if _f.lower() in placed or (_canon_key(_f) or "").lower()=="ingredients": continue
+            for _v in (_en,_ar):
+                _vn=_bnorm(_v)
+                if len(_vn)<12: continue
+                _hit=next((ln for ln in lines if _vn in _bnorm(ln)),None)
+                if _hit:
+                    placed[_f.lower()]=(_f,_hit.strip()); break
     except Exception:
         pass
     # A reference row that is only a printed phrase (a branch name, "م.ق.م 1185/2005") has no header on the label:
@@ -1105,7 +1125,7 @@ def is_artwork_junk(text):
 
 BLOCK_WORDS={
  "ingredients":["ingrédients","ingredients","zutaten","inhaltsstoffe","المكونات"],
- "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة","يحفظ","تحفظ","يُحفظ","an einem kühlen","aufbewahrung","kühl und trocken"],
+ "storage":["information de stockage","stockage","storage information","storage","التخزين","درجة حرارة","يحفظ","تحفظ","يُحفظ","an einem kühlen","lagerung","aufbewahrung","kühl und trocken"],
  "origin":["fabriqué en","fabrique en","made in","origin","بلد المنشأ","صنع فى","صنع في","hergestellt in","herkunft","ursprungsland"],
  "address":["société","societe","company","industrial zone","zone industrielle","adresse","address","المنطقة الصناعية","العنوان","anschrift"],
  "manufacturer":["manufacturer","company","importeur","import durch","imported by","hersteller","المستورد","الشركة"],
@@ -1138,6 +1158,7 @@ def _block_value(line,field):
     t=t.lstrip(" .,:;|–-")
     low=t.lower()
     for w in BLOCK_WORDS.get(field,[]):
+        if w.lower() in VALUE_START_PHRASES: continue
         if low.startswith(w.lower()):
             return t[len(w):].lstrip(" .,:;|–-")
     return t
