@@ -25,6 +25,7 @@ LAST_LIMIT=""      # which free-tier limit was hit last: "day", "minute", "token
 LAST_RESET=0.0     # seconds until that provider said its budget comes back
 LAST_PROVIDER=""   # provider that said it
 MAX_OUT=int(os.environ.get("MAX_OUT_TOKENS","4000") or "4000")
+SENT=[]   # every reader call records what it actually sent: bytes, width, height. The result page reads it back.
 MAXWAIT=float(os.environ.get("READER_MAX_WAIT","90") or 90)   # longer waits are reported, not slept through
 def _limit_kind(txt):
     t=(txt or "").lower()
@@ -147,6 +148,12 @@ def _azure_lines(img_bytes):
         raise RuntimeError("Azure Vision is not configured: AZURE_VISION_ENDPOINT and AZURE_VISION_KEY are missing")
     if not ep.startswith("http"): ep="https://"+ep
     url=ep+"/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read"
+    try:
+        from PIL import Image as _SIm
+        import io as _SIo
+        _sw,_sh=_SIm.open(_SIo.BytesIO(img_bytes)).size
+        SENT.append((len(img_bytes),_sw,_sh))
+    except Exception: pass
     req=urllib.request.Request(url,data=img_bytes,method="POST",
         headers={"Ocp-Apim-Subscription-Key":key,"Content-Type":"application/octet-stream"})
     try:
@@ -961,6 +968,12 @@ def _azure_items(img_bytes):
         raise RuntimeError("Azure Vision is not configured: AZURE_VISION_ENDPOINT and AZURE_VISION_KEY are missing")
     if not ep.startswith("http"): ep="https://"+ep
     url=ep+"/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read"
+    try:
+        from PIL import Image as _SIm
+        import io as _SIo
+        _sw,_sh=_SIm.open(_SIo.BytesIO(img_bytes)).size
+        SENT.append((len(img_bytes),_sw,_sh))
+    except Exception: pass
     req=urllib.request.Request(url,data=img_bytes,method="POST",
         headers={"Ocp-Apim-Subscription-Key":key,"Content-Type":"application/octet-stream"})
     with urllib.request.urlopen(req,timeout=90) as r:
