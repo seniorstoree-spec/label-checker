@@ -404,6 +404,92 @@ def items_from_first_read(lab, img_path):
     except Exception:
         return None
 
+
+# ---------- does an unresolved line belong to a row that is being compared? ----------
+def _row_words(spec, lab):
+    """Every word the approved sheet or the read fields actually say. A line that shares a word with any of this
+    is a row's own line, however badly the reader mangled it."""
+    out = []
+    for f in (spec or {}).get("fields") or []:
+        try: parts = list(f)[1:]
+        except TypeError: parts = [f]
+        for part in parts:
+            if isinstance(part, str) and part.strip(): out.append(part)
+    for k in ("fields", "ingredients"):
+        v = (lab or {}).get(k)
+        if isinstance(v, dict):
+            for val in v.values():
+                if isinstance(val, str) and val.strip(): out.append(val)
+        elif isinstance(v, (list, tuple)):
+            for val in v:
+                if isinstance(val, str) and val.strip(): out.append(val)
+    return out
+
+def _wordset(text):
+    out = set()
+    for w in re.split(r"[^0-9A-Za-z\u0621-\u064A]+", str(text or "")):
+        n = norm_line(w)
+        if len(n) >= 3: out.add(n)
+    return out
+
+def line_belongs_to_row(line, box, row_words, row_boxes, line_h):
+    """True when this unresolved line is a row's own line: its words overlap what the sheet says, or it sits in the
+    band of a line that does map to a row. Footer noise that names nothing and sits on no row's band is not a row's
+    line, and must not withhold the comparison."""
+    w = _wordset(line)
+    if w:
+        for t in row_words:
+            tw = _wordset(t)
+            if not tw: continue
+            if w & tw: return True
+            for a in w:
+                for b in tw:
+                    if len(a) >= 4 and (a in b or b in a): return True
+    if box and row_boxes:
+        cy = (float(box[1]) + float(box[3])) / 2.0
+        h = float(line_h or 0) or max(8.0, float(box[3] - box[1]) or 8.0)
+        for rb in row_boxes:
+            try: top, bot = float(rb[1]), float(rb[3])
+            except Exception: continue
+            if (top - 1.5 * h) <= cy <= (bot + 1.5 * h): return True
+    return False
+
+def split_unresolved(lab, spec):
+    """The unresolved lines, split into those that hold a row (the report must stop for them) and those that hold
+    nothing (footer and artwork noise: listed, never a reason to stop)."""
+    sv = (lab or {}).get("supervised") or {}
+    unres = [u for u in (sv.get("unresolved_detail") or []) if u]
+    if not unres: return [], []
+    row_words = _row_words(spec, lab)
+    row_boxes = []
+    pairs = [p for p in (sv.get("pairs") or []) if p]
+    for p in pairs:
+        if not p.get("box"): continue
+        if p.get("result") in ("same", "repaired"):
+            row_boxes.append(p["box"])
+    boxes = sv.get("line_boxes") or []
+    # the band of every line that plainly belongs to a row: its words match what the sheet says, so its place on
+    # the photo is where that row sits
+    try:
+        _texts = [t for t in str((lab or {}).get("text") or "").splitlines() if t.strip()]
+    except Exception:
+        _texts = []
+    for _i, _t in enumerate(_texts):
+        if _i >= len(boxes) or not boxes[_i]: continue
+        if _wordset(_t) and line_belongs_to_row(_t, boxes[_i], row_words, [], 0):
+            row_boxes.append(boxes[_i])
+    heights = [float(b[3]) - float(b[1]) for b in boxes if b and len(b) == 4]
+    heights = sorted(h for h in heights if h > 0)
+    line_h = heights[len(heights) // 2] if heights else 0.0
+    blocking, noise = [], []
+    for u in unres:
+        box = u.get("box")
+        if line_belongs_to_row(u.get("line") or "", box, row_words, row_boxes, line_h):
+            blocking.append(u)
+        else:
+            noise.append(u)
+    return blocking, noise
+
 def supervise_label(img_path, lab, spec, max_per_line=2):
     """Run the text check over a label reading.
 
@@ -455,10 +541,13 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
     except Exception:
         min_h = 9.0
     placed = {}
+    line_boxes = []
     for j, l in enumerate(lines):
-        if j in bad: continue
+        if j in bad:
+            line_boxes.append(None); continue
         b = find_box(l, items)
         if b: placed[j] = b
+        line_boxes.append([int(b[0]), int(b[1]), int(b[2]), int(b[3])] if b else None)
     for i, why in sorted(bad.items()):
         old = lines[i]
         box = find_box(old, items) or band_box(i, lines, placed, items)
@@ -469,7 +558,9 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
         pairs[i] = pair
         def _unres(reason):
             pair["result"] = "unresolved:" + reason
-            unresolved.append({"line": old, "why": why, "reason": reason, "where": where_text(box, size, i, len(lines))})
+            unresolved.append({"line": old, "why": why, "reason": reason,
+                               "box": ([int(box[0]), int(box[1]), int(box[2]), int(box[3])] if box else None),
+                               "where": where_text(box, size, i, len(lines))})
         if box is None:
             _unres("no_box"); continue
         if box[3] < min_h:
@@ -512,5 +603,6 @@ def supervise_label(img_path, lab, spec, max_per_line=2):
                          "unresolved": [u["line"] for u in unresolved], "unresolved_detail": unresolved,
                          "geometry": len(items or []), "geometry_source": geometry_source,
                          "geometry_sample": [str((it or [""])[0])[:24] for it in (items or [])[:3]],
+                         "line_boxes": line_boxes,
                          "pairs": [pairs[i] for i in sorted(pairs)]}
     return lab
