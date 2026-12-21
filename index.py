@@ -8,11 +8,11 @@ import anyfields
 import supervisor
 app=Flask(__name__)
 BUILD="2026-12-21c"   # printed on every result page: it must name the code that produced the page
-READER_VERSION="r41"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
+READER_VERSION="r42"   # bump when the label mapping changes: a stored reading from an older mapping is re-read, never served
 LABEL_READ_CAP=int(os.environ.get("LABEL_READ_CAP","6000000"))   # the file he picked, read as it is
 PIPELINE_VERSION="p3"   # how a photo is read: passes, bands, prompts, crop logic. Bump it when that changes:
 _PROBE={"calls":0}
-_BUILD_TAG="2026-12-21f"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
+_BUILD_TAG="2026-12-21g"   # the tag on every result page: it names the code that answered, so it must be set by hand on each deploy
 def _build_mark():
     """Which build answered this request: a tag that changes with every deploy, and the size of the file
     that is running. Without it there is no way to tell from outside which build a result came from."""
@@ -2579,6 +2579,33 @@ def _dedupe_result_rows(rows):
         have[key]=len(out); out.append(r)
     return out
 
+def _origin_row(f):
+    """Is this row the country of origin? Recognised by what the row is, in either language."""
+    t=(f or "").strip().lower()
+    return ("منشأ" in t) or ("منشا" in t) or ("origin" in t) or t in ("بلد","country")
+
+def _origin_settles(sv, lv):
+    """بلد المنشأ is the country and the Egyptian standard number. When both sides carry the same country words and
+    the same standard number, the order the two numbers are printed in is not a difference about the product. A
+    number that differs, or a number missing from one side, is never settled here: it stays a difference."""
+    try:
+        import re as _re
+        def _d(t):
+            return str(t or "").translate(str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669","0123456789"))
+        a=_d(sv); b=_d(lv)
+        if not a.strip() or not b.strip(): return False
+        num=lambda t: sorted(_re.findall(r"\d{3,}", t))
+        na,nb=num(a),num(b)
+        if not nb or na!=nb: return False
+        stop={"\u0635\u0646\u0639","\u0641\u0649","\u0641\u064a","\u0645\u0646","made","in","origin","country","of","the","\u0628\u0644\u062f","\u0627\u0644\u0645\u0646\u0634\u0623","\u0627\u0644\u0645\u0646\u0634\u0627"}
+        wa={w for w in _re.split(r"[^0-9A-Za-z\u0621-\u064A]+", a) if w and not w.isdigit()}
+        wb=[w for w in _re.split(r"[^0-9A-Za-z\u0621-\u064A]+", b) if w and not w.isdigit() and w not in stop and len(w)>1]
+        if not wb: return False
+        return all(w in wa for w in wb) and na==nb
+    except Exception:
+        return False
+
+
 def _ensure_every_field(rows,spec,lab,L):
     """Every field the reference carries gets a row of its own. A line the app could not confirm from the
     photo is shown as unread with the reason - never left out, so a line that was missed can never look like
@@ -3092,6 +3119,13 @@ def run_report(label_path,spec,srows,sdata,extra=None,same_file=False,spec_path=
     # the two sides match or they differ. Every other status (unread, not confirmed, absent, needs review, a
     # doubtful name, a spelling difference, or a status added later) stops the page here and names the line and
     # where it sits on the photo, so no row is ever given a partial verdict.
+    try:
+        for _r in rows:
+            if _origin_row(_r.get("field")) and _r.get("status") in ("Different","Inconclusive"):
+                if _origin_settles(_r.get("spec"),_r.get("label")):
+                    _r.update(status="Match",fix="",note="",review=False)
+                    for _k in ("hl_ref","hl_lab","hlc_ref","hlc_lab","needs_second"): _r.pop(_k,None)
+    except Exception: pass
     _settled=("Match","Different")
     _open=[r for r in rows if str(r.get("status")) not in _settled]
     _open=[r for r in _open if not (r.get("status")=="Missing" and str(r.get("spec") or "\u2014") in ("\u2014","-",""))]
