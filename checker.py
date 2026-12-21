@@ -23,7 +23,12 @@ def _fkey(s):
     return _loose("".join(words))
 def _is_ing(f):
     k=_loose(f)
-    return k.startswith("ingredient") or k.startswith(("zutaten","inhaltsstoffe")) or k in ("المكونات","مكونات","المكون","مكون","قائمةالمكونات")
+    return k.startswith("ingredient") or k in ("المكونات","مكونات","المكون","مكون","قائمةالمكونات")
+def _is_ing_free(f):
+    """The German words a free-text sheet uses to open its ingredient list. Free text only: in a two-column
+    table a row named «Zutaten» is the ingredients FIELD, and the label prints it under that same name, so
+    reading it as the ingredient list on both sides at once left the table's row with nothing to meet."""
+    return _is_ing(f) or _loose(f).startswith(("zutaten","inhaltsstoffe"))
 def _german_field_name(name):
     """Canonical field names used by the free-text German spec sheet reader."""
     k=re.sub(r"[^a-zäöüß]+","",(name or "").casefold())
@@ -257,7 +262,8 @@ def parse_spec(path):
             rows=[[line.strip()] for line in text.splitlines() if line.strip()]
     else:
         rows=[[c.strip() for c in r[:3]] for r in csv.reader(io.StringIO(open(path,encoding="utf-8-sig").read()))]
-    rows=_field_rows(rows,free=path.lower().endswith((".docx",".txt")))
+    _free=path.lower().endswith((".docx",".txt"))
+    rows=_field_rows(rows,free=_free)
     rows=[r+[""]*(3-len(r)) for r in rows if any(r)]
     if rows and rows[0][0].lower() in ("field","الحقل"): rows=rows[1:]
     scal,ing=[],[]
@@ -265,7 +271,7 @@ def parse_spec(path):
         f=(f or "").strip().rstrip(":").strip()
         if not f: continue
         en,ar=_script_value(en,ar)
-        if _is_ing(f): ing.append({"en":en,"ar":ar})
+        if (_is_ing_free if _free else _is_ing)(f): ing.append({"en":en,"ar":ar})
         else: scal.append((f,en,ar))
     if (not scal and not ing) or sum(len(str(c or "")) for r in rows for c in r)<4: raise EmptyExtract("spec")
     return {"fields":scal,"ingredients":ing}
@@ -799,7 +805,7 @@ def _field_rows(rows,free=False):
             subline=subline.strip()
             head=subline.split(":",1)[0]
             if ":" in subline and len(head)<=45 and "(" not in head:
-                nm=_german_field_name(head) or ("Ingredients" if _is_ing(head) else head.strip())
+                nm=_german_field_name(head) or ("Ingredients" if (_is_ing_free if free else _is_ing)(head) else head.strip())
                 out.append([nm,subline.split(":",1)[1].strip()])
                 section="manufacturer" if nm.lower()=="manufacturer" else ""
                 continue
@@ -807,7 +813,7 @@ def _field_rows(rows,free=False):
             import langkit as _lkline
             lang=_lkline.lang_of(subline)
             value=subline
-            if _is_ing(head) or re.search(r"\bingr[eé]dients?\b",subline,re.I): nm="Ingredients"
+            if (_is_ing_free if free else _is_ing)(head) or re.search(r"\bingr[eé]dients?\b",subline,re.I): nm="Ingredients"
             elif re.search(r"يحتوي|يحتوى|allergen",subline,re.I): nm="Allergens"
             elif re.search(r"م\s*\.?\s*ق\s*\.?\s*م|EOS|\bstandard\b|مواصفة|قياسي|\bnorme\b",subline,re.I) or re.match(r"^\s*\d{3,4}\s*/",subline): nm="Standard"
             elif re.search(r"صنع\s*(في|فى)|منتج\s*(في|فى)|made in|product of|origin|fabriqu[eé] en|\borigine\b|hergestellt in|\bherkunft\b|ursprungsland",subline,re.I):
