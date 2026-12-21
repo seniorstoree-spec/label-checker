@@ -235,9 +235,11 @@ def _field_of(line,names):
     best=None;bestlen=0
     for n in names:
         for w in FIELD_WORDS.get(n.lower().strip(),[n.lower().strip()]):
-            wn=_ar_norm(w).strip()
-            if wn and wn in low and len(wn)>bestlen:
-                best=n;bestlen=len(wn)
+            # a reference field name can carry the punctuation of the sheet it was cut from ("An einem kühlen ."),
+            # while the label prints the same phrase with a comma: the phrase names the field, not the mark
+            for wn in {_ar_norm(w).strip(), _ar_norm(w).strip().strip(" .,;:،؛-")}:
+                if wn and wn in low and len(wn)>bestlen:
+                    best=n;bestlen=len(wn)
     return best
 def _clean_value(field,value):
     """The printed value on its own: no header, and for a date or a code only the date or the code."""
@@ -454,6 +456,23 @@ def _map_azure(lines,spec):
         if f:
             head,tail=_head(ln)
             val=_clean_value(f,tail or ln)
+            # The header printed on a line of its own, with its value on the next line, is still that field: the
+            # reader often breaks a wrapped line right after the colon, and the row was then reported missing
+            # although the value is printed directly under it. Only a line that names no field can be its value.
+            try:
+                _rest=_ar_norm(ln)
+                for _w in FIELD_WORDS.get(str(f).lower().strip(),[str(f).lower().strip()]):
+                    _w=_ar_norm(_w).strip()
+                    if _w: _rest=_rest.replace(_w,"")
+                _hdr_only=(not (tail or "").strip()) or (not _rest.strip(" .,;:،؛-|0123456789"))
+            except Exception:
+                _hdr_only=not (tail or "").strip()
+            if _hdr_only:
+                try:
+                    _nx=lines[i+1] if i+1<len(lines) else ""
+                    if _nx and not _field_of(_nx,names) and not re.match(r"^\W{0,3}$",_nx or ""):
+                        val=_clean_value(f,_nx)
+                except Exception: pass
             # a printed value that is only the header itself is not a value, and neither is a page footer,
             # a file name or a social handle: those are on the page image, not on the label
             _junk=bool(re.search(r"\.pdf|^\d{1,2}:\d{2}|@|www\.|^\W{0,3}$",val or "",re.I))
@@ -948,6 +967,22 @@ def read_spec_pass(path, done=0, last=None, limit=10, nowait=False):
     def score(rows):
         return len([r for r in rows if (r["en"] or r["ar"])])
     rows=max(cands,key=score)                       # a tie keeps the table reading, which is listed first
+    for _r in rows:
+        # A value belongs in the column of the script it is printed in, whichever column the sheet happens to put
+        # it in, and a row's own name is never its value. A German value was landing in the Arabic column and the
+        # field name in the Latin one, so a German sheet read as if it were an Arabic one.
+        try:
+            _f=_hdr_norm(_r.get("field") or "")
+            for _k in ("en","ar"):
+                if _r.get(_k) and _f and _hdr_norm(_r[_k])==_f: _r[_k]=""
+            _en=_r.get("en") or ""; _ar=_r.get("ar") or ""
+            if _has_ar(_en) and _has_lat(_ar):
+                _r["en"],_r["ar"]=_ar,_en
+            elif _has_ar(_en) and not _has_lat(_ar):
+                if not _ar: _r["ar"],_r["en"]=_en,""
+            elif _has_lat(_ar) and not _has_ar(_en):
+                if not _en: _r["en"],_r["ar"]=_ar,""
+        except Exception: pass
     for r in rows:                                  # a code or a date is cut to the code or the date, wherever the
         v=(r["en"] or r["ar"] or "").strip()        # value ended up in the row
         if v and r["field"] in ("registration no","barcode","production date","expiry date"):
