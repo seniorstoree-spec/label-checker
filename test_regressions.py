@@ -395,6 +395,18 @@ class GermanReferenceCompletenessTests(unittest.TestCase):
         self.assertIn("Zutaten", [row[0] for row in spec["fields"]])
         self.assertEqual(spec.get("ingredients"), [])
 
+    def test_a_field_shown_in_arabic_is_still_the_same_field(self):
+        # The page prints a known English field name in Arabic while the reference carries the English name.
+        # Treated as two different fields, the row that had already matched was added again as an unread line
+        # and stopped his German comparison with «مش واضح» on a line that was matched.
+        import index
+        spec = {"fields": [("Pieces per box", "36 St\u00fcck Kekse Sada", "")], "ingredients": []}
+        rows = [{"field": "\u0639\u062f\u062f \u0627\u0644\u0642\u0637\u0639", "lang": "en",
+                 "spec": "36 St\u00fcck Kekse Sada", "label": "36 St\u00fcck Kekse Sada",
+                 "status": "Match", "note": "", "fix": ""}]
+        out = index._ensure_every_field(rows, spec, {"fields": {}, "ingredients": {}}, "ar")
+        self.assertEqual([r["status"] for r in out], ["Match"])
+
     def test_full_spec_read_keeps_all_german_rows(self):
         import hosted
         items = [(line, 0, 20.0 * i, 10.0, 300.0, 0.0) for i, line in enumerate(self.LINES)]
