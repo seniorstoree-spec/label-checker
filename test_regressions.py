@@ -52,6 +52,94 @@ class ExtractionRegressionTests(unittest.TestCase):
         self.assertNotIn("_DOC_LANGS", checker.__dict__)
 
 
+class InputFailureRegressionTests(unittest.TestCase):
+    def test_spec_csv_rejects_an_unclosed_quoted_cell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "spec.csv")
+            with open(path, "w", encoding="utf-8", newline="") as stream:
+                stream.write('Field,English,Arabic\nProduct name,"Plain Biscuits,\nIngredients,Wheat flour,\n')
+            with self.assertRaisesRegex(ValueError, "Malformed CSV"):
+                checker.parse_spec(path)
+
+    def test_label_csv_rejects_an_unclosed_quoted_cell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "label.csv")
+            with open(path, "w", encoding="utf-8", newline="") as stream:
+                stream.write('Field,English,Arabic\nProduct name,"Plain Biscuits,\nIngredients,Wheat flour,\n')
+            with self.assertRaisesRegex(ValueError, "Malformed CSV"):
+                checker.parse_label_file(path)
+
+    def test_spec_csv_rejects_invalid_utf8_instead_of_replacing_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "spec.csv")
+            with open(path, "wb") as stream:
+                stream.write(b"Field,English,Arabic\nProduct name,Plain Biscu\xffts,\n")
+            with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+                checker.parse_spec(path)
+
+    def test_label_csv_rejects_invalid_utf8_instead_of_comparing_replacement_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "label.csv")
+            with open(path, "wb") as stream:
+                stream.write(b"Field,English,Arabic\nProduct name,Plain Biscu\xffts,\n")
+            with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+                checker.parse_label_file(path)
+
+    def test_corrupt_docx_archive_is_rejected_not_treated_as_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "broken.docx")
+            with open(path, "wb") as stream:
+                stream.write(b"not a ZIP document")
+            with self.assertRaisesRegex(ValueError, "DOCX file is damaged"):
+                checker._docx_blocks(path)
+
+    def test_malformed_docx_xml_is_rejected_instead_of_skipping_the_part(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "broken.docx")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("word/document.xml", b"<broken>")
+            with self.assertRaisesRegex(ValueError, "word/document.xml"):
+                checker._docx_blocks(path)
+
+    def test_valid_docx_main_document_still_extracts_text(self):
+        import zipfile
+        xml = (b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+               b'<w:body><w:p><w:r><w:t>Plain biscuits</w:t></w:r></w:p></w:body></w:document>')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "valid.docx")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("word/document.xml", xml)
+            self.assertEqual(checker._docx_blocks(path), [["Plain biscuits"]])
+
+    def test_valid_utf16_docx_xml_is_decoded_from_its_bom(self):
+        import zipfile
+        xml = ('<?xml version="1.0" encoding="UTF-16"?>'
+               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+               '<w:body><w:p><w:r><w:t>Plain biscuits</w:t></w:r></w:p></w:body></w:document>').encode("utf-16")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "utf16.docx")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("word/document.xml", xml)
+            self.assertEqual(checker._docx_blocks(path), [["Plain biscuits"]])
+
+
+class ComparisonFailureRegressionTests(unittest.TestCase):
+    def test_invalid_label_field_shape_is_rejected_not_reported_as_missing(self):
+        spec = {"fields": [("Product name", "Plain biscuits", "")], "ingredients": []}
+        lab = {"fields": {"Product name": "Plain biscuits"}, "ingredients": {"en": [], "ar": []}}
+        with self.assertRaisesRegex(ValueError, "label reading for field"):
+            checker.compare(spec, lab)
+
+    def test_language_matching_error_is_propagated_not_converted_to_a_verdict(self):
+        spec = {"fields": [("Product name", "Plain biscuits", "")], "ingredients": []}
+        lab = {"fields": {"Product name": {"en": ("Plain biscuits", 1.0)}},
+               "ingredients": {"en": [], "ar": []}}
+        with patch.object(checker, "_label_lang", side_effect=RuntimeError("forced language failure")):
+            with self.assertRaisesRegex(ValueError, "field languages"):
+                checker.compare(spec, lab)
+
+
 class OcrCompletenessTests(unittest.TestCase):
     def test_g_read_adds_region_rows_only_when_both_reads_agree(self):
         from PIL import Image

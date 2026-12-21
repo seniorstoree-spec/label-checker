@@ -93,6 +93,21 @@ def plain_reference_spec(rows):
             "ingredients":[{k:r[k] for k in ("en","ar")} for r in rows if r["field"]=="Ingredients"],
             "plain_reference":True}
 
+def _read_utf8_text(path):
+    """Read user text without silently replacing undecodable bytes with comparison data."""
+    try:
+        with open(path, encoding="utf-8-sig") as stream:
+            return stream.read()
+    except UnicodeDecodeError as exc:
+        raise ValueError("The file is not valid UTF-8. Save it as UTF-8 and upload it again.") from exc
+
+def _csv_rows(text):
+    """Parse CSV strictly: a broken quoted cell must not swallow following rows."""
+    try:
+        return [[cell.strip() for cell in row] for row in csv.reader(io.StringIO(text), strict=True)]
+    except csv.Error as exc:
+        raise ValueError("Malformed CSV: check quoted cells and row boundaries.") from exc
+
 RULE_VERSION="r6"   # bump on any change to how a reading is judged; the replay gate in test_plain.py fails until the new verdicts are confirmed
 PLAIN_FIELD_ORDER=("Product name","Ingredients","Storage information","Origin","Printed code",
                    "Manufacturer","Shelf Life","Pieces per box","Exclusivity","Other text")
@@ -251,17 +266,16 @@ def parse_spec(path):
         else:
             rows=[]
     elif path.lower().endswith(".txt"):
-        with open(path,encoding="utf-8-sig") as stream:
-            text=stream.read()
+        text=_read_utf8_text(path)
         structured=plain_reference_rows(text)
         if structured: return plain_reference_spec(structured)
         # Only treat a TXT file as CSV when it explicitly supplies a table header.
         if re.match(r"^\s*(?:Field|الحقل)\s*,\s*(?:English|Arabic|Value|الإنجليزي|العربي)\b", text,re.I):
-            rows=[[c.strip() for c in r[:3]] for r in csv.reader(io.StringIO(text))]
+            rows=[r[:3] for r in _csv_rows(text)]
         else:
             rows=[[line.strip()] for line in text.splitlines() if line.strip()]
     else:
-        rows=[[c.strip() for c in r[:3]] for r in csv.reader(io.StringIO(open(path,encoding="utf-8-sig").read()))]
+        rows=[r[:3] for r in _csv_rows(_read_utf8_text(path))]
     _free=path.lower().endswith((".docx",".txt"))
     rows=_field_rows(rows,free=_free)
     rows=[r+[""]*(3-len(r)) for r in rows if any(r)]
@@ -344,6 +358,21 @@ class EmptyExtract(Exception):
     def __init__(self,slot="file"): self.slot=slot; Exception.__init__(self,"no text in the %s file"%slot)
 LABEL_IMG_EXT=(".jpg",".jpeg",".png",".webp",".bmp",".gif",".tif",".tiff")
 LABEL_ANY=LABEL_IMG_EXT+(".pdf",)+DOC_EXT
+def _decode_docx_xml(data):
+    """Decode XML using its BOM/declaration; invalid byte sequences must not disappear silently."""
+    if data.startswith((b"\xff\xfe",b"\xfe\xff")):
+        encoding="utf-16"
+    elif data.startswith(b"\x00<\x00?"):
+        encoding="utf-16-be"
+    elif data.startswith(b"<\x00?\x00"):
+        encoding="utf-16-le"
+    else:
+        match=re.search(rb"<\?xml[^>]*\bencoding\s*=\s*['\"]([^'\"]+)['\"]",data[:256],re.I)
+        encoding=match.group(1).decode("ascii") if match else "utf-8"
+    try:
+        return data.decode(encoding)
+    except (LookupError,UnicodeDecodeError) as exc:
+        raise ValueError("The DOCX contains XML with an invalid text encoding.") from exc
 def read_label_text(path):
     """Extract plain text from a Word/Excel/CSV/TXT label file."""
     p=path.lower()
@@ -358,10 +387,10 @@ def read_label_text(path):
             names=set(z.namelist())
             for n in sorted(names):
                 if _x.fullmatch(r"word/(header|footer|footnotes|endnotes)\d*\.xml", n):
-                    line=runs(z.read(n).decode("utf-8","ignore"))
+                    line=runs(_decode_docx_xml(z.read(n)))
                     if line: parts.append(line)
             if "word/document.xml" in names:
-                x=z.read("word/document.xml").decode("utf-8","ignore")
+                x=_decode_docx_xml(z.read("word/document.xml"))
                 for b in _x.findall(r"<w:txbxContent>(.*?)</w:txbxContent>", x, _x.S):
                     line=runs(b)
                     if line: parts.append(line)
@@ -370,7 +399,7 @@ def read_label_text(path):
         import openpyxl
         wb=openpyxl.load_workbook(path,data_only=True)
         return "\n".join(" | ".join("" if c is None else str(c) for c in row) for ws in wb.worksheets for row in ws.iter_rows(values_only=True))
-    return open(path,encoding="utf-8-sig",errors="replace").read()
+    return _read_utf8_text(path)
 def label_input(path):
     """Label as reader input: ('image', image_path) for photos and PDF, ('text', extracted_text) for office/text files."""
     if path.lower().endswith(DOC_EXT):
@@ -755,26 +784,36 @@ def _docx_blocks(path):
     import zipfile
     from xml.etree import ElementTree as ET
     out=[]
-    try: z=zipfile.ZipFile(path)
-    except Exception: return out
-    names=z.namelist(); order=[]
-    for pat in (r"^word/header\d*\.xml$", r"^word/document\.xml$", r"^word/footer\d*\.xml$"):
-        order+=[n for n in sorted(names) if re.match(pat,n)]
-    for n in order:
-        try: root=ET.fromstring(z.read(n))
-        except Exception: continue
-        host=root.find(_W+"body")
-        if host is None: host=root
-        for ch in list(host):
-            if ch.tag==_W+"p":
-                t=_p_text(ch)
-                if t: out.append([t])
-            elif ch.tag==_W+"tbl":
-                for tr in ch.findall(_W+"tr"):
-                    cells=[]
-                    for tc in tr.findall(_W+"tc"):
-                        cells.append(" ".join(_p_text(q) for q in tc.findall(_W+"p")).strip())
-                    if any(cells): out.append(cells)
+    try:
+        z=zipfile.ZipFile(path)
+    except Exception as exc:
+        raise ValueError("The DOCX file is damaged or unreadable. Save it again as .docx and upload it again.") from exc
+    with z:
+        names=set(z.namelist())
+        if "word/document.xml" not in names:
+            raise ValueError("The DOCX file is missing its main document content.")
+        order=[]
+        for pat in (r"^word/header\d*\.xml$", r"^word/document\.xml$", r"^word/footer\d*\.xml$"):
+            order+=[n for n in sorted(names) if re.match(pat,n)]
+        for n in order:
+            try:
+                root=ET.fromstring(z.read(n))
+            except Exception as exc:
+                raise ValueError("Could not read DOCX content part %s; the document may be incomplete."%n) from exc
+            if n=="word/document.xml" and (root.tag!=_W+"document" or root.find(_W+"body") is None):
+                raise ValueError("Could not read DOCX content part word/document.xml: invalid document structure.")
+            host=root.find(_W+"body")
+            if host is None: host=root
+            for ch in list(host):
+                if ch.tag==_W+"p":
+                    t=_p_text(ch)
+                    if t: out.append([t])
+                elif ch.tag==_W+"tbl":
+                    for tr in ch.findall(_W+"tr"):
+                        cells=[]
+                        for tc in tr.findall(_W+"tc"):
+                            cells.append(" ".join(_p_text(q) for q in tc.findall(_W+"p")).strip())
+                        if any(cells): out.append(cells)
     seen=set(); uniq=[]
     for b in out:
         k=" ".join(" ".join(x.split()) for x in b).strip()
@@ -862,16 +901,14 @@ def _file_rows(path):
             for r in ws.iter_rows(values_only=True):
                 rows.append(["" if c is None else str(c).strip() for c in r])
     else:
-        txt=open(path,encoding="utf-8-sig",errors="replace").read()
-        for r in csv.reader(io.StringIO(txt)): rows.append([c.strip() for c in r])
+        rows=_csv_rows(_read_utf8_text(path))
     return [r for r in rows if any(c for c in r)]
 def parse_label_file(path):
     """Read a label given as a table/text file. The same text the spec was read from compares equal: nothing is guessed.
     The whole label text is kept on the reading too, so a value the rows did not pick up can still be found in it."""
     _full=""
     if path.lower().endswith((".docx",".xlsx",".xlsm",".csv",".txt")):
-        try: _full=read_label_text(path)
-        except Exception: _full=""
+        _full=read_label_text(path)
     rows=_field_rows(_file_rows(path),free=path.lower().endswith((".docx",".txt")))
     if not rows: raise EmptyExtract("label")
     h=rows[0]
@@ -1034,8 +1071,8 @@ def _label_lang(v,slot,docs=None):
     import langkit
     try:
         l=langkit.lang_of(v)
-    except Exception:
-        l=""
+    except Exception as exc:
+        raise ValueError("Could not determine the language of a label field.") from exc
     known=("ar","en","fr","de","es","it","pt","nl","tr","ru","pl")
     # A short Latin line with no accent of its own ("Lait", "Cafe") carries no language evidence at all:
     # the reader's slot is not evidence either. Only the rest of the label can decide that one.
@@ -1052,6 +1089,13 @@ def _label_lang(v,slot,docs=None):
 
 def compare(spec,lab):
     rows=[]
+    if not isinstance(spec,dict) or not isinstance(spec.get("fields"),(list,tuple)) or not isinstance(spec.get("ingredients"),(list,tuple)):
+        raise ValueError("The reference data is incomplete or invalid; read the specification again.")
+    if not isinstance(lab,dict) or not isinstance(lab.get("fields") or {},dict) or not isinstance(lab.get("ingredients"),dict):
+        raise ValueError("The label reading is incomplete or invalid; read the label again.")
+    for _name,_values in (lab.get("fields") or {}).items():
+        if not isinstance(_values,dict):
+            raise ValueError("The label reading for field %s is invalid; read the label again."%_name)
     _orig=spec                     # his own notes must land on the spec the caller holds, not on the copy
     spec={**spec,"ingredients":[{"en":p,"ar":q} for i in spec["ingredients"] for p,q in _zip_ing(i)]}
     # Keep language evidence local: this function runs in concurrent Flask requests.
@@ -1066,10 +1110,9 @@ def compare(spec,lab):
             _ck=_ckey(_f) or _fkey(_f)
             for _slot,_val in (("en",_en),("ar",_ar)):
                 if _val and str(_val).strip():
-                    try: _canon_langs.setdefault(_ck,set()).add(_label_lang(_val,_slot,_docs))
-                    except Exception: pass
-    except Exception:
-        _canon_langs={}
+                    _canon_langs.setdefault(_ck,set()).add(_label_lang(_val,_slot,_docs))
+    except Exception as exc:
+        raise ValueError("Could not determine field languages for comparison.") from exc
     for f,en,ar in spec["fields"]:
         # The label decides which languages this field is compared in: the reference is only read in a
         # language the label already prints, so a language that appears only in the reference never enters
@@ -1080,7 +1123,6 @@ def compare(spec,lab):
             _target=_ckey(f)
             _candidates=[]
             for _name,_values in ((lab or {}).get("fields") or {}).items():
-                if not isinstance(_values,dict): continue
                 if _name==f or _fkey(_name)==_fkey(f) or (_target and _ckey(_name)==_target):
                     _candidates.append((_name,_values))
             _seenl=set()
@@ -1106,8 +1148,8 @@ def compare(spec,lab):
                         # value instead of turning into a "label only" line.
                         _sv=en or ar
                     _pairs.append((_dl,_sv,_v,_c,_name))
-        except Exception:
-            _pairs=[]
+        except Exception as exc:
+            raise ValueError("Could not match the label fields for comparison.") from exc
         if not _pairs:
             _pairs=[("en",en,None,None,f),("ar",ar,None,None,f)]
         _ck=_ckey(f) or _fkey(f)
