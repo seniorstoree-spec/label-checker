@@ -650,7 +650,7 @@ def read_azure(img_path,spec):
     # A second read on a bigger canvas. One canvas is not a foundation: the same photo read at 1x and at 2x
     # returns different line sets, and a row whose line came back on only one of them was being reported as
     # unread. Both readings are kept and their lines are put together, so nothing a single read found is lost.
-    _union_second=0; _union_note=[]
+    _union_second=0; _union_note=[]; best_strip=[]
     _passes=[("2x", _azure_enlarged(img_path, 2)), ("bottom strip", _azure_bottom_strip(img_path))]
     for _nm,_b in _passes:
         if not _b:
@@ -669,10 +669,13 @@ def read_azure(img_path,spec):
                 items=list(items)+[_it]; _have.add(_fkey(_it[0])); _added+=1
         _union_second+=_added
         _union_note.append("%s: %d line(s), %d new"%( _nm, len(_items2), _added))
+        if _nm=="bottom strip":
+            best_strip=[str(it[0]) for it in _items2]
         p_lines=[it[0] for it in items]
     best=_map_azure(p_lines,spec)
     if _union_second: best["_union_second"]=_union_second
     if _union_note: best["_union_note"]=_union_note
+    if best_strip: best["_strip_lines"]=best_strip
     win=(img,p_items)
     # A photo that already reads well is left alone: one reader call, no extra work. Only a weak photo - few
     # lines, or few fields placed - gets the enhanced copy as well, and then the two sets of lines are put
