@@ -33,6 +33,7 @@ LT = {
 "delete": ("Delete", "حذف"),
 "del_conf": ("Delete this product and all its files?", "حذف الصنف وكل ملفاته؟"),
 "empty": ("No products yet. Add the first one above.", "لا توجد أصناف بعد. أضف أول صنف من الأعلى."),
+"empty_ready": ("The library is empty and ready. Start with your first product.", "المكتبة فاضية وجاهزة، ابدأ بأول صنف."),
 "unavail": ("The library can't be read right now. Your products are saved; the storage is not answering. Try again in a little while.", "مكتبة الأصناف مش متاحة دلوقتي. الأصناف محفوظة، بس المخزن مش بيرد. جرّب تاني بعد شوية."),
 "has_spec": ("spec saved", "المواصفات محفوظة"),
 "no_spec": ("no spec", "بدون مواصفات"),
@@ -356,7 +357,11 @@ def register(app, d):
         if cur not in depts: cur = ""
         prods = sorted(idx.get("products") or [], key=lambda p: (p.get("name") or "").lower())
         groups = [{"name": n, "items": [p for p in prods if p.get("dept") == n]} for n in depts]
-        body = R("""<div class=card id=depts><h2 style="margin-top:0">{{lt('depts')}}</h2><small>{{lt('dept_first')}}</small>
+        note = ""
+        if not prods and not depts and not unavail:
+            note = ('<div class=card style="border-left:4px solid #d97706;background:#fff8e6">'
+                    '<b>%s</b></div>') % lt("empty_ready")
+        body = note + R("""<div class=card id=depts><h2 style="margin-top:0">{{lt('depts')}}</h2><small>{{lt('dept_first')}}</small>
 <form method=post action=/dept/add style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input type=text name=dname required maxlength=80 placeholder="{{lt('dept_name')}}" style="flex:1;min-width:200px"><button>{{lt('dept_add')}}</button></form>
 {% if groups %}<p><small>{{lt('dept_pick')}}</small></p>{% endif %}
 {% for g in groups %}<div style="border-top:1px solid #eee;padding:8px 0{{ ';background:#f3f8ff' if g.name==cur else '' }}"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>{{g.name}} <span class=dn>{{g['items']|length}}</span></b>
@@ -600,3 +605,4 @@ def register(app, d):
             shutil.rmtree(d_, ignore_errors=True)
     d["check_product"] = check_product
     d["depts_of"] = _depts
+
